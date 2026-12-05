@@ -672,7 +672,7 @@ main = do
         (RB.BNode (1 :: Nat) True RB.RBLeaf (error "strict-rb-b-right") :: RB.RB compareNat NegInf PosInf RB.B (1 :: Nat) Bool)
     assertThrowsStrict
         "Heap.HNode left child"
-        (Heap.HNode (1 :: Nat) (Seq.SSucc Seq.SZero) (error "strict-heap-left") Heap.HEmpty :: Heap.LeftistHeap compareNat NegInf (1 :: Nat))
+        (Heap.HNode (1 :: Nat) Zero (error "strict-heap-left") Heap.HEmpty :: Heap.LeftistHeap compareNat NegInf (1 :: Nat))
 
     -- Exercise length-indexed banker's Queue (FIFO order across rotations, mapQ, appendQ, fromListQ, strictness)
     let q0 :: Q.Queue Zero Int

@@ -44,7 +44,6 @@ import Data.List.Sorted.Dependent (Sorted (..), SortedList)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Ord.Dependent (Ordering (..))
 import Data.Relation.Dependent (IsTotalOrder (..), NotGT (..))
-import Data.Sequence.Dependent (SNat (..), sNatToNat)
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Tree.BST.Dependent (Ext (..), cmpExt (..))
 import Data.Type.Equality (type (~))
@@ -65,15 +64,17 @@ leNatBool (Succ m) (Succ n) = leNatBool m n
 
 {- Note [Zero-bit 4-word Leftist Heap]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Constructor 'HNode' places @foreach (x :: k) ->@ before the existential child
-ranks @forall (rl :: Nat) (rr :: Nat).@ and three zero-bit equality constraints:
+Constructor 'HNode' retains the key @foreach (x :: k)@ and the right-spine rank
+of its right child @foreach (rr :: Nat)@. It binds the rank of its left child
+as the existential @forall (rl :: Nat).@ and has three zero-bit equality
+constraints:
   - @r ~ Succ rr@ (the node's rank equals one plus its right-spine rank),
   - @isNotGT (cmpExt cmp lo (Key x)) ~ True@ (min-heap ordering below @lo@),
   - @leNatBool rr rl ~ True@ (the leftist rank invariant @rr <= rl@).
 
 GHC unboxes all three constraints into @ZeroBitRep@ @~#@ coercions, so each
-heap node occupies the exact 4 payload words @(x, rank, l, r)@ of an unverified
-Okasaki leftist heap.
+heap node occupies the exact 4 payload words @(x, rr, l, r)@ of an unverified
+Okasaki leftist heap. A match on 'HNode' gives the rank @Succ rr@ in O(1).
 
 Because children are bounded below by @Key x@ rather than @lo@, weakening the
 outer lower bound of a non-empty heap ('weakenLeftist') inspects only the root
@@ -86,9 +87,9 @@ data LeftistHeap (cmp :: k %U -> k %U -> Ordering) (lo :: Ext k) (r :: Nat) wher
     HNode ::
         forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k} {r :: Nat}.
         foreach (x :: k) ->
-        forall (rl :: Nat) (rr :: Nat).
+        foreach (rr :: Nat) ->
+        forall (rl :: Nat).
         (r ~ Succ rr, isNotGT (cmpExt cmp lo (Key x)) ~ True, leNatBool rr rl ~ True) =>
-        !(SNat (Succ rr)) ->
         !(LeftistHeap cmp (Key x) rl) ->
         !(LeftistHeap cmp (Key x) rr) ->
         LeftistHeap cmp lo r
@@ -100,23 +101,22 @@ data SomeRankHeap (cmp :: k %U -> k %U -> Ordering) (lo :: Ext k) where
         !(LeftistHeap cmp lo r) ->
         SomeRankHeap cmp lo
 
--- | Read the cached right-spine rank of a 'LeftistHeap' in O(1).
+-- | Read the right-spine rank of a 'LeftistHeap' in O(1).
 rankLeftist ::
     forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k} {r :: Nat}.
     LeftistHeap cmp lo r ->
-    SNat r
-rankLeftist HEmpty = SZero
-rankLeftist (HNode _ rk _ _) = rk
+    (some (m :: Nat) | m :~: r)
+rankLeftist HEmpty = Pair Zero Refl
+rankLeftist (HNode _ rr _ _) = Pair (Succ rr) Refl
 
--- | Decide total non-strict order between two 'SNat' ranks.
+-- | Decide total non-strict order between two ranks.
 decLeNatBool ::
-    forall {a :: Nat} {b :: Nat}.
-    SNat a ->
-    SNat b ->
+    foreach (a :: Nat) ->
+    foreach (b :: Nat) ->
     Either (leNatBool b a :~: True) (leNatBool a b :~: True)
-decLeNatBool SZero _ = Right Refl
-decLeNatBool (SSucc _) SZero = Left Refl
-decLeNatBool (SSucc a) (SSucc b) = decLeNatBool a b
+decLeNatBool Zero _ = Right Refl
+decLeNatBool (Succ _) Zero = Left Refl
+decLeNatBool (Succ a) (Succ b) = decLeNatBool a b
 
 absurdFalseTrue :: forall a. False :~: True -> a
 absurdFalseTrue = \case {}
@@ -173,9 +173,11 @@ makeT ::
     LeftistHeap cmp (Key x) r1 ->
     LeftistHeap cmp (Key x) r2 ->
     SomeRankHeap cmp lo
-makeT x h1 h2 = case decLeNatBool (rankLeftist h1) (rankLeftist h2) of
-    Left Refl -> MkSomeRankHeap (HNode x (SSucc (rankLeftist h2)) h1 h2)
-    Right Refl -> MkSomeRankHeap (HNode x (SSucc (rankLeftist h1)) h2 h1)
+makeT x h1 h2 = case rankLeftist h1 of
+    Pair r1 Refl -> case rankLeftist h2 of
+        Pair r2 Refl -> case decLeNatBool r1 r2 of
+            Left Refl -> MkSomeRankHeap (HNode x r2 h1 h2)
+            Right Refl -> MkSomeRankHeap (HNode x r1 h2 h1)
 
 -- | Weaken the outer lower bound of a leftist heap in O(1) time (inspects only the root).
 weakenLeftist ::
@@ -240,7 +242,7 @@ singletonHeap ::
     forall {k} {cmp :: k %U -> k %U -> Ordering}.
     foreach (x :: k) ->
     MinHeap cmp
-singletonHeap x = MkMinHeap (HNode x (SSucc SZero) HEmpty HEmpty)
+singletonHeap x = MkMinHeap (HNode x Zero HEmpty HEmpty)
 
 -- | Test whether a min-heap is empty in O(1).
 nullHeap :: forall {k} {cmp :: k %U -> k %U -> Ordering}. MinHeap cmp -> Bool
@@ -253,7 +255,8 @@ sizeHeap (MkMinHeap h) = sizeLeftist h
 
 -- | Return the right-spine rank of a min-heap in O(1).
 rankHeap :: forall {k} {cmp :: k %U -> k %U -> Ordering}. MinHeap cmp -> Nat
-rankHeap (MkMinHeap h) = sNatToNat (rankLeftist h)
+rankHeap (MkMinHeap h) = case rankLeftist h of
+    Pair r _ -> r
 
 -- | Return the minimum element of a min-heap in O(1) time.
 findMin :: forall {k} {cmp :: k %U -> k %U -> Ordering}. MinHeap cmp -> Maybe k
