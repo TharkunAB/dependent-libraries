@@ -66,6 +66,7 @@ module Data.Category.Monad.Dependent (
 
     -- * Kleisli category and adjunction
     Kleisli (..),
+    unKleisli (..),
     UnKleisli,
     KleisliEq (..),
     KleisliFreeF,
@@ -2259,8 +2260,14 @@ data Kleisli
     = MkKleisli (hom a (EObj t b))
 
 -- | Project the underlying @hom a (EObj t b)@ morphism from a 'Kleisli' morphism.
-type family UnKleisli (k :: Kleisli hom t etaTag muTag a b) :: hom a (EObj t b) where
-    UnKleisli (MkKleisli m) = m
+unKleisli ::
+    forall {obj} {hom :: obj -> obj -> Type} {t :: Type} {etaTag :: Type} {muTag :: Type} {a :: obj} {b :: obj}.
+    Kleisli hom t etaTag muTag a b ->
+    hom a (EObj t b)
+unKleisli (MkKleisli m) = m
+
+-- | The type-level name of 'unKleisli'.
+type UnKleisli (k :: Kleisli hom t etaTag muTag a b) = unKleisli k
 
 -- | Morphism equivalence in the Kleisli category, inherited from @hom@.
 type KleisliEq ::
@@ -2279,7 +2286,7 @@ data KleisliEq hom t etaTag muTag a b f g where
         forall {obj} {hom :: obj -> obj -> Type} {t :: Type} {etaTag :: Type} {muTag :: Type} {a :: obj} {b :: obj}
                {f :: Kleisli hom t etaTag muTag a b}
                {g :: Kleisli hom t etaTag muTag a b}.
-        EqMor hom a (EObj t b) (UnKleisli f) (UnKleisli g) ->
+        EqMor hom a (EObj t b) (unKleisli f) (unKleisli g) ->
         KleisliEq hom t etaTag muTag a b f g
 
 type instance CatObj (Kleisli hom t etaTag muTag) a = CatObj hom a
@@ -2299,9 +2306,9 @@ type instance
                     (EObj t (EObj t c))
                     (EObj t c)
                     (NtComp muTag hom hom (CompF t t hom) t c)
-                    (FMap t hom hom b (EObj t c) (UnKleisli g))
+                    (FMap t hom hom b (EObj t c) (unKleisli g))
                 )
-                (UnKleisli f)
+                (unKleisli f)
             )
 
 kleisliCompSpec ::
@@ -2777,7 +2784,7 @@ type instance
             (EObj t (EObj t b))
             (EObj t b)
             (NtComp muTag hom hom (CompF t t hom) t b)
-            (FMap t hom hom a (EObj t b) (UnKleisli k))
+            (FMap t hom hom a (EObj t b) (unKleisli k))
 type instance FunctorExtra (KleisliForgetF hom t etaTag muTag) (Kleisli hom t etaTag muTag) hom = KnownCatMonad hom t etaTag muTag
 
 kleisliForgetMapSpec ::
@@ -2900,7 +2907,7 @@ kleisliCounitNat ::
             (EObj t b)
             b
             (MkKleisli (IdMor hom (EObj t b)))
-            (MkKleisli (CompMor hom (EObj t a) (EObj t b) (EObj t (EObj t b)) (NtComp etaTag hom hom IdF t (EObj t b)) (CompMor hom (EObj t a) (EObj t (EObj t b)) (EObj t b) (NtComp muTag hom hom (CompF t t hom) t b) (FMap t hom hom a (EObj t b) (UnKleisli k)))))
+            (MkKleisli (CompMor hom (EObj t a) (EObj t b) (EObj t (EObj t b)) (NtComp etaTag hom hom IdF t (EObj t b)) (CompMor hom (EObj t a) (EObj t (EObj t b)) (EObj t b) (NtComp muTag hom hom (CompF t t hom) t b) (FMap t hom hom a (EObj t b) (unKleisli k)))))
         )
         ( CompMor
             (Kleisli hom t etaTag muTag)
