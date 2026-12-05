@@ -5,8 +5,9 @@
 {-# LANGUAGE OverloadedLabels #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
--- Required at -O2: avoids a GHC desugarer panic (NativeLetAlias: unrecorded
--- proof) on local let-aliases when rewrite rules are enabled.
+-- Required at -O1 and -O2: the types of the 'appendVec' laws from
+-- "Data.Vec.Dependent.Properties" need the final-Core checked equation for
+-- 'appendVec', and GHC rejects it when rewrite rules are enabled (GHC-83605).
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 
 {- | Dependent Haskell test client exercising every module of @dependent-base@

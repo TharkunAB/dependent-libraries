@@ -1,8 +1,8 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
--- Keep -fno-cse at -O2 so CSE does not merge 'compareNat' with derived
--- 'Ord' 'compare' and drop its source-equation table.
+-- Keep -fno-cse at -O1 and -O2 so CSE does not merge 'compareNat' with
+-- derived 'Ord' 'compare' and drop its source-equation table.
 {-# OPTIONS_GHC -fno-cse #-}
 
 {- | Canonical Peano natural numbers ('Data.Nat.Dependent.Internal.Nat'), numeral conversion instances, and

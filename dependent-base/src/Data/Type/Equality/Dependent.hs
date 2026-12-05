@@ -132,12 +132,16 @@ qed = Refl
 
 {- Note [The Inspect view idiom]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Pattern matching on an intermediate call @case f x of { True -> ... }@ refines
-the value of @f x@ at the term level, but an ordinary @case@ scrutinee that is
-not a variable or constructor index does not introduce @f x ~ True@ into scope.
-Matching on @inspect f x@ returns @Reveal y eq@ where @y :: b@ is a retained
-value and @eq :: f x :~: y@ witnesses the equality between the call @f x@ and
-the pattern-matched result @y@.
+A dependent @case@ on a call refines the call. In
+@case f x of { True -> e1; False -> e2 }@, GHC knows @f x ~ True@ in @e1@ and
+@f x ~ False@ in @e2@. Use this direct form when the equality is necessary
+only inside the branches.
+
+Matching on @inspect f x@ returns @Reveal y eq@, where @y :: b@ is a retained
+value and @eq :: f x :~: y@ is a proof of the equality between the call @f x@
+and the result @y@. Use 'Inspect' when the code must keep the result and its
+proof as values, for example to return them or to store them in a data
+structure.
 -}
 
 {- | View pairing the runtime result @y@ of @lhs@ with a proof @lhs :~: y@.
