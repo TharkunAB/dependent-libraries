@@ -99,7 +99,7 @@ insertSortSorted cmp ord xs = case xs of
         MkIsTotalOrder _ _ fl _ ->
             insertBySorted
                 cmp
-                (\u v uv -> fl u v uv)
+                fl
                 x
                 (insertSort cmp rest)
                 (insertSortSorted cmp ord rest)
@@ -114,7 +114,7 @@ insertSortedList ::
     SortedList cmp
 insertSortedList cmp ord x (Pair xs s) = case ord of
     MkIsTotalOrder _ _ fl _ ->
-        Pair (insertBy cmp x xs) (insertBySorted cmp (\u v uv -> fl u v uv) x xs s)
+        Pair (insertBy cmp x xs) (insertBySorted cmp fl x xs s)
 
 cmpOrdW ::
     forall {a}.
