@@ -38,13 +38,13 @@ import Control.Monad.Trans.Except.Dependent (
     ExceptStep,
     ExceptT (..),
     ExceptTEq (..),
-    UnExceptT,
+    runExceptT (..),
  )
 import Control.Monad.Trans.Identity.Dependent (
     IdentityStep,
     IdentityT (..),
     IdentityTEq (..),
-    UnIdentityT,
+    runIdentityT (..),
  )
 import Control.Monad.Trans.Reader.Dependent (
     LocalOp,
@@ -241,13 +241,13 @@ instance (LawfulMonad m) => LawfulMonadReader r (ReaderT r m) where
 -- Lifting instance: IdentityT m
 
 type instance ReaderAsksOp r (IdentityT m) a g = MkIdentityT (ReaderAsksOp r m a g)
-type instance ReaderLocalOp r (IdentityT m) a f mx = MkIdentityT (ReaderLocalOp r m a f (UnIdentityT mx))
+type instance ReaderLocalOp r (IdentityT m) a f mx = MkIdentityT (ReaderLocalOp r m a f (runIdentityT mx))
 
 instance (LawfulMonadReader r m) => LawfulMonadReader r (IdentityT m) where
     mAsks g = MkIdentityT (mAsks g)
     mLocal f (MkIdentityT mx) = MkIdentityT (mLocal f mx)
-    mrLocalId @a @mx = MkIdentityTEq (mrLocalId @r @m @a @(UnIdentityT mx))
-    mrLocalComp @a @f @g @mx = MkIdentityTEq (mrLocalComp @r @m @a @f @g @(UnIdentityT mx))
+    mrLocalId @a @mx = MkIdentityTEq (mrLocalId @r @m @a @(runIdentityT mx))
+    mrLocalComp @a @f @g @mx = MkIdentityTEq (mrLocalComp @r @m @a @f @g @(runIdentityT mx))
     mrAsksCong @a @f @g eq = MkIdentityTEq (mrAsksCong @r @m @a @f @g eq)
     mrLocalAsks @a @f @g = MkIdentityTEq (mrLocalAsks @r @m @a @f @g)
     mrAsksBindPure @a @b @g @k @h eq =
@@ -271,7 +271,7 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (IdentityT m) where
                 @b
                 @g
                 @(IdentityStep @m @a @b k)
-                @(UnIdentityT my)
+                @(runIdentityT my)
                 (\env -> case eq env of MkIdentityTEq e -> e)
             )
 
@@ -361,13 +361,13 @@ type instance
         MkExceptT (ReaderAsksOp r m (Either e a) (ExceptAsksFn @e @r @a g))
 type instance
     ReaderLocalOp r (ExceptT e m) a f mx =
-        MkExceptT (ReaderLocalOp r m (Either e a) f (UnExceptT mx))
+        MkExceptT (ReaderLocalOp r m (Either e a) f (runExceptT mx))
 
 instance (LawfulMonadReader r m) => LawfulMonadReader r (ExceptT e m) where
     mAsks g = MkExceptT (mAsks (\env -> Right (g env)))
     mLocal f (MkExceptT mx) = MkExceptT (mLocal f mx)
-    mrLocalId @a @mx = MkExceptTEq (mrLocalId @r @m @(Either e a) @(UnExceptT mx))
-    mrLocalComp @a @f @g @mx = MkExceptTEq (mrLocalComp @r @m @(Either e a) @f @g @(UnExceptT mx))
+    mrLocalId @a @mx = MkExceptTEq (mrLocalId @r @m @(Either e a) @(runExceptT mx))
+    mrLocalComp @a @f @g @mx = MkExceptTEq (mrLocalComp @r @m @(Either e a) @f @g @(runExceptT mx))
     mrAsksCong @a @f @g eq =
         MkExceptTEq
             ( mrAsksCong
@@ -417,7 +417,7 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (ExceptT e m) where
                 @(Either e b)
                 @(ExceptAsksFn @e @r @a g)
                 @(ExceptStep @e @m @a @b k)
-                @(UnExceptT my)
+                @(runExceptT my)
                 (\env -> case eq env of MkExceptTEq e -> e)
             )
 

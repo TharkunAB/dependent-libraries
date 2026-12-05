@@ -42,13 +42,13 @@ import Control.Monad.Trans.Except.Dependent (
     ExceptStep,
     ExceptT (..),
     ExceptTEq (..),
-    UnExceptT,
+    runExceptT (..),
  )
 import Control.Monad.Trans.Identity.Dependent (
     IdentityStep,
     IdentityT (..),
     IdentityTEq (..),
-    UnIdentityT,
+    runIdentityT (..),
  )
 import Control.Monad.Trans.Reader.Dependent (
     ReaderStep,
@@ -379,7 +379,7 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
 type IdGetGetK ::
     forall (s :: Type) (m :: Type -> Type) (a :: Type).
     (s %U -> s %U -> IdentityT m a) -> s %U -> s %U -> m a
-type IdGetGetK @s @m @a k = \s1 s2 -> UnIdentityT (k s1 s2)
+type IdGetGetK @s @m @a k = \s1 s2 -> runIdentityT (k s1 s2)
 
 type instance StateGetOp s (IdentityT m) = MkIdentityT (StateGetOp s m)
 type instance StatePutOp s (IdentityT m) st' = MkIdentityT (StatePutOp s m st')
@@ -402,7 +402,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     @b
                     @(BindComp @m @s @a @b (IdentityStep @m @s @a f) (IdentityStep @m @a @b g))
                     @(IdentityStep @m @s @b (BindComp @(IdentityT m) @s @a @b f g))
-                    (\st -> mRefl @m @b @(BindOp m a b (UnIdentityT (f st)) (IdentityStep @m @a @b g)))
+                    (\st -> mRefl @m @b @(BindOp m a b (runIdentityT (f st)) (IdentityStep @m @a @b g)))
                 )
             )
     msGetCong @a @f @g fg =
@@ -431,7 +431,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     @(BindComp @m @() @a @b (IdentityStep @m @() @a f) (IdentityStep @m @a @b g))
                     @(IdentityStep @m @() @b (BindComp @(IdentityT m) @() @a @b f g))
                     st
-                    (mRefl @m @b @(BindOp m a b (UnIdentityT (f '())) (IdentityStep @m @a @b g)))
+                    (mRefl @m @b @(BindOp m a b (runIdentityT (f '())) (IdentityStep @m @a @b g)))
                 )
             )
     msPutCong @a @f @g st (MkIdentityTEq fg) =
@@ -530,7 +530,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                             @a
                             @(IdentityStep @m @s @a (StateGetGetInner @s @(IdentityT m) @a k s1))
                             @(StateGetGetInner @s @m @a (IdGetGetK @s @m @a k) s1)
-                            (\s2 -> mRefl @m @a @(UnIdentityT (k s1 s2)))
+                            (\s2 -> mRefl @m @a @(runIdentityT (k s1 s2)))
                     )
                 )
                 ( mTrans
@@ -546,7 +546,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                         @a
                         @(StateDiagCont @s @m @a (IdGetGetK @s @m @a k))
                         @(IdentityStep @m @s @a (StateDiagCont @s @(IdentityT m) @a k))
-                        (\st -> mRefl @m @a @(UnIdentityT (k st st)))
+                        (\st -> mRefl @m @a @(runIdentityT (k st st)))
                     )
                 )
             )
@@ -745,13 +745,13 @@ type instance StatePutOp s (ExceptT e m) st' = LiftOp (ExceptT e) m () (StatePut
 type ExceptUnwrapCont ::
     forall (e :: Type) (m :: Type -> Type) (a :: Type) (b :: Type).
     (a %U -> ExceptT e m b) -> a %U -> m (Either e b)
-type ExceptUnwrapCont @e @m @a @b k = \x -> UnExceptT (k x)
+type ExceptUnwrapCont @e @m @a @b k = \x -> runExceptT (k x)
 
 -- | Unwrap a binary continuation inside 'ExceptT'.
 type ExceptGetGetK ::
     forall (e :: Type) (s :: Type) (m :: Type -> Type) (a :: Type).
     (s %U -> s %U -> ExceptT e m a) -> s %U -> s %U -> m (Either e a)
-type ExceptGetGetK @e @s @m @a k = \s1 s2 -> UnExceptT (k s1 s2)
+type ExceptGetGetK @e @s @m @a k = \s1 s2 -> runExceptT (k s1 s2)
 
 -- | Simplify @BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) get ExceptLiftCont) (ExceptStep k)@.
 exceptGetCollapse ::
@@ -846,7 +846,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(Either e b)
                             @(BindComp @m @s @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @s @a f) (ExceptStep @e @m @a @b g))
                             @(ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))
-                            (\st -> mRefl @m @(Either e b) @(BindOp m (Either e a) (Either e b) (UnExceptT (f st)) (ExceptStep @e @m @a @b g)))
+                            (\st -> mRefl @m @(Either e b) @(BindOp m (Either e a) (Either e b) (runExceptT (f st)) (ExceptStep @e @m @a @b g)))
                         )
                     )
                 )
@@ -927,7 +927,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(BindComp @m @() @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @() @a f) (ExceptStep @e @m @a @b g))
                             @(ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))
                             st
-                            (mRefl @m @(Either e b) @(BindOp m (Either e a) (Either e b) (UnExceptT (f '())) (ExceptStep @e @m @a @b g)))
+                            (mRefl @m @(Either e b) @(BindOp m (Either e a) (Either e b) (runExceptT (f '())) (ExceptStep @e @m @a @b g)))
                         )
                     )
                 )
@@ -1191,7 +1191,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                                     @(Either e a)
                                     @(ExceptUnwrapCont @e @m @s @a (StateGetGetInner @s @(ExceptT e m) @a k s1))
                                     @(StateGetGetInner @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k) s1)
-                                    (\s2 -> mRefl @m @(Either e a) @(UnExceptT (k s1 s2)))
+                                    (\s2 -> mRefl @m @(Either e a) @(runExceptT (k s1 s2)))
                                 )
                         )
                     )
@@ -1215,7 +1215,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(Either e a)
                             @(StateDiagCont @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))
                             @(ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))
-                            (\st -> mRefl @m @(Either e a) @(UnExceptT (k st st)))
+                            (\st -> mRefl @m @(Either e a) @(runExceptT (k st st)))
                         )
                     )
                     ( mSym

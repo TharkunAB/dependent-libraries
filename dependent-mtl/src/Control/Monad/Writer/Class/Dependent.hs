@@ -40,13 +40,13 @@ import Control.Monad.Trans.Except.Dependent (
     ExceptStep,
     ExceptT (..),
     ExceptTEq (..),
-    UnExceptT,
+    runExceptT (..),
  )
 import Control.Monad.Trans.Identity.Dependent (
     IdentityStep,
     IdentityT (..),
     IdentityTEq (..),
-    UnIdentityT,
+    runIdentityT (..),
  )
 import Control.Monad.Trans.Reader.Dependent (
     ReaderStep,
@@ -228,11 +228,11 @@ eqUnWriter ::
     UnWriterT u acc :~: UnWriterT v acc
 eqUnWriter Refl = Refl
 
--- | Congruence for 'UnIdentityT'.
+-- | Congruence for 'runIdentityT'.
 eqUnIdentity ::
     forall m a (u :: IdentityT m a) (v :: IdentityT m a).
     u :~: v ->
-    UnIdentityT u :~: UnIdentityT v
+    runIdentityT u :~: runIdentityT v
 eqUnIdentity Refl = Refl
 
 -- | Congruence for 'UnReaderT' at environment @env@.
@@ -249,11 +249,11 @@ eqUnState ::
     UnStateT u st :~: UnStateT v st
 eqUnState Refl = Refl
 
--- | Congruence for 'UnExceptT'.
+-- | Congruence for 'runExceptT'.
 eqUnExcept ::
     forall e m a (u :: ExceptT e m a) (v :: ExceptT e m a).
     u :~: v ->
-    UnExceptT u :~: UnExceptT v
+    runExceptT u :~: runExceptT v
 eqUnExcept Refl = Refl
 
 type instance
@@ -327,8 +327,8 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
 -- Lifting instance: IdentityT m
 
 type instance WriterOp w (IdentityT m) a x w1 = MkIdentityT (WriterOp w m a x w1)
-type instance WriterListenOp w (IdentityT m) a mx = MkIdentityT (WriterListenOp w m a (UnIdentityT mx))
-type instance WriterPassOp w (IdentityT m) a mx = MkIdentityT (WriterPassOp w m a (UnIdentityT mx))
+type instance WriterListenOp w (IdentityT m) a mx = MkIdentityT (WriterListenOp w m a (runIdentityT mx))
+type instance WriterPassOp w (IdentityT m) a mx = MkIdentityT (WriterPassOp w m a (runIdentityT mx))
 
 instance (LawfulMonadWriter w m) => LawfulMonadWriter w (IdentityT m) where
     mWriter p = MkIdentityT (mWriter p)
@@ -365,7 +365,7 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (IdentityT m) where
     mwListenWriter @a @x w1 = MkIdentityTEq (mwListenWriter @w @m @a @x w1)
     mwListenPureCore @a @x = MkIdentityTEq (mwListenPureCore @w @m @a @x)
     mwPassCong @a @mx @my (MkIdentityTEq eq) =
-        MkIdentityTEq (mwPassCong @w @m @a @(UnIdentityT mx) @(UnIdentityT my) eq)
+        MkIdentityTEq (mwPassCong @w @m @a @(runIdentityT mx) @(runIdentityT my) eq)
     mwPassPureId @a @x = MkIdentityTEq (mwPassPureId @w @m @a @x)
 
 -- Lifting instance: ReaderT r m
@@ -599,10 +599,10 @@ type ExceptPassCont @m @e @a @w = \res -> PureOp m (Either e a, w %U -> w) (Exce
 type instance WriterOp w (ExceptT e m) a x w1 = MkExceptT (WriterOp w m (Either e a) (Right x) w1)
 type instance
     WriterListenOp w (ExceptT e m) a mx =
-        MkExceptT (BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (UnExceptT mx)) (ExceptListenCont @m @e @a @w))
+        MkExceptT (BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (runExceptT mx)) (ExceptListenCont @m @e @a @w))
 type instance
     WriterPassOp w (ExceptT e m) a mx =
-        MkExceptT (WriterPassOp w m (Either e a) (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (UnExceptT mx) (ExceptPassCont @m @e @a @w)))
+        MkExceptT (WriterPassOp w m (Either e a) (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT mx) (ExceptPassCont @m @e @a @w)))
 
 instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
     mWriter (x, w1) = MkExceptT (mWriter (Right x, w1))
@@ -699,14 +699,14 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
                 @w
                 @m
                 @(Either e a)
-                @(BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (UnExceptT mx) (ExceptPassCont @m @e @a @w))
-                @(BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (UnExceptT my) (ExceptPassCont @m @e @a @w))
+                @(BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT mx) (ExceptPassCont @m @e @a @w))
+                @(BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT my) (ExceptPassCont @m @e @a @w))
                 ( mBindCongL
                     @m
                     @(Either e (a, w %U -> w))
                     @(Either e a, w %U -> w)
-                    @(UnExceptT mx)
-                    @(UnExceptT my)
+                    @(runExceptT mx)
+                    @(runExceptT my)
                     @(ExceptPassCont @m @e @a @w)
                     eq
                 )

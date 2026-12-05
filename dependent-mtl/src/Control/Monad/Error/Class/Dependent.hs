@@ -35,10 +35,10 @@ import Control.Monad.Trans.Except.Dependent (
     ExceptT (..),
     ExceptTEq (..),
     ThrowOp,
-    UnExceptT,
     catchE,
     catchPure,
     catchThrow,
+    runExceptT (..),
     throwBind,
     throwE,
  )
@@ -46,8 +46,7 @@ import Control.Monad.Trans.Identity.Dependent (
     IdentityStep,
     IdentityT (..),
     IdentityTEq (..),
-    UnIdentityT,
-    runIdentityT,
+    runIdentityT (..),
  )
 import Control.Monad.Trans.Reader.Dependent (
     ReaderStep,
@@ -217,7 +216,7 @@ instance (LawfulMonad m) => LawfulMonadError e (ExceptT e m) where
                                 mRefl
                                     @m
                                     @(Either e a)
-                                    @(BindOp m (Either e a) (Either e a) (UnExceptT (h1 err)) (CatchStep @e @m @a h2))
+                                    @(BindOp m (Either e a) (Either e a) (runExceptT (h1 err)) (CatchStep @e @m @a h2))
                             Right val ->
                                 mLeftId @m @(Either e a) @(Either e a) @(Right val) @(CatchStep @e @m @a h2)
                         )
@@ -229,7 +228,7 @@ instance (LawfulMonad m) => LawfulMonadError e (ExceptT e m) where
 type instance ErrorThrowOp e (IdentityT m) a err = MkIdentityT (ErrorThrowOp e m a err)
 type instance
     ErrorCatchOp e (IdentityT m) a mx h =
-        MkIdentityT (ErrorCatchOp e m a (UnIdentityT mx) (IdentityStep @m @e @a h))
+        MkIdentityT (ErrorCatchOp e m a (runIdentityT mx) (IdentityStep @m @e @a h))
 
 instance (LawfulMonadError e m) => LawfulMonadError e (IdentityT m) where
     mThrowError err = MkIdentityT (mThrowError err)
@@ -269,7 +268,7 @@ instance (LawfulMonadError e m) => LawfulMonadError e (IdentityT m) where
                         @(ErrorCatchComp @e @m @a (IdentityStep @m @e @a h1) (IdentityStep @m @e @a h2))
                         @(IdentityStep @m @e @a (ErrorCatchComp @e @(IdentityT m) @a h1 h2))
                         inner
-                        (\err -> mRefl @m @a @(ErrorCatchOp e m a (UnIdentityT (h1 err)) (IdentityStep @m @e @a h2)))
+                        (\err -> mRefl @m @a @(ErrorCatchOp e m a (runIdentityT (h1 err)) (IdentityStep @m @e @a h2)))
                     )
                 )
 

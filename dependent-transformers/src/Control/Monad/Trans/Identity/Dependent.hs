@@ -9,7 +9,7 @@
 -}
 module Control.Monad.Trans.Identity.Dependent (
     IdentityT (..),
-    runIdentityT,
+    runIdentityT (..),
     UnIdentityT,
     IdentityTEq (..),
     IdentityStep,
@@ -38,39 +38,38 @@ runIdentityT :: forall m a. IdentityT m a -> m a
 runIdentityT (MkIdentityT mx) = mx
 
 -- | Type-level projection of 'IdentityT'.
-type family UnIdentityT (x :: IdentityT m a) :: m a where
-    UnIdentityT (MkIdentityT mx) = mx
+type UnIdentityT (x :: IdentityT m a) = runIdentityT x
 
 -- | Setoid equivalence lifted through 'IdentityT'.
 data IdentityTEq (m :: Type -> Type) (a :: Type) (x :: IdentityT m a) (y :: IdentityT m a) where
     MkIdentityTEq ::
         forall {m :: Type -> Type} {a} {x :: IdentityT m a} {y :: IdentityT m a}.
-        MonadEq m a (UnIdentityT x) (UnIdentityT y) ->
+        MonadEq m a (runIdentityT x) (runIdentityT y) ->
         IdentityTEq m a x y
 
 -- | Type-level continuation unwrapping 'IdentityT' results.
 type IdentityStep ::
     forall (m :: Type -> Type) (a :: Type) (b :: Type).
     (a %U -> IdentityT m b) -> a %U -> m b
-type IdentityStep @m @a @b k = \x -> UnIdentityT (k x)
+type IdentityStep @m @a @b k = \x -> runIdentityT (k x)
 
 type instance MonadEq (IdentityT m) a x y = IdentityTEq m a x y
 type instance PureOp (IdentityT m) a x = MkIdentityT (PureOp m a x)
 type instance
     BindOp (IdentityT m) a b mx k =
-        MkIdentityT (BindOp m a b (UnIdentityT mx) (IdentityStep @m @a @b k))
+        MkIdentityT (BindOp m a b (runIdentityT mx) (IdentityStep @m @a @b k))
 type instance LiftOp IdentityT m a mx = MkIdentityT mx
 
 instance (LawfulMonad m) => LawfulMonad (IdentityT m) where
     mPure x = MkIdentityT (mPure x)
     mBind (MkIdentityT mx) k = MkIdentityT (mBind mx (\x -> runIdentityT (k x)))
-    mRefl @a @x = MkIdentityTEq (mRefl @m @a @(UnIdentityT x))
+    mRefl @a @x = MkIdentityTEq (mRefl @m @a @(runIdentityT x))
     mSym @a @x @y (MkIdentityTEq eq) =
-        MkIdentityTEq (mSym @m @a @(UnIdentityT x) @(UnIdentityT y) eq)
+        MkIdentityTEq (mSym @m @a @(runIdentityT x) @(runIdentityT y) eq)
     mTrans @a @x @y @z (MkIdentityTEq eq1) (MkIdentityTEq eq2) =
-        MkIdentityTEq (mTrans @m @a @(UnIdentityT x) @(UnIdentityT y) @(UnIdentityT z) eq1 eq2)
+        MkIdentityTEq (mTrans @m @a @(runIdentityT x) @(runIdentityT y) @(runIdentityT z) eq1 eq2)
     mBindCongL @a @b @mx @my @k (MkIdentityTEq eq) =
-        MkIdentityTEq (mBindCongL @m @a @b @(UnIdentityT mx) @(UnIdentityT my) @(IdentityStep @m @a @b k) eq)
+        MkIdentityTEq (mBindCongL @m @a @b @(runIdentityT mx) @(runIdentityT my) @(IdentityStep @m @a @b k) eq)
     mBindCong @a @b @my @f @g mx = case mx of
         MkIdentityT inner -> \(MkIdentityTEq eq) fg ->
             MkIdentityTEq
@@ -78,7 +77,7 @@ instance (LawfulMonad m) => LawfulMonad (IdentityT m) where
                     @m
                     @a
                     @b
-                    @(UnIdentityT my)
+                    @(runIdentityT my)
                     @(IdentityStep @m @a @b f)
                     @(IdentityStep @m @a @b g)
                     inner
@@ -128,7 +127,7 @@ instance (LawfulMonad m) => LawfulMonad (IdentityT m) where
                         @(IdentityStep @m @a @c (BindComp @(IdentityT m) @a @b @c f g))
                         inner
                         (mRefl @m @a @inner)
-                        (\x -> mRefl @m @c @(BindOp m b c (UnIdentityT (f x)) (IdentityStep @m @b @c g)))
+                        (\x -> mRefl @m @c @(BindOp m b c (runIdentityT (f x)) (IdentityStep @m @b @c g)))
                     )
                 )
 

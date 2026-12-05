@@ -12,7 +12,7 @@ monad laws, transformer lifting laws, and exception algebraic laws
 module Control.Monad.Trans.Except.Dependent (
     -- * ExceptT type and equivalence
     ExceptT (..),
-    runExceptT,
+    runExceptT (..),
     UnExceptT,
     ExceptTEq (..),
     RunExceptStep,
@@ -80,8 +80,7 @@ runExceptT :: forall e m a. ExceptT e m a -> m (Either e a)
 runExceptT (MkExceptT mx) = mx
 
 -- | Type-level projection of the inner computation inside 'ExceptT'.
-type family UnExceptT (x :: ExceptT e m a) :: m (Either e a) where
-    UnExceptT (MkExceptT mx) = mx
+type UnExceptT (x :: ExceptT e m a) = runExceptT x
 
 -- | Type-level 'Either' case split for 'ExceptT' bind.
 type family
@@ -95,7 +94,7 @@ type family
         m (Either e b)
     where
     RunExceptStep m e a b _ (Left err) = PureOp m (Either e b) (Left err)
-    RunExceptStep m e a b k (Right val) = UnExceptT (k val)
+    RunExceptStep m e a b k (Right val) = runExceptT (k val)
 
 -- | Type-level lambda wrapping 'RunExceptStep' for 'BindOp'.
 type ExceptStep ::
@@ -111,14 +110,14 @@ type ExceptLiftCont @e @m @a = \x -> PureOp m (Either e a) (Right x)
 data ExceptTEq (e :: Type) (m :: Type -> Type) (a :: Type) (x :: ExceptT e m a) (y :: ExceptT e m a) where
     MkExceptTEq ::
         forall {e} {m :: Type -> Type} {a} {x :: ExceptT e m a} {y :: ExceptT e m a}.
-        MonadEq m (Either e a) (UnExceptT x) (UnExceptT y) ->
+        MonadEq m (Either e a) (runExceptT x) (runExceptT y) ->
         ExceptTEq e m a x y
 
 type instance MonadEq (ExceptT e m) a x y = ExceptTEq e m a x y
 type instance PureOp (ExceptT e m) a x = MkExceptT (PureOp m (Either e a) (Right x))
 type instance
     BindOp (ExceptT e m) a b mx k =
-        MkExceptT (BindOp m (Either e a) (Either e b) (UnExceptT mx) (ExceptStep @e @m @a @b k))
+        MkExceptT (BindOp m (Either e a) (Either e b) (runExceptT mx) (ExceptStep @e @m @a @b k))
 type instance
     LiftOp (ExceptT e) m a mx =
         MkExceptT (BindOp m a (Either e a) mx (ExceptLiftCont @e @m @a))
@@ -134,14 +133,14 @@ instance (LawfulMonad m) => LawfulMonad (ExceptT e m) where
                     Right val -> runExceptT (k val)
                 )
             )
-    mRefl @a @x = MkExceptTEq (mRefl @m @(Either e a) @(UnExceptT x))
+    mRefl @a @x = MkExceptTEq (mRefl @m @(Either e a) @(runExceptT x))
     mSym @a @x @y (MkExceptTEq eq) =
-        MkExceptTEq (mSym @m @(Either e a) @(UnExceptT x) @(UnExceptT y) eq)
+        MkExceptTEq (mSym @m @(Either e a) @(runExceptT x) @(runExceptT y) eq)
     mTrans @a @x @y @z (MkExceptTEq eq1) (MkExceptTEq eq2) =
-        MkExceptTEq (mTrans @m @(Either e a) @(UnExceptT x) @(UnExceptT y) @(UnExceptT z) eq1 eq2)
+        MkExceptTEq (mTrans @m @(Either e a) @(runExceptT x) @(runExceptT y) @(runExceptT z) eq1 eq2)
     mBindCongL @a @b @mx @my @k (MkExceptTEq eq) =
         MkExceptTEq
-            (mBindCongL @m @(Either e a) @(Either e b) @(UnExceptT mx) @(UnExceptT my) @(ExceptStep @e @m @a @b k) eq)
+            (mBindCongL @m @(Either e a) @(Either e b) @(runExceptT mx) @(runExceptT my) @(ExceptStep @e @m @a @b k) eq)
     mBindCong @a @b @my @f @g mx = case mx of
         MkExceptT inner -> \(MkExceptTEq eq) fg ->
             MkExceptTEq
@@ -149,7 +148,7 @@ instance (LawfulMonad m) => LawfulMonad (ExceptT e m) where
                     @m
                     @(Either e a)
                     @(Either e b)
-                    @(UnExceptT my)
+                    @(runExceptT my)
                     @(ExceptStep @e @m @a @b f)
                     @(ExceptStep @e @m @a @b g)
                     inner
@@ -220,7 +219,7 @@ instance (LawfulMonad m) => LawfulMonad (ExceptT e m) where
                                 mRefl
                                     @m
                                     @(Either e c)
-                                    @(BindOp m (Either e b) (Either e c) (UnExceptT (f val)) (ExceptStep @e @m @b @c g))
+                                    @(BindOp m (Either e b) (Either e c) (runExceptT (f val)) (ExceptStep @e @m @b @c g))
                         )
                     )
                 )
@@ -346,7 +345,7 @@ type family
         (res :: Either e a) ::
         m (Either e a)
     where
-    RunCatchStep m e a h (Left err) = UnExceptT (h err)
+    RunCatchStep m e a h (Left err) = runExceptT (h err)
     RunCatchStep m e a _ (Right val) = PureOp m (Either e a) (Right val)
 
 -- | Type-level lambda wrapping 'RunCatchStep'.
@@ -360,7 +359,7 @@ type CatchOp ::
     forall (e :: Type) (m :: Type -> Type) (a :: Type).
     ExceptT e m a -> (e %U -> ExceptT e m a) -> ExceptT e m a
 type CatchOp @e @m @a mx h =
-    MkExceptT (BindOp m (Either e a) (Either e a) (UnExceptT mx) (CatchStep @e @m @a h))
+    MkExceptT (BindOp m (Either e a) (Either e a) (runExceptT mx) (CatchStep @e @m @a h))
 
 -- | Type-level nested catch handler @\err -> catchE (h1 err) h2@.
 type CatchComp ::
@@ -449,7 +448,7 @@ catchAssoc mx = case mx of
                             mRefl
                                 @m
                                 @(Either e a)
-                                @(BindOp m (Either e a) (Either e a) (UnExceptT (h1 err)) (CatchStep @e @m @a h2))
+                                @(BindOp m (Either e a) (Either e a) (runExceptT (h1 err)) (CatchStep @e @m @a h2))
                         Right val ->
                             mLeftId @m @(Either e a) @(Either e a) @(Right val) @(CatchStep @e @m @a h2)
                     )
@@ -478,7 +477,7 @@ type WithExceptOp ::
     forall {mf :: Matchability} (e :: Type) (e' :: Type) (m :: Type -> Type) (a :: Type).
     (e %mf -> e') -> ExceptT e m a -> ExceptT e' m a
 type WithExceptOp @e @e' @m @a f mx =
-    MkExceptT (BindOp m (Either e a) (Either e' a) (UnExceptT mx) (WithExceptStep @e @e' @m @a f))
+    MkExceptT (BindOp m (Either e a) (Either e' a) (runExceptT mx) (WithExceptStep @e @e' @m @a f))
 
 -- | Type-level identity function on error type @e@ for 'withExceptId'.
 type ErrorId :: forall (e :: Type). e %U -> e
