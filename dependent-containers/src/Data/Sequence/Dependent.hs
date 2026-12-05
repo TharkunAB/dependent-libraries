@@ -588,7 +588,10 @@ splitAtSeq (SSucc m') s = case viewLSeq s of
 
 -- | Split a sequence at a runtime Peano index @m@.
 splitAtSeqNat :: forall {n :: Nat} {a}. foreach (m :: Nat) -> Seq (plus m n) a -> (Seq m a, Seq n a)
-splitAtSeqNat m s = splitAtSeq (natToSNat m) s
+splitAtSeqNat Zero s = (Empty, s)
+splitAtSeqNat (Succ m') s = case viewLSeq s of
+    SeqConsL x rest -> case splitAtSeqNat m' rest of
+        (l, r) -> (consSeq x l, r)
 
 -- | Take the first @m@ elements of a sequence of size @plus m n@.
 takeSeq :: forall {n :: Nat} {a}. foreach (m :: Nat) -> Seq (plus m n) a -> Seq m a
