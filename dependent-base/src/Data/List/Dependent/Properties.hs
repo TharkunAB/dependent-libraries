@@ -1,6 +1,5 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ListTuplePuns #-}
 
 -- | Length, concatenation, functor, and reversal laws for ordinary lists.
@@ -107,9 +106,8 @@ lengthMap ::
     foreach (f :: a -> b) ->
     foreach (xs :: [a]) ->
     size (map f xs) :~: size xs
-lengthMap f = \case
-    [] -> Refl
-    _ : xs -> congSucc (lengthMap f xs)
+lengthMap _ [] = Refl
+lengthMap f (_ : xs) = congSucc (lengthMap f xs)
 
 -- | 'zip' produces a list whose length is the minimum of the input lengths.
 lengthZip ::

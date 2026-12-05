@@ -159,8 +159,8 @@ lModifyAtVec (FS i) f (LVCons x xs) = case lModifyAtVec i f xs of
 
 -- | Split a linear vector of length @plus k m@ into a prefix of length @k@ and suffix of length @m@.
 lSplitAtVec :: forall a {m :: Nat}. foreach (k :: Nat) -> LVec (plus k m) a %1 -> (LVec k a, LVec m a)
-lSplitAtVec Zero = \xs -> (LVNil, xs)
-lSplitAtVec (Succ k) = \(LVCons x xs) -> case lSplitAtVec k xs of
+lSplitAtVec Zero xs = (LVNil, xs)
+lSplitAtVec (Succ k) (LVCons x xs) = case lSplitAtVec k xs of
     (pre, suf) -> (LVCons x pre, suf)
 
 -- | Lift an ordinary length-indexed 'Vec' into a linear vector of t'Ur' boxes.

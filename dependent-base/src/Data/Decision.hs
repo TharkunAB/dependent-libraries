@@ -73,15 +73,13 @@ tBool False = type Void
 
 -- | Extract evidence of @p@ when a decision erases to 'True'.
 toWitness :: forall {p}. foreach (d :: Dec p) -> tBool (decToBool d) -> p
-toWitness d = case d of
-    Yes ev -> \_ -> ev
-    No _ -> \v -> absurd v
+toWitness (Yes ev) _ = ev
+toWitness (No _) v = absurd v
 
 -- | Witness that a decision erases to 'True' whenever @p@ holds.
 fromWitness :: forall {p}. foreach (d :: Dec p) -> p -> tBool (decToBool d)
-fromWitness d = case d of
-    Yes _ -> \_ -> ()
-    No notEv -> \ev -> notEv ev
+fromWitness (Yes _) _ = ()
+fromWitness (No notEv) ev = notEv ev
 
 -- | Relate proposition @p@ to a specific Boolean truth value.
 data Reflects (p :: Type) (b :: Bool) where
