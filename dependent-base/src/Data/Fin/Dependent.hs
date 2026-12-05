@@ -8,7 +8,6 @@
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Bounded natural positions ('Fin') strictly below a Peano bound.
 module Data.Fin.Dependent (

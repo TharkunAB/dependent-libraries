@@ -1,5 +1,4 @@
 {-# LANGUAGE DependentTypes #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified total Boolean operations and fundamental algebraic laws.
 module Data.Bool.Dependent (

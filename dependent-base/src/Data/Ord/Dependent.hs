@@ -1,5 +1,4 @@
 {-# LANGUAGE DependentTypes #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified total operations on 'Ordering'.
 module Data.Ord.Dependent (

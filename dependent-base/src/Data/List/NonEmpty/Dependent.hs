@@ -1,6 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified operations and algebraic laws for 'Data.List.NonEmpty.NonEmpty'.
 module Data.List.NonEmpty.Dependent (

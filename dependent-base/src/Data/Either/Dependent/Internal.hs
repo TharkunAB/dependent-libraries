@@ -1,5 +1,4 @@
 {-# LANGUAGE DependentTypes #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified total operations on 'Either' sums.
 module Data.Either.Dependent.Internal (

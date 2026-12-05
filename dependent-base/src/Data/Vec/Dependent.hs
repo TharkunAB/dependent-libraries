@@ -2,7 +2,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
 {-# LANGUAGE StandaloneDeriving #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Length-indexed vectors ('Vec'), safe indexing by 'Fin', and list adapters.
 module Data.Vec.Dependent (

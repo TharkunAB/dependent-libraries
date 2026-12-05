@@ -1,6 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified total operations on ordinary Haskell lists.
 module Data.List.Dependent (

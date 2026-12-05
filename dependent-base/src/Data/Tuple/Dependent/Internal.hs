@@ -1,6 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified total operations on pairs and isomorphism witnesses.
 module Data.Tuple.Dependent.Internal (
