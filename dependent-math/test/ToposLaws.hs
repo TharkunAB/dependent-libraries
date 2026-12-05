@@ -163,7 +163,6 @@ import Data.Category.Yoneda.Dependent (
     applySHSpec,
  )
 import Data.Decision (Void)
-import Data.Kind (Type)
 import Data.Nat.Dependent (LE (..), Nat (..))
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
@@ -510,22 +509,10 @@ checkSetoidCCCHelper andH idB =
                 MkExpHom (Reveal _ Refl) -> True
      in cccOk && directExpOk
 
-withTestOp ::
-    forall {tag :: Type} {s :: Type} {t :: Type} {r :: Type}.
-    SetoidOp tag s t ->
-    (forall (op' :: SetoidOp tag s t). foreach (m :: SetoidHom s t) -> (m :~: SetoidBase op') -> r) ->
-    r
-withTestOp op k = case Reveal op Refl of
-    Reveal op' Refl -> k (SetoidBase op') Refl
-
 checkSetoidCCC :: Bool
 checkSetoidCCC =
-    withTestOp
-        boolAndOp
-        ( \andH Refl ->
-            case idSpec @_ @SetoidHom @(DiscreteSetoid Bool) of
-                Reveal idB Refl -> checkSetoidCCCHelper andH idB
-        )
+    case idSpec @_ @SetoidHom @(DiscreteSetoid Bool) of
+        Reveal idB Refl -> checkSetoidCCCHelper (SetoidBase boolAndOp) idB
 
 -- ---------------------------------------------------------------------------
 -- 5. Heyting algebras, Boolean formulas, PropSetoid, and SplitMono
@@ -665,25 +652,15 @@ checkHeytingAndProp =
                  ) of
                 (MkPropEntails _, MkPropEntails _, MkHEquiv _ _, MkPropEntails _, MkHEquiv _ _, MkPropEntails _, MkPropEntails _, MkHEquiv _ _) -> True
         splitMonoOk =
-            withTestOp
-                boolUnitPairOp
-                ( \m Refl ->
-                    withTestOp
-                        boolUnitFstOp
-                        (\r Refl -> checkSplitMonoHelper m Refl r Refl)
-                )
+            checkSplitMonoHelper (SetoidBase boolUnitPairOp) Refl (SetoidBase boolUnitFstOp) Refl
         properSplitMonoOk =
-            withTestOp
-                unitTrueOp
-                ( \m Refl ->
-                    withTestOp
-                        boolConstUnitOp
-                        ( \r Refl ->
-                            withTestOp
-                                unitFalseOp
-                                (\fFalse Refl -> checkProperSplitMonoHelper m Refl r Refl fFalse Refl)
-                        )
-                )
+            checkProperSplitMonoHelper
+                (SetoidBase unitTrueOp)
+                Refl
+                (SetoidBase boolConstUnitOp)
+                Refl
+                (SetoidBase unitFalseOp)
+                Refl
         pretopOk =
             case trivPretopToTop of
                 MkGrothendieckTopology jMax _ _ _ ->
