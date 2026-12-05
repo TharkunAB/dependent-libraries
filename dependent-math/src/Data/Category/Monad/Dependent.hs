@@ -75,7 +75,8 @@ module Data.Category.Monad.Dependent (
     kleisliAdjunction,
 
     -- * Eilenberg-Moore algebras and adjunction
-    HEq (..),
+    HEq,
+    (:~~:) (HRefl),
     EMCarrier,
     EMStruct,
     EMExtra,
@@ -154,7 +155,7 @@ import Data.Category.Yoneda.Dependent (
 import Data.Kind (Constraint, Type)
 import Data.List.Dependent ((++) (..))
 import Data.Sigma.Dependent (Sigma (Pair))
-import Data.Type.Equality.Dependent (Inspect (..), cong, sym, trans, (:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (..), cong, sym, trans, (:~:) (Refl), (:~~:) (HRefl))
 import Prelude (Maybe (..))
 
 {- Note [A monad is a monoid in the category of endofunctors]
@@ -3104,10 +3105,10 @@ kleisliUnitNat m etaNat =
 -- Eilenberg-Moore category of algebras and Eilenberg-Moore adjunction
 -- ---------------------------------------------------------------------------
 
--- | Heterogeneous propositional equality used to keep promoted morphism indices type-family-free.
+-- | Heterogeneous propositional equality used to keep promoted morphism
+-- indices type-family-free. This is the old name of '(:~~:)'.
 type HEq :: forall {k1} {k2}. k1 -> k2 -> Type
-data HEq x y where
-    HRefl :: forall {k} {x :: k}. HEq x x
+type HEq = (:~~:)
 
 -- | Carrier object in @hom@ of an Eilenberg-Moore algebra tag @alg@.
 type family EMCarrier (alg :: Type) :: obj
