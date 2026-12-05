@@ -138,11 +138,17 @@ after the retained key binder. Every 'BST' value enforces the global binary
 search tree invariant in its type while keeping the exact 4-word node layout
 @(k0, v, l, r)@ of 'PlainBST' at runtime.
 
-Because constructors with retained @foreach@ fields cannot yet be promoted to
-type indices (known limitation L1), 'PlainBST' provides the matching pure
-algebraic model together with certified 'lookupPlain' and 'insertPlain' and
-propositional lookup laws ('lookupPlainEmpty', 'lookupPlainInsertSame',
-'lookupPlainInsertOther').
+The lookup laws use 'PlainBST', not 'BST', for two reasons:
+  1. GHC does not promote 'Node', because its subtree fields are strict
+     (known limitation L10).
+  2. 'lookupBST' and 'insertBST' match on the result of @cmp q k0@ in a
+     @case@ expression. GHC does not reduce such a function in a type.
+     'lookupPlain' and 'insertPlain' pass the comparison result to a
+     helper ('lookupPlainAt', 'insertPlainAt') that matches it in its
+     equations, so they reduce.
+'PlainBST' is the plain tree that matches 'BST'. The propositional lookup
+laws ('lookupPlainEmpty', 'lookupPlainInsertSame', 'lookupPlainInsertOther')
+use 'lookupPlain' and 'insertPlain'.
 -}
 
 -- | Binary search tree whose keys lie strictly between bounds @lo@ and @hi@.
