@@ -810,34 +810,13 @@ type EndoHComp ::
 type EndoHComp (beta :: EndoCat hom h k) (alpha :: EndoCat hom f g) =
     EndoComp (EndoWhiskerR @g beta) (EndoWhiskerL @h alpha)
 
-endoWhiskerLSpec ::
-    forall {obj} {hom :: obj -> obj -> Type} (k :: Type) {f :: Type} {g :: Type}.
-    foreach (alpha :: EndoCat hom f g) ->
-    Inspect (EndoWhiskerL @k alpha)
-endoWhiskerLSpec alpha = Reveal (EndoWhiskerL alpha) Refl
-
-endoWhiskerRSpec ::
-    forall {obj} {hom :: obj -> obj -> Type} (k :: Type) {f :: Type} {g :: Type}.
-    foreach (beta :: EndoCat hom f g) ->
-    Inspect (EndoWhiskerR @k beta)
-endoWhiskerRSpec beta = Reveal (EndoWhiskerR beta) Refl
-
-revealEndoComp ::
-    forall {obj} {hom :: obj -> obj -> Type} {f :: Type} {g :: Type} {h :: Type}.
-    foreach (b :: EndoCat hom g h) ->
-    foreach (a :: EndoCat hom f g) ->
-    Inspect (EndoComp b a)
-revealEndoComp b a = Reveal (EndoComp b a) Refl
-
 -- | Runtime horizontal composition of endofunctor morphisms paired with 'Inspect'.
 endoHComp ::
     forall {obj} {hom :: obj -> obj -> Type} {h :: Type} {k :: Type} {f :: Type} {g :: Type}.
     foreach (beta :: EndoCat hom h k) ->
     foreach (alpha :: EndoCat hom f g) ->
     Inspect (EndoHComp beta alpha)
-endoHComp beta alpha = case endoWhiskerRSpec @g beta of
-    Reveal wR Refl -> case endoWhiskerLSpec @h alpha of
-        Reveal wL Refl -> revealEndoComp wR wL
+endoHComp beta alpha = Reveal (EndoComp (EndoWhiskerR beta) (EndoWhiskerL alpha)) Refl
 
 -- | Evaluate an 'EndoCat' morphism at an object @a :: obj@.
 type EvalEndoComp ::
@@ -3600,11 +3579,6 @@ type instance
         alg =
         EMCounit @alg @(EMCarrier alg) @(EMStruct hom t alg) Refl HRefl
 
-revealEMCounit ::
-    forall {obj} (hom :: obj -> obj -> Type) (t :: Type) (etaTag :: Type) (muTag :: Type) (alg :: Type).
-    Inspect (EMCounit @alg @(EMCarrier alg) @(EMStruct hom t alg) Refl HRefl :: EMCat hom t etaTag muTag (FreeEMAlg hom t muTag (EMCarrier alg)) alg)
-revealEMCounit = Reveal (EMCounit Refl HRefl) Refl
-
 -- | Eilenberg-Moore adjunction @F^T -| U^T@ splitting any monad @(t, etaTag, muTag)@.
 emAdjunction ::
     forall {obj} (hom :: obj -> obj -> Type) (t :: Type) (etaTag :: Type) (muTag :: Type).
@@ -3622,7 +3596,7 @@ emAdjunction =
             MkAdjunction
                 (MkGenNatTrans etaC etaNat)
                 ( MkGenNatTrans
-                    (\ @alg -> revealEMCounit @hom @t @etaTag @muTag @alg)
+                    (\ @_ -> Reveal (EMCounit Refl HRefl) Refl)
                     (\ @_ @_ f -> MkEqMor (MkEMCatEq (emHomLaw f)))
                 )
                 (\ @a -> MkEqMor (MkEMCatEq (rightLaw @a)))
@@ -3736,12 +3710,6 @@ mapAppendDist m (x : xs) ys =
     case evalHaskSpec m x of
         Reveal mx Refl -> cong (mx :) (mapAppendDist m xs ys)
 
-revealHaskConcat :: forall a. Inspect (HaskConcat :: HaskCat [[a]] [a])
-revealHaskConcat = Reveal HaskConcat Refl
-
-revealHaskMapList :: forall {a} {b}. foreach (m :: HaskCat a b) -> Inspect (HaskMapList m)
-revealHaskMapList m = Reveal (HaskMapList m) Refl
-
 concatAppendDist ::
     forall a.
     foreach (xss :: [[a]]) ->
@@ -3749,13 +3717,12 @@ concatAppendDist ::
     EvalHask HaskConcat (xss ++ yss) :~: (EvalHask HaskConcat xss ++ EvalHask HaskConcat yss)
 concatAppendDist [] _ = Refl
 concatAppendDist (xs : xss) yss =
-    case revealHaskConcat @a of
-        Reveal hc Refl -> case evalHaskSpec hc xss of
-            Reveal cxss Refl -> case evalHaskSpec hc yss of
-                Reveal cyss Refl ->
-                    trans
-                        (cong (xs ++) (concatAppendDist xss yss))
-                        (sym (listAppendAssoc xs cxss cyss))
+    case evalHaskSpec (HaskConcat @a) xss of
+        Reveal cxss Refl -> case evalHaskSpec (HaskConcat @a) yss of
+            Reveal cyss Refl ->
+                trans
+                    (cong (xs ++) (concatAppendDist xss yss))
+                    (sym (listAppendAssoc xs cxss cyss))
 
 listMuNat ::
     forall {a} {b}.
@@ -3765,14 +3732,12 @@ listMuNat ::
         :~: EvalHask (HaskComp (HaskMapList m) HaskConcat) xss
 listMuNat _ [] = Refl
 listMuNat m (xs : xss) =
-    case revealHaskMapList m of
-        Reveal mlm Refl -> case revealHaskConcat @a of
-            Reveal hc Refl -> case evalHaskSpec mlm xs of
-                Reveal mxs Refl -> case evalHaskSpec hc xss of
-                    Reveal cxss Refl ->
-                        trans
-                            (cong (mxs ++) (listMuNat m xss))
-                            (sym (mapAppendDist m xs cxss))
+    case evalHaskSpec (HaskMapList m) xs of
+        Reveal mxs Refl -> case evalHaskSpec (HaskConcat @a) xss of
+            Reveal cxss Refl ->
+                trans
+                    (cong (mxs ++) (listMuNat m xss))
+                    (sym (mapAppendDist m xs cxss))
 
 listRightUnit ::
     forall a.
@@ -3788,14 +3753,12 @@ listAssoc ::
         :~: EvalHask (HaskComp HaskConcat (HaskMapList HaskConcat)) xsss
 listAssoc [] = Refl
 listAssoc (xss : xsss) =
-    case revealHaskConcat @a of
-        Reveal hc1 Refl -> case revealHaskConcat @[a] of
-            Reveal hc2 Refl -> case evalHaskSpec hc1 xss of
-                Reveal cxss Refl -> case evalHaskSpec hc2 xsss of
-                    Reveal cxsss Refl ->
-                        trans
-                            (concatAppendDist xss cxsss)
-                            (cong (cxss ++) (listAssoc xsss))
+    case evalHaskSpec (HaskConcat @a) xss of
+        Reveal cxss Refl -> case evalHaskSpec (HaskConcat @[a]) xsss of
+            Reveal cxsss Refl ->
+                trans
+                    (concatAppendDist xss cxsss)
+                    (cong (cxss ++) (listAssoc xsss))
 
 -- | Verified list monad on 'HaskCat'.
 listMonad :: CatMonad HaskCat HaskListF ListEtaNT ListMuNT

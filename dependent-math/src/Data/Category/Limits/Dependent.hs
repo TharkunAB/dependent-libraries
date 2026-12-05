@@ -2441,14 +2441,6 @@ type instance
     ApplySetoidTag (EqMedSTag s t f g u h ih eqH) u (EqSetoid s t f g) z =
         MkEqMedS ih eqH z
 
-revealEqMedS ::
-    forall {s :: Type} {t :: Type} {u :: Type} {f :: SetoidHom s t} {g :: SetoidHom s t} {h :: SetoidHom u s}.
-    foreach (ih :: Inspect h) ->
-    foreach (eqH :: SetoidHomEq u t (SetoidComp f h) (SetoidComp g h)) ->
-    foreach (z :: SCarrier u) ->
-    Inspect (MkEqMedS ih eqH z)
-revealEqMedS ih eqH z = Reveal (MkEqMedS ih eqH z) Refl
-
 eqMedSOp ::
     forall (s :: Type) (t :: Type) (u :: Type) (f :: SetoidHom s t) (g :: SetoidHom s t).
     (IsSetoid s, IsSetoid t, IsSetoid u) =>
@@ -2458,7 +2450,7 @@ eqMedSOp ::
     SetoidOp (EqMedSTag s t f g u h ih eqH) u (EqSetoid s t f g)
 eqMedSOp h ih eqH =
     MkSetoidOp
-        (revealEqMedS ih eqH)
+        (\z -> Reveal (MkEqMedS ih eqH z) Refl)
         (\z1 z2 eqZ -> MkEqS (respectsSH h z1 z2 eqZ))
 
 setoidEqRunMed ::
@@ -2625,17 +2617,6 @@ type instance
     ApplySetoidTag (PbMedSTag a b c f g u h1 h2 ih1 ih2 eqH) u (PbSetoid a b c f g) z =
         MkPbMedS ih1 ih2 eqH z
 
-revealPbMedS ::
-    forall {a :: Type} {b :: Type} {c :: Type} {u :: Type}
-           {f :: SetoidHom a c} {g :: SetoidHom b c}
-           {h1 :: SetoidHom u a} {h2 :: SetoidHom u b}.
-    foreach (ih1 :: Inspect h1) ->
-    foreach (ih2 :: Inspect h2) ->
-    foreach (eqH :: SetoidHomEq u c (SetoidComp f h1) (SetoidComp g h2)) ->
-    foreach (z :: SCarrier u) ->
-    Inspect (MkPbMedS ih1 ih2 eqH z)
-revealPbMedS ih1 ih2 eqH z = Reveal (MkPbMedS ih1 ih2 eqH z) Refl
-
 pbMedSOp ::
     forall (a :: Type) (b :: Type) (c :: Type) (u :: Type)
            (f :: SetoidHom a c) (g :: SetoidHom b c).
@@ -2648,7 +2629,7 @@ pbMedSOp ::
     SetoidOp (PbMedSTag a b c f g u h1 h2 ih1 ih2 eqH) u (PbSetoid a b c f g)
 pbMedSOp h1 h2 ih1 ih2 eqH =
     MkSetoidOp
-        (revealPbMedS ih1 ih2 eqH)
+        (\z -> Reveal (MkPbMedS ih1 ih2 eqH z) Refl)
         (\z1 z2 eqZ -> MkEqS (MkPbElemSEq (respectsSH h1 z1 z2 eqZ) (respectsSH h2 z1 z2 eqZ)))
 
 setoidPbRunMed ::
@@ -2728,25 +2709,22 @@ type family MinRightLE m n where
     MinRightLE (Succ _) Zero = LEZero
     MinRightLE (Succ m) (Succ n) = LESucc (MinRightLE m n)
 
-revealLEZero :: forall {n :: Nat}. Inspect (LEZero :: LE Zero n)
-revealLEZero = Reveal LEZero Refl
-
 minLeftSuccSpec :: foreach (m :: Nat) -> foreach (n :: Nat) -> Inspect (MinLeftLE (Succ m) n)
-minLeftSuccSpec _ Zero = revealLEZero
+minLeftSuccSpec _ Zero = Reveal LEZero Refl
 minLeftSuccSpec m (Succ n) = case minLeftSpec m n of
     Reveal r Refl -> Reveal (LESucc r) Refl
 
 minLeftSpec :: foreach (m :: Nat) -> foreach (n :: Nat) -> Inspect (MinLeftLE m n)
-minLeftSpec Zero _ = revealLEZero
+minLeftSpec Zero _ = Reveal LEZero Refl
 minLeftSpec (Succ m) n = minLeftSuccSpec m n
 
 minRightSuccSpec :: foreach (m :: Nat) -> foreach (n :: Nat) -> Inspect (MinRightLE (Succ m) n)
-minRightSuccSpec _ Zero = revealLEZero
+minRightSuccSpec _ Zero = Reveal LEZero Refl
 minRightSuccSpec m (Succ n) = case minRightSpec m n of
     Reveal r Refl -> Reveal (LESucc r) Refl
 
 minRightSpec :: foreach (m :: Nat) -> foreach (n :: Nat) -> Inspect (MinRightLE m n)
-minRightSpec Zero _ = revealLEZero
+minRightSpec Zero _ = Reveal LEZero Refl
 minRightSpec (Succ m) n = minRightSuccSpec m n
 
 leReflSpec :: foreach (n :: Nat) -> LE n n
@@ -2797,7 +2775,7 @@ type family LeReflTy n where
     LeReflTy (Succ n) = LESucc (LeReflTy n)
 
 leReflTySpec :: foreach (n :: Nat) -> Inspect (LeReflTy n)
-leReflTySpec Zero = revealLEZero
+leReflTySpec Zero = Reveal LEZero Refl
 leReflTySpec (Succ n) = case leReflTySpec n of
     Reveal r Refl -> Reveal (LESucc r) Refl
 
@@ -2823,16 +2801,16 @@ maxLeftSuccSpec m (Succ n) = case maxLeftSpec m n of
     Reveal r Refl -> Reveal (LESucc r) Refl
 
 maxLeftSpec :: foreach (m :: Nat) -> foreach (n :: Nat) -> Inspect (MaxLeftLE m n)
-maxLeftSpec Zero _ = revealLEZero
+maxLeftSpec Zero _ = Reveal LEZero Refl
 maxLeftSpec (Succ m) n = maxLeftSuccSpec m n
 
 maxRightZeroSpec :: foreach (n :: Nat) -> Inspect (MaxRightLE Zero n)
-maxRightZeroSpec Zero = revealLEZero
+maxRightZeroSpec Zero = Reveal LEZero Refl
 maxRightZeroSpec (Succ n) = case maxRightZeroSpec n of
     Reveal r Refl -> Reveal (LESucc r) Refl
 
 maxRightSuccSpec :: foreach (m :: Nat) -> foreach (n :: Nat) -> Inspect (MaxRightLE (Succ m) n)
-maxRightSuccSpec _ Zero = revealLEZero
+maxRightSuccSpec _ Zero = Reveal LEZero Refl
 maxRightSuccSpec m (Succ n) = case maxRightSpec m n of
     Reveal r Refl -> Reveal (LESucc r) Refl
 

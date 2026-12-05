@@ -887,13 +887,6 @@ type instance
     ApplySetoidTag (ExpCurryTag a b x h ih) x (ExpObjSetoid a b) z =
         MkExpCurry ih z
 
-revealExpCurry ::
-    forall {a :: Type} {b :: Type} {x :: Type} {h :: SetoidHom (ProdSetoid x a) b}.
-    foreach (ih :: Inspect h) ->
-    foreach (z :: SCarrier x) ->
-    Inspect (MkExpCurry ih z)
-revealExpCurry ih z = Reveal (MkExpCurry ih z) Refl
-
 expCurryOp ::
     forall (a :: Type) (b :: Type) (x :: Type).
     (IsSetoid a, IsSetoid b, IsSetoid x) =>
@@ -902,7 +895,7 @@ expCurryOp ::
     SetoidOp (ExpCurryTag a b x h ih) x (ExpObjSetoid a b)
 expCurryOp h ih =
     MkSetoidOp
-        (revealExpCurry ih)
+        (\z -> Reveal (MkExpCurry ih z) Refl)
         (\z1 z2 eqZ -> MkEqS (MkExpElemEq (\y -> respectsSH h (z1, y) (z2, y) (MkEqS (MkProdSetoidEq eqZ (sRefl @a))))))
 
 setoidExpBeta ::
@@ -1909,13 +1902,6 @@ data PropCharTag (s :: Type) (x :: Type) (m :: SetoidHom s x) (im :: Inspect m)
 
 type instance ApplySetoidTag (PropCharTag s x m im) x PropSetoid z = 'PropInImage im z
 
-revealPropInImage ::
-    forall {s :: Type} {x :: Type} {m :: SetoidHom s x}.
-    foreach (im :: Inspect m) ->
-    foreach (z :: SCarrier x) ->
-    Inspect ('PropInImage im z)
-revealPropInImage im z = Reveal (PropInImage im z) Refl
-
 propCharOp ::
     forall (s :: Type) (x :: Type).
     (IsSetoid s, IsSetoid x) =>
@@ -1924,7 +1910,7 @@ propCharOp ::
     SetoidOp (PropCharTag s x m im) x PropSetoid
 propCharOp _ im =
     MkSetoidOp
-        (revealPropInImage im)
+        (\z -> Reveal (PropInImage im z) Refl)
         ( \_ _ eqZ ->
             MkEqS
                 ( MkPropIff
