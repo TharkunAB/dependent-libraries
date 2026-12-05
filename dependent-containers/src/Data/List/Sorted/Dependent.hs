@@ -29,12 +29,27 @@ module Data.List.Sorted.Dependent (
 ) where
 
 import Data.Decision (Dec (..), Void)
-import Data.List.Sorted.Dependent.Internal (insertBy (..), insertSort (..))
 import Data.Ord.Dependent (Ordering (..))
 import Data.Relation.Dependent (IsTotalOrder (..), NotGT (..), OrdW (..))
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Prelude ()
+
+-- | Continue 'insertBy' with the result of comparing @x@ with @y@.
+insertAt :: forall a. Ordering -> (a -> a -> Ordering) -> a -> a -> [a] -> [a]
+insertAt GT cmp x y ys = y : insertBy cmp x ys
+insertAt LT _ x y ys = x : y : ys
+insertAt EQ _ x y ys = x : y : ys
+
+-- | Insert an element before the first element that is not smaller under @cmp@.
+insertBy :: forall a. (a -> a -> Ordering) -> a -> [a] -> [a]
+insertBy _ x [] = x : []
+insertBy cmp x (y : ys) = insertAt (cmp x y) cmp x y ys
+
+-- | Sort a list in ascending order under @cmp@ by structural insertion sort.
+insertSort :: forall a. (a -> a -> Ordering) -> [a] -> [a]
+insertSort _ [] = []
+insertSort cmp (x : xs) = insertBy cmp x (insertSort cmp xs)
 
 -- | Evidence that a list is sorted in ascending order under @cmp@.
 data Sorted (cmp :: a %U -> a %U -> Ordering) (xs :: [a]) where

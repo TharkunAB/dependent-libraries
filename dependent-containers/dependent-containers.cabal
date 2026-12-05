@@ -39,15 +39,6 @@ library
     Data.Tree.RedBlack.Dependent
     Data.Trie.Dependent
 
-  other-modules:
-    Data.Heap.Dependent.Internal
-    Data.List.Sorted.Dependent.Internal
-    Data.NatMap.Dependent.Internal
-    Data.NatSet.Dependent.Internal
-    Data.Tree.BST.Dependent.Internal
-    Data.Tree.Dependent.Internal
-    Data.Trie.Dependent.Internal
-
   hs-source-dirs: src
   default-language: GHC2024
   ghc-options:

@@ -41,7 +41,6 @@ module Data.Heap.Dependent (
     heapSort,
 ) where
 
-import Data.Heap.Dependent.Internal (isNotGT (..), leNatBool (..))
 import Data.List.Sorted.Dependent (Sorted (..), SortedList)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Ord.Dependent (Ordering (..))
@@ -52,6 +51,18 @@ import Data.Tree.BST.Dependent (Ext (..), cmpExt (..))
 import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Prelude (Bool (..), Either (..), Maybe (..))
+
+-- | Non-strict ordering predicate: 'True' for 'LT' and 'EQ', 'False' for 'GT'.
+isNotGT :: Ordering -> Bool
+isNotGT LT = True
+isNotGT EQ = True
+isNotGT GT = False
+
+-- | Boolean non-strict order @m <= n@ on Peano naturals.
+leNatBool :: Nat -> Nat -> Bool
+leNatBool Zero _ = True
+leNatBool (Succ _) Zero = False
+leNatBool (Succ m) (Succ n) = leNatBool m n
 
 {- Note [Zero-bit 4-word Leftist Heap]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
