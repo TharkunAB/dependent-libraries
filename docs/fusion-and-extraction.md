@@ -134,16 +134,20 @@ lookupAVL = \ @k @lo @hi @h @v cmp q t ->
 
 1. **Spine strictness (`!`) on container constructors (verified at runtime)**:
    strict bangs (`!`) are active on both ordinary indexed constructors
-   (`Data.Sequence.Dependent`: `SNat.SSucc`, `Node2`/`Node3`, `Digit`,
+   (`Data.Sequence.Dependent`: `Node2`/`Node3`, `Digit`,
    `FingerTree.Single`/`Deep`) and retained-binder constructors (`BST.Node`,
    `AVL.ANode`, `RB.RNode`/`BNode`, `Heap.HNode`, `BoundedQueue`, `DTBQueue`).
+   A `foreach` field cannot have a strictness annotation, so the retained
+   sizes of `Node2`/`Node3`/`Deep` and the retained rank of `Heap.HNode` are
+   lazy.
    `dependent-containers-laws` verifies cross-module at both `-O0` and `-O2`
    that constructing `BST.Node`, `AVL.ANode`, `RB.RNode`, `RB.BNode`, or
    `Heap.HNode` with a bottom subtree or balance witness throws `ErrorCall`
    immediately.
-2. **Peano `SNat` measures in `Data.Sequence.Dependent`**:
-   `Data.Sequence.Dependent` caches subtree sizes as unary Peano `SNat` values
-   so `sPlusAssoc` and `splitFin` work without axioms. Pairing machine
+2. **Peano `Nat` measures in `Data.Sequence.Dependent`**:
+   `Node2`, `Node3` and `Deep` retain their subtree sizes as unary Peano
+   `foreach (s :: Nat)` fields, so the size proofs use the `plus` lemmas of
+   `Data.Nat.Dependent.Properties` without axioms. Pairing machine
    `Int#`/`Word#` measures with an erased `Nat` index will yield O(1)
    machine-word measure arithmetic.
 

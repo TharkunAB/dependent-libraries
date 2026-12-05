@@ -97,7 +97,7 @@ plusZeroSucc = plusZero . Succ
 | `Data.IntSet.Dependent` | Big-endian radix Patricia set (`IntSet`) over machine `Int` keys backed by `Data.IntMap.Dependent` |
 | `Data.Queue.Dependent` | Length-indexed purely functional Okasaki banker's queues (`Queue n a`, `SomeQueue`) with zero-bit `plus r f ~ n`, strict balance `LE r f`, O(1) worst-case `headQ`, O(1) amortized `snocQ`/`unconsQ`/`tailQ`, `mapQ`, `appendQ`, and `Vec`/list conversions |
 | `Data.Deque.Dependent` | Length-indexed purely functional Okasaki banker's double-ended queues (`Deque n a`, `SomeDeque`) with symmetric non-empty front/rear ends, O(1) worst-case `headD`/`lastD`/`consD`, O(1) amortized `snocD`/`unconsD`/`unsnocD`, O(1)-swap `reverseD`, `mapD`, and `Vec`/list conversions |
-| `Data.Sequence.Dependent` | Size-indexed 2-3 finger trees (`Seq`, `FingerTree`) with O(1) amortized `consSeq`/`snocSeq`/`viewLSeq`/`viewRSeq`, O(log(min(m, n))) `appendSeq`, `reverseSeq`, `splitAtSeq`/`takeSeq`/`dropSeq`, total non-empty `headSeq`/`lastSeq`, and O(log n) total bounds-checked `indexSeq` |
+| `Data.Sequence.Dependent` | Size-indexed 2-3 finger trees (`Seq`, `FingerTree`) with O(1) amortized `consSeq`/`snocSeq`/`viewLSeq`/`viewRSeq`, O(log(min(m, n))) `appendSeq`, `reverseSeq`, `splitAtSeqNat`/`takeSeq`/`dropSeq`, total non-empty `headSeq`/`lastSeq`, and O(log n) total bounds-checked `indexSeq` |
 | `Data.Graph.Dependent` | Vertex-count-indexed finite directed graphs (`Graph n = Vec [Fin n] n`), certified edge (`Edge`) and directed path (`Path`) witnesses, constructive shortest-path BFS (`findPathGraph`), reachability (`reachableGraph`), graph reversal (`reverseGraph`), Kahn topological sort with certified DAG witnesses (`topSortGraph`, `TopOrder`, `topSortGraphCertified`, `topOrderNoCycle`, `hasCycleGraph`, `isValidTopOrder`), Kosaraju strongly connected components with verified condensation DAGs (`sccGraph`, `SccCondensation`, `sccCondensationGraph`), edge-labeled graphs with proof-producing BFS (`LabeledGraph`, `LabeledPath`, `findLabeledPath`, `foldLabeledPath`), and weighted graphs with constructive Dijkstra shortest paths (`WeightedGraph`, `WeightedPath`, `dijkstraGraph`) |
 | `Data.Map.Dependent` | Intrinsically ordered finite maps (`Map`) backed by `BST` |
 | `Data.Set.Dependent` | Intrinsically ordered finite sets (`Set`) backed by unit-valued `Map` |
@@ -189,7 +189,7 @@ cabal test --with-compiler=/path/to/ghc dependent-base
 ### `dependent-containers` next additions
 
 - **Balanced `Map`/`Set` migration and deletion**: expose `AVL` and `RedBlack` deletion and set operations (`union`, `intersection`, `difference`).
-- **O(log(min(m, n))) `splitAtSeq` and machine-word measures**: upgrade `Data.Sequence.Dependent` splitting to logarithmic `splitTree` and pair `Int#` cached sizes with erased `Nat` indices.
+- **O(log(min(m, n))) `splitAtSeqNat` and machine-word measures**: upgrade `Data.Sequence.Dependent` splitting to logarithmic `splitTree` and replace the retained Peano sizes with `Int#` cached sizes and erased `Nat` indices.
 
 ### Future packages
 
