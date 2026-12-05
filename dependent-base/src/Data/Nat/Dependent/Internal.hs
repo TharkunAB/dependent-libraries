@@ -60,10 +60,7 @@ runtime term and in the type index.
 
 instance Num Nat where
     (+) = plus
-    m * n = times m
-      where
-        times Zero = Zero
-        times (Succ k) = plus n (times k)
+    (*) = mul
     n - Zero = n
     Zero - Succ _ = throw Underflow
     Succ n - Succ m = n - m
