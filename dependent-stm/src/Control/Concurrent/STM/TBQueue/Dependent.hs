@@ -142,11 +142,9 @@ toListBoundedQueue (MkBoundedQueue _ _ _ _ front back) =
 -- | Capacity-indexed bounded FIFO transactional queue.
 data DTBQueue (cap :: Nat) (a :: Type) where
     MkDTBQueue ::
-        forall {cap :: Nat} {a :: Type}.
-        foreach (cap0 :: Nat) ->
-        (cap ~ cap0) =>
-        !(LTNat Zero cap0) ->
-        !(TVar (BoundedQueue cap0 a)) ->
+        foreach (cap :: Nat) ->
+        !(LTNat Zero cap) ->
+        !(TVar (BoundedQueue cap a)) ->
         DTBQueue cap a
 
 -- | Allocate a bounded STM queue with statically verified positive capacity @0 < cap@.
