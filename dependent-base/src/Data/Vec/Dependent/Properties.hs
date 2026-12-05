@@ -10,6 +10,9 @@
 {- | Congruence, indexing, splitting, and concatenation laws for length-indexed
 vectors.
 -}
+-- Keep these laws out of "Data.Vec.Dependent". In the module that defines
+-- 'appendVec', GHC cannot reduce an open call of 'appendVec' in a type
+-- (GHC-70566).
 module Data.Vec.Dependent.Properties (
     SplitVec,
     vconsCong,

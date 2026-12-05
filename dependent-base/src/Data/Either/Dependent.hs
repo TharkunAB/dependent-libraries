@@ -21,21 +21,42 @@ module Data.Either.Dependent (
     sumAssocIso,
 ) where
 
-import Data.Either.Dependent.Internal (
-    Either (..),
-    assocEitherFrom (..),
-    assocEitherTo (..),
-    bimapEither,
-    either,
-    isLeft (..),
-    isRight (..),
-    mapLeft (..),
-    mapRight (..),
-    swapEither (..),
- )
-import Data.Tuple.Dependent.Internal (Iso (MkIso))
+import Data.Either (either (..), isLeft (..), isRight (..))
+import Data.Tuple.Dependent (Iso (MkIso))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
-import Prelude (Bool (True), id (..))
+import Prelude (Bool (True), Either (..), id (..))
+
+-- | Map independent functions over both branches of an 'Either' value.
+bimapEither :: forall a b c d. (a -> c) -> (b -> d) -> Either a b -> Either c d
+bimapEither f _ (Left x) = Left (f x)
+bimapEither _ g (Right y) = Right (g y)
+
+-- | Map a function over the 'Left' branch and preserve 'Right'.
+mapLeft :: forall a b c. (a -> c) -> Either a b -> Either c b
+mapLeft f (Left x) = Left (f x)
+mapLeft _ (Right y) = Right y
+
+-- | Map a function over the 'Right' branch and preserve 'Left'.
+mapRight :: forall a b d. (b -> d) -> Either a b -> Either a d
+mapRight _ (Left x) = Left x
+mapRight g (Right y) = Right (g y)
+
+-- | Exchange the 'Left' and 'Right' branches of an 'Either' sum.
+swapEither :: forall a b. Either a b -> Either b a
+swapEither (Left x) = Right x
+swapEither (Right y) = Left y
+
+-- | Reassociate a left-nested 'Either' sum to the right.
+assocEitherTo :: forall a b c. Either (Either a b) c -> Either a (Either b c)
+assocEitherTo (Left (Left x)) = Left x
+assocEitherTo (Left (Right y)) = Right (Left y)
+assocEitherTo (Right z) = Right (Right z)
+
+-- | Reassociate a right-nested 'Either' sum to the left.
+assocEitherFrom :: forall a b c. Either a (Either b c) -> Either (Either a b) c
+assocEitherFrom (Left x) = Left (Left x)
+assocEitherFrom (Right (Left y)) = Left (Right y)
+assocEitherFrom (Right (Right z)) = Right z
 
 -- | Swapping an 'Either' sum twice returns the original value.
 swapEitherInvolutive ::
