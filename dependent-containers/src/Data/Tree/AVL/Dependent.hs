@@ -44,7 +44,7 @@ module Data.Tree.AVL.Dependent (
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Ord.Dependent (Ordering (..))
-import Data.Relation.Dependent (IsTotalOrder (..), OrdW (..))
+import Data.Relation.Dependent (IsTotalOrder (..))
 import Data.Tree.BST.Dependent (Ext (..), cmpExt (..))
 import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent (U, (:~:) (Refl))
@@ -123,17 +123,6 @@ cmpExtTrans _ ord x y z xy yz = case x of
         NegInf -> case xy of {}
         Key _ -> case xy of {}
         PosInf -> case xy of {}
-
-cmpOrdW ::
-    forall {a}.
-    foreach (cmp :: a -> a -> Ordering) ->
-    foreach (x :: a) ->
-    foreach (y :: a) ->
-    OrdW (cmp x y)
-cmpOrdW cmp x y = case cmp x y of
-    LT -> LTW
-    EQ -> EQW
-    GT -> GTW
 
 -- | The empty AVL tree of height 'Zero'.
 emptyAVL :: forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k} {hi :: Ext k} {v}. AVL cmp lo hi Zero v
@@ -311,15 +300,15 @@ insertAVL ::
     InsertAVL cmp lo hi h v
 insertAVL cmp ord lo hi q val t = case t of
     ALeaf -> GrowH (ANode q BalE val ALeaf ALeaf)
-    ANode k0 bal v0 l r -> case cmpOrdW cmp q k0 of
-        EQW -> SameH (ANode k0 bal val l r)
-        LTW -> case insertAVL cmp ord lo (Key k0) q val l of
+    ANode k0 bal v0 l r -> case cmp q k0 of
+        EQ -> SameH (ANode k0 bal val l r)
+        LT -> case insertAVL cmp ord lo (Key k0) q val l of
             SameH l' -> SameH (ANode k0 bal v0 l' r)
             GrowH l' -> case bal of
                 BalR -> SameH (ANode k0 BalE v0 l' r)
                 BalE -> GrowH (ANode k0 BalL v0 l' r)
                 BalL -> rotRight cmp ord lo hi k0 v0 l' r
-        GTW -> case ord of
+        GT -> case ord of
             MkIsTotalOrder _ _ fl _ ->
                 case fl q k0 (Refl :: cmp q k0 :~: GT) of
                     Refl -> case insertAVL cmp ord (Key k0) hi q val r of

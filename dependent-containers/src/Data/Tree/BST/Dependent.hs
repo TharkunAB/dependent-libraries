@@ -40,7 +40,7 @@ import Data.Decision (Not, absurd)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Ord.Dependent (Ordering (..))
-import Data.Relation.Dependent (IsTotalOrder (..), OrdW (..))
+import Data.Relation.Dependent (IsTotalOrder (..))
 import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Prelude (Bool (..), Eq, Maybe (..), Show)
@@ -194,17 +194,6 @@ lookupBST cmp q t = case t of
         EQ -> Just v
         GT -> lookupBST cmp q r
 
-cmpOrdW ::
-    forall {a}.
-    foreach (cmp :: a -> a -> Ordering) ->
-    foreach (x :: a) ->
-    foreach (y :: a) ->
-    OrdW (cmp x y)
-cmpOrdW cmp x y = case cmp x y of
-    LT -> LTW
-    EQ -> EQW
-    GT -> GTW
-
 -- | Insert or update @(q, val)@ in a bounded 'BST', preserving the @(lo, hi)@ bounds.
 insertBST ::
     forall {k} {lo :: Ext k} {hi :: Ext k} {v}.
@@ -217,10 +206,10 @@ insertBST ::
     BST cmp lo hi v
 insertBST cmp ord q val t = case t of
     Leaf -> Node q val Leaf Leaf
-    Node k0 v0 l r -> case cmpOrdW cmp q k0 of
-        LTW -> Node k0 v0 (insertBST cmp ord q val l) r
-        EQW -> Node k0 val l r
-        GTW -> case ord of
+    Node k0 v0 l r -> case cmp q k0 of
+        LT -> Node k0 v0 (insertBST cmp ord q val l) r
+        EQ -> Node k0 val l r
+        GT -> case ord of
             MkIsTotalOrder _ _ fl _ -> case fl q k0 (Refl :: cmp q k0 :~: GT) of
                 Refl -> Node k0 v0 l (insertBST cmp ord q val r)
 

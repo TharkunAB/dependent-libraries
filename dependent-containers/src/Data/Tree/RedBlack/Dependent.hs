@@ -45,7 +45,7 @@ module Data.Tree.RedBlack.Dependent (
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Ord.Dependent (Ordering (..))
-import Data.Relation.Dependent (IsTotalOrder (..), OrdW (..))
+import Data.Relation.Dependent (IsTotalOrder (..))
 import Data.Tree.AVL.Dependent (cmpExtTrans)
 import Data.Tree.BST.Dependent (Ext (..), cmpExt (..))
 import Data.Type.Equality (type (~))
@@ -119,17 +119,6 @@ data AlmostRB (cmp :: k %U -> k %U -> Ordering) (lo :: Ext k) (hi :: Ext k) (bh 
         !(RB cmp lo (Key k0) cl bh v) ->
         !(RB cmp (Key k0) hi cr bh v) ->
         AlmostRB cmp lo hi bh v
-
-cmpOrdW ::
-    forall {a}.
-    foreach (cmp :: a -> a -> Ordering) ->
-    foreach (x :: a) ->
-    foreach (y :: a) ->
-    OrdW (cmp x y)
-cmpOrdW cmp x y = case cmp x y of
-    LT -> LTW
-    EQ -> EQW
-    GT -> GTW
 
 -- | The empty Red-Black tree (black, black-height 'Zero').
 emptyRB :: forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k} {hi :: Ext k} {v}. RB cmp lo hi B Zero v
@@ -273,10 +262,10 @@ insertB ::
     AnyRB cmp lo hi bh v
 insertB cmp ord lo hi q val t = case t of
     RBLeaf -> MkAnyRB (RNode q val RBLeaf RBLeaf)
-    BNode k0 v0 l r -> case cmpOrdW cmp q k0 of
-        EQW -> MkAnyRB (BNode k0 val l r)
-        LTW -> balanceL cmp ord lo hi k0 v0 (insertAny cmp ord lo (Key k0) q val l) r
-        GTW -> case ord of
+    BNode k0 v0 l r -> case cmp q k0 of
+        EQ -> MkAnyRB (BNode k0 val l r)
+        LT -> balanceL cmp ord lo hi k0 v0 (insertAny cmp ord lo (Key k0) q val l) r
+        GT -> case ord of
             MkIsTotalOrder _ _ fl _ ->
                 case fl q k0 (Refl :: cmp q k0 :~: GT) of
                     Refl -> balanceR cmp ord lo hi k0 v0 l (insertAny cmp ord (Key k0) hi q val r)
@@ -297,11 +286,11 @@ insertAny cmp ord lo hi q val t = case t of
     RBLeaf -> AlmostOK (RNode q val RBLeaf RBLeaf)
     BNode _ _ _ _ -> case insertB cmp ord lo hi q val t of
         MkAnyRB t' -> AlmostOK t'
-    RNode k0 v0 l r -> case cmpOrdW cmp q k0 of
-        EQW -> AlmostOK (RNode k0 val l r)
-        LTW -> case insertB cmp ord lo (Key k0) q val l of
+    RNode k0 v0 l r -> case cmp q k0 of
+        EQ -> AlmostOK (RNode k0 val l r)
+        LT -> case insertB cmp ord lo (Key k0) q val l of
             MkAnyRB l' -> AlmostRR k0 v0 l' r
-        GTW -> case ord of
+        GT -> case ord of
             MkIsTotalOrder _ _ fl _ ->
                 case fl q k0 (Refl :: cmp q k0 :~: GT) of
                     Refl -> case insertB cmp ord (Key k0) hi q val r of

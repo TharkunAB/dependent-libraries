@@ -44,7 +44,7 @@ module Data.Heap.Dependent (
 import Data.List.Sorted.Dependent (Sorted (..), SortedList)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Ord.Dependent (Ordering (..))
-import Data.Relation.Dependent (IsTotalOrder (..), NotGT (..), OrdW (..))
+import Data.Relation.Dependent (IsTotalOrder (..), NotGT (..))
 import Data.Sequence.Dependent (SNat (..), sNatToNat)
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Tree.BST.Dependent (Ext (..), cmpExt (..))
@@ -122,17 +122,6 @@ decLeNatBool (SSucc a) (SSucc b) = decLeNatBool a b
 absurdFalseTrue :: forall a. False :~: True -> a
 absurdFalseTrue = \case {}
 
-cmpOrdW ::
-    forall {a}.
-    foreach (cmp :: a -> a -> Ordering) ->
-    foreach (x :: a) ->
-    foreach (y :: a) ->
-    OrdW (cmp x y)
-cmpOrdW cmp x y = case cmp x y of
-    LT -> LTW
-    EQ -> EQW
-    GT -> GTW
-
 -- | Transitivity of non-strict @isNotGT . cmpExt@ under a total order.
 leExtTrans ::
     forall {k}.
@@ -166,15 +155,15 @@ leExtTrans cmp ord x y z xy yz = case x of
             NegInf -> case yz of {}
             PosInf -> Refl
             Key c -> case ord of
-                MkIsTotalOrder _ eqK _ tr -> case cmpOrdW cmp a b of
-                    GTW -> absurdFalseTrue xy
-                    EQW -> case eqK a b Refl of
+                MkIsTotalOrder _ eqK _ tr -> case cmp a b of
+                    GT -> absurdFalseTrue xy
+                    EQ -> case eqK a b Refl of
                         Refl -> yz
-                    LTW -> case cmpOrdW cmp b c of
-                        GTW -> absurdFalseTrue yz
-                        EQW -> case eqK b c Refl of
+                    LT -> case cmp b c of
+                        GT -> absurdFalseTrue yz
+                        EQ -> case eqK b c Refl of
                             Refl -> xy
-                        LTW -> case tr a b c (Refl :: cmp a b :~: LT) (Refl :: cmp b c :~: LT) of
+                        LT -> case tr a b c (Refl :: cmp a b :~: LT) (Refl :: cmp b c :~: LT) of
                             Refl -> Refl
 
 -- | Build a leftist 'HNode', swapping children if needed so @rr <= rl@.
@@ -218,12 +207,12 @@ mergeLeftist cmp ord _ h1 h2 = case h1 of
     HEmpty -> MkSomeRankHeap h2
     HNode x rk1 l1 r1 -> case h2 of
         HEmpty -> MkSomeRankHeap h1
-        HNode y rk2 l2 r2 -> case cmpOrdW cmp x y of
-            LTW -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
+        HNode y rk2 l2 r2 -> case cmp x y of
+            LT -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
                 MkSomeRankHeap merged -> makeT x l1 merged
-            EQW -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
+            EQ -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
                 MkSomeRankHeap merged -> makeT x l1 merged
-            GTW -> case ord of
+            GT -> case ord of
                 MkIsTotalOrder _ _ fl _ -> case fl x y (Refl :: cmp x y :~: GT) of
                     Refl -> case mergeLeftist cmp ord (Key y) (HNode x rk1 l1 r1) r2 of
                         MkSomeRankHeap merged -> makeT y l2 merged
@@ -351,10 +340,10 @@ leExtToNotGT ::
     foreach (y :: k) ->
     isNotGT (cmpExt cmp (Key x) (Key y)) :~: True ->
     NotGT (cmp x y)
-leExtToNotGT cmp x y eq = case cmpOrdW cmp x y of
-    LTW -> IsLT
-    EQW -> IsEQ
-    GTW -> absurdFalseTrue eq
+leExtToNotGT cmp x y eq = case cmp x y of
+    LT -> IsLT
+    EQ -> IsEQ
+    GT -> absurdFalseTrue eq
 
 -- | Drain a verified 'LeftistHeap' into a 'BoundedSorted' list in O(n log n) time.
 drainSorted ::
