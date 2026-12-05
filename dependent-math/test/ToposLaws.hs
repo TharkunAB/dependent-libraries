@@ -513,7 +513,6 @@ checkSetoidCCCHelper andH idB =
                 MkExpHom (Reveal _ Refl) -> True
      in cccOk && directExpOk
 
-{-# NOINLINE withTestOp #-}
 withTestOp ::
     forall {tag :: Type} {s :: Type} {t :: Type} {r :: Type}.
     SetoidOp tag s t ->
