@@ -64,8 +64,10 @@ with 1-to-4-element 'Digit' buffers at both ends. Each 'Node' and 'Deep'
 node caches its subtree size as an 'SNat' witness, serving two purposes:
   1. Runtime O(1) size queries and O(log n) bounds-checked 'indexSeq'.
   2. Structural proofs of 'plus' associativity and right identity during
-     digit splits and merges, without requiring @foreach@ fields inside
-     existential GADT constructors.
+     digit splits and merges.
+A retained @foreach@ size field gives the same value and the same proofs.
+The exported constructors and 'measure' keep the 'SNat' witness, so that
+the API stays the same.
 -}
 
 -- | Structural singleton witness for a Peano 'Nat' size.
