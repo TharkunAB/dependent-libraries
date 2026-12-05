@@ -10,7 +10,6 @@ module ToposLaws (checkToposTheory) where
 
 import Data.Category.Dependent (CompMor, PreorderMor (..), ThinEq (..))
 import Data.Category.Functor.Dependent (
-    Dict (..),
     EqMor (..),
     FullAndFaithful (..),
     FullPreimage (..),
@@ -86,7 +85,6 @@ import Data.Category.Sheaf.Dependent (
  )
 import Data.Category.Topos.Dependent (
     BoolForm (..),
-    BoolHeyting,
     BoolLE (..),
     CCC (..),
     ClassifyResult (..),
@@ -99,7 +97,6 @@ import Data.Category.Topos.Dependent (
     PropCharSquare (..),
     PropElem (..),
     PropEntails (..),
-    PropHeyting,
     PropHolds (..),
     PropIff (..),
     PropSetoid,
@@ -696,7 +693,6 @@ checkHeytingAndProp =
                                 Reveal id1 Refl ->
                                     case sub id1 (MkInGenSieve (Reveal id1 Refl) () (Reveal id1 Refl) (MkEqMor MkThinEq)) of
                                         () -> True
-        _ = (Dict :: Dict (BoolHeyting ~ BoolHeyting), Dict :: Dict (PropHeyting ~ PropHeyting), Dict :: Dict (PropSetoid ~ PropSetoid))
      in bDecOk && bClassOk && bHeytingOk && pHeytingOk && splitMonoOk && properSplitMonoOk && pretopOk
 
 -- ---------------------------------------------------------------------------
