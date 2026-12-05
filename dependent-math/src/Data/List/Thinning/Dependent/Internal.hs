@@ -5,7 +5,7 @@
 {-# LANGUAGE ListTuplePuns #-}
 -- Required at -O2: SpecConstr rewrites 'thickFin' via SC:thickFin0 when
 -- rewrite rules are enabled, dropping its source-equation table.
-{-# OPTIONS_GHC -fwrite-source-equations -fno-enable-rewrite-rules #-}
+{-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 
 {- | Certified de Bruijn shifting ('shiftVar'), thickening ('thick'), bounded
 'Fin' coface/thickening ('shiftFinAt', 'thickFin'), and order-preserving

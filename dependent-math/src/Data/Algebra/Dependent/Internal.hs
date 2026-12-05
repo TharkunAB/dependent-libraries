@@ -1,6 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified algebraic operations used in "Data.Algebra.Dependent".
 module Data.Algebra.Dependent.Internal (

@@ -1,5 +1,4 @@
 {-# LANGUAGE DependentTypes #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 -- | Certified total comparison functions for 'Bool' and 'Ordering'.
 module Data.Relation.Dependent.Internal (
