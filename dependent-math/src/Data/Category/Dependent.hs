@@ -248,12 +248,9 @@ instance Category Hask where
     morRefl _ = MkHaskEq (\_ -> Refl)
     morSym (MkHaskEq eq) = MkHaskEq (\x -> sym (eq x))
     morTrans (MkHaskEq eq1) (MkHaskEq eq2) = MkHaskEq (\x -> trans (eq1 x) (eq2 x))
-    idLeft h = case h of MkHask _ -> MkHaskEq (\_ -> Refl)
-    idRight h = case h of MkHask _ -> MkHaskEq (\_ -> Refl)
-    compAssoc h g f = case h of
-        MkHask _ -> case g of
-            MkHask _ -> case f of
-                MkHask _ -> MkHaskEq (\_ -> Refl)
+    idLeft (MkHask _) = MkHaskEq (\_ -> Refl)
+    idRight (MkHask _) = MkHaskEq (\_ -> Refl)
+    compAssoc (MkHask _) (MkHask _) (MkHask _) = MkHaskEq (\_ -> Refl)
 
 type instance MorEq (Discrete @k) a b f g = f :~: g
 type instance IdMor (Discrete @k) a = MkDiscrete Refl
@@ -267,12 +264,9 @@ instance Category (Discrete @k) where
     morRefl _ = Refl
     morSym = sym
     morTrans = trans
-    idLeft d = case d of MkDiscrete Refl -> Refl
-    idRight d = case d of MkDiscrete Refl -> Refl
-    compAssoc h g f = case h of
-        MkDiscrete Refl -> case g of
-            MkDiscrete Refl -> case f of
-                MkDiscrete Refl -> Refl
+    idLeft (MkDiscrete Refl) = Refl
+    idRight (MkDiscrete Refl) = Refl
+    compAssoc (MkDiscrete Refl) (MkDiscrete Refl) (MkDiscrete Refl) = Refl
 
 -- | Proof-irrelevant equivalence for thin preorder categories.
 data ThinEq (f :: hom a b) (g :: hom a b) = MkThinEq
@@ -607,7 +601,7 @@ vecFunctor :: forall (n :: Nat). IsFunctor (FlipVec n)
 vecFunctor =
     MkIsFunctor
         mapFlipVec
-        (\v -> case v of MkFlipVec xs -> cong MkFlipVec (mapVecId xs))
+        (\(MkFlipVec xs) -> cong MkFlipVec (mapVecId xs))
         (\ @a @b @c @g @h v -> case v of MkFlipVec xs -> cong MkFlipVec (mapVecCompFun @a @b @c @n @g @h xs))
 
 type instance FmapOp ((,) e) a b h x = secondPair h x
@@ -675,7 +669,7 @@ certifiedVecFunctor :: forall (n :: Nat). CertifiedFunctor (FlipVec n)
 certifiedVecFunctor =
     MkCertifiedFunctor
         (\(MkHask h) x -> Reveal (mapFlipVec h x) Refl)
-        (\v -> case v of MkFlipVec xs -> cong MkFlipVec (mapVecId xs))
+        (\(MkFlipVec xs) -> cong MkFlipVec (mapVecId xs))
         (\ @a @b @c @g @h v -> case v of MkFlipVec xs -> cong MkFlipVec (mapVecCompFun @a @b @c @n @g @h xs))
 
 -- | Certified functor bundle for @((,) e)@ tying runtime mapping to 'FmapOp'.
