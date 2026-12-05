@@ -15,7 +15,7 @@ module Data.Maybe.Dependent.Internal (
     catMaybes (..),
 ) where
 
-import Data.Maybe (fromMaybe (..), isJust (..), isNothing (..), maybe (..))
+import Data.Maybe (fromMaybe (..), isJust (..), isNothing (..), mapMaybe, maybe (..))
 import Prelude (Maybe (..))
 
 -- | Apply a function to the payload of 'Just' and preserve 'Nothing'.
@@ -32,13 +32,6 @@ maybeToList (Just x) = [x]
 listToMaybe :: forall a. [a] -> Maybe a
 listToMaybe [] = Nothing
 listToMaybe (x : _) = Just x
-
--- | Apply a partial function across a list and keep the 'Just' results.
-mapMaybe :: forall a b. (a -> Maybe b) -> [a] -> [b]
-mapMaybe _ [] = []
-mapMaybe f (x : xs) = case f x of
-    Nothing -> mapMaybe f xs
-    Just y -> y : mapMaybe f xs
 
 -- | Collect all 'Just' payloads from a list of 'Maybe' values.
 catMaybes :: forall a. [Maybe a] -> [a]

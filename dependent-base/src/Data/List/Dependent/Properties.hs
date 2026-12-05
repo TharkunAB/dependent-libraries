@@ -175,13 +175,11 @@ lengthShunt ::
     foreach (xs :: [a]) ->
     foreach (acc :: [a]) ->
     size (shunt xs acc) :~: plus (size xs) (size acc)
-lengthShunt [] _ = Refl
-lengthShunt (x : xs) acc =
-    trans (lengthShunt xs (x : acc)) (plusSucc (size xs) (size acc))
+lengthShunt xs acc = lengthReverseOnto xs acc
 
 -- | 'reverseShunt' preserves the length of a list.
 lengthReverseShunt :: forall a. foreach (xs :: [a]) -> size (reverseShunt xs) :~: size xs
-lengthReverseShunt xs = trans (lengthShunt xs []) (plusZero (size xs))
+lengthReverseShunt xs = lengthReverse xs
 
 -- | Shunting @xs@ onto @ys@ reverses @xs@ and appends @ys@.
 shuntAppend ::

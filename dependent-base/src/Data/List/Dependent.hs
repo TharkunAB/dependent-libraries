@@ -24,14 +24,27 @@ size :: forall a. [a] -> Nat
 size [] = Zero
 size (_ : xs) = Succ (size xs)
 
--- | Reverse a list onto an accumulator by structural recursion.
+{- | Reverse a list onto an accumulator. Same as 'List.reverseOnto'.
+See Note [Aliases keep their arguments].
+-}
 shunt :: forall a. [a] -> [a] -> [a]
-shunt [] acc = acc
-shunt (x : xs) acc = shunt xs (x : acc)
+shunt xs acc = List.reverseOnto xs acc
 
--- | Reverse a list using 'shunt' with an empty initial accumulator.
+{- | Reverse a list. Same as 'reverse'.
+See Note [Aliases keep their arguments].
+-}
 reverseShunt :: forall a. [a] -> [a]
-reverseShunt xs = shunt xs []
+reverseShunt xs = reverse xs
+
+{- Note [Aliases keep their arguments]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'shunt' and 'reverseShunt' are the same functions as 'List.reverseOnto' and
+'reverse'. Their definitions keep the arguments. Then a call such as
+@reverseShunt xs@ reduces in a type in an importing module that GHC compiles
+separately, for example a module of a different package. A point-free alias,
+for example @reverseShunt = reverse@, reduces there only when GHC compiles the
+importing module in the same @--make@ invocation.
+-}
 
 -- | Take at most @n@ elements from the front of a list.
 takeSize :: forall a. Nat -> [a] -> [a]
