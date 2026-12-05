@@ -155,7 +155,6 @@ import Data.Category.Yoneda.Dependent (
  )
 import Data.Kind (Constraint, Type)
 import Data.List.Dependent ((++) (..))
-import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (Inspect (..), cong, sym, trans, (:~:) (Refl), (:~~:) (HRefl))
 import Prelude (Maybe (..))
 
@@ -2329,12 +2328,6 @@ kleisliCompSpec (MkKleisli g) (MkKleisli f) =
                                     Reveal extG Refl -> case compSpec @_ @hom extG f of
                                         Reveal res Refl -> Reveal (MkKleisli res) Refl
 
-unKleisliSpec ::
-    forall {obj} {hom :: obj -> obj -> Type} {t :: Type} {etaTag :: Type} {muTag :: Type} {a :: obj} {b :: obj}.
-    foreach (k :: Kleisli hom t etaTag muTag a b) ->
-    some (m :: hom a (EObj t b)) | k :~: MkKleisli m
-unKleisliSpec (MkKleisli m) = Pair m Refl
-
 kleisliCompCong ::
     forall {obj} {hom :: obj -> obj -> Type} {t :: Type} {etaTag :: Type} {muTag :: Type} {a :: obj} {b :: obj} {c :: obj}.
     (KnownCatMonad hom t etaTag muTag, CatObj hom a, CatObj hom b, CatObj hom c) =>
@@ -2345,34 +2338,29 @@ kleisliCompCong ::
     EqMor (Kleisli hom t etaTag muTag) b c g1 g2 ->
     EqMor (Kleisli hom t etaTag muTag) a b f1 f2 ->
     EqMor (Kleisli hom t etaTag muTag) a c (CompMor (Kleisli hom t etaTag muTag) a b c g1 f1) (CompMor (Kleisli hom t etaTag muTag) a b c g2 f2)
-kleisliCompCong kg1 kg2 kf1 kf2 (MkEqMor (MkKleisliEq eqG)) (MkEqMor (MkKleisliEq eqF)) =
-    case unKleisliSpec kg1 of
-        Pair g1 Refl -> case unKleisliSpec kg2 of
-            Pair g2 Refl -> case unKleisliSpec kf1 of
-                Pair f1 Refl -> case unKleisliSpec kf2 of
-                    Pair f2 Refl ->
-                        case catMonad @obj @hom @t @etaTag @muTag of
-                            MkCatMonad _ (MkGenNatTrans muC _) _ _ _ ->
-                                case fObjDict @_ @_ @t @hom @hom @b of
-                                    Dict -> case fObjDict @_ @_ @t @hom @hom @c of
-                                        Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t c) of
-                                            Dict -> case muC @c of
-                                                Reveal muC' Refl -> case fMapSpec @_ @_ @t @hom @hom g1 of
-                                                    Reveal tg1 Refl -> case fMapSpec @_ @_ @t @hom @hom g2 of
-                                                        Reveal tg2 Refl -> case compSpec @_ @hom muC' tg1 of
-                                                            Reveal ext1 Refl -> case compSpec @_ @hom muC' tg2 of
-                                                                Reveal ext2 Refl ->
-                                                                    MkEqMor
-                                                                        ( MkKleisliEq
-                                                                            ( compCong
-                                                                                ext1
-                                                                                ext2
-                                                                                f1
-                                                                                f2
-                                                                                (compCongR muC' tg1 tg2 (fMapCong @_ @_ @t @hom @hom g1 g2 eqG))
-                                                                                eqF
-                                                                            )
-                                                                        )
+kleisliCompCong (MkKleisli g1) (MkKleisli g2) (MkKleisli f1) (MkKleisli f2) (MkEqMor (MkKleisliEq eqG)) (MkEqMor (MkKleisliEq eqF)) =
+    case catMonad @obj @hom @t @etaTag @muTag of
+        MkCatMonad _ (MkGenNatTrans muC _) _ _ _ ->
+            case fObjDict @_ @_ @t @hom @hom @b of
+                Dict -> case fObjDict @_ @_ @t @hom @hom @c of
+                    Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t c) of
+                        Dict -> case muC @c of
+                            Reveal muC' Refl -> case fMapSpec @_ @_ @t @hom @hom g1 of
+                                Reveal tg1 Refl -> case fMapSpec @_ @_ @t @hom @hom g2 of
+                                    Reveal tg2 Refl -> case compSpec @_ @hom muC' tg1 of
+                                        Reveal ext1 Refl -> case compSpec @_ @hom muC' tg2 of
+                                            Reveal ext2 Refl ->
+                                                MkEqMor
+                                                    ( MkKleisliEq
+                                                        ( compCong
+                                                            ext1
+                                                            ext2
+                                                            f1
+                                                            f2
+                                                            (compCongR muC' tg1 tg2 (fMapCong @_ @_ @t @hom @hom g1 g2 eqG))
+                                                            eqF
+                                                        )
+                                                    )
 
 kleisliIdLeft ::
     forall {obj} {hom :: obj -> obj -> Type} {t :: Type} {etaTag :: Type} {muTag :: Type} {a :: obj} {b :: obj}.
@@ -2559,38 +2547,34 @@ kleisliCompAssoc ::
         d
         (CompMor (Kleisli hom t etaTag muTag) a b d (CompMor (Kleisli hom t etaTag muTag) b c d h g) f)
         (CompMor (Kleisli hom t etaTag muTag) a c d h (CompMor (Kleisli hom t etaTag muTag) a b c g f))
-kleisliCompAssoc kh kg kf =
-    case unKleisliSpec kh of
-        Pair h Refl -> case unKleisliSpec kg of
-            Pair g Refl -> case unKleisliSpec kf of
-                Pair f Refl ->
-                    case catMonad @obj @hom @t @etaTag @muTag of
-                        MkCatMonad _ (MkGenNatTrans muC _) _ _ _ ->
-                            case fObjDict @_ @_ @t @hom @hom @b of
-                                Dict -> case fObjDict @_ @_ @t @hom @hom @c of
-                                    Dict -> case fObjDict @_ @_ @t @hom @hom @d of
-                                        Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t c) of
-                                            Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t d) of
-                                                Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t (EObj t d)) of
-                                                    Dict -> case muC @c of
-                                                        Reveal muCc Refl -> case muC @d of
-                                                            Reveal muCd Refl -> case fMapSpec @_ @_ @t @hom @hom h of
-                                                                Reveal th Refl -> case fMapSpec @_ @_ @t @hom @hom g of
-                                                                    Reveal tg Refl -> case compSpec @_ @hom muCd th of
-                                                                        Reveal extH Refl -> case compSpec @_ @hom muCc tg of
-                                                                            Reveal extG Refl -> case compSpec @_ @hom extH extG of
-                                                                                Reveal lhsMid Refl -> case compSpec @_ @hom extH g of
-                                                                                    Reveal hg Refl -> case fMapSpec @_ @_ @t @hom @hom hg of
-                                                                                        Reveal thg Refl -> case compSpec @_ @hom muCd thg of
-                                                                                            Reveal rhsMid Refl ->
-                                                                                                MkEqMor
-                                                                                                    ( MkKleisliEq
-                                                                                                        ( eqSym
-                                                                                                            ( eqSym (compAssocE extH extG f)
-                                                                                                                ~== compCongL lhsMid rhsMid f (kleisliAssocInner @hom @t @etaTag @muTag @b @c @d h g)
-                                                                                                            )
-                                                                                                        )
-                                                                                                    )
+kleisliCompAssoc (MkKleisli h) (MkKleisli g) (MkKleisli f) =
+    case catMonad @obj @hom @t @etaTag @muTag of
+        MkCatMonad _ (MkGenNatTrans muC _) _ _ _ ->
+            case fObjDict @_ @_ @t @hom @hom @b of
+                Dict -> case fObjDict @_ @_ @t @hom @hom @c of
+                    Dict -> case fObjDict @_ @_ @t @hom @hom @d of
+                        Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t c) of
+                            Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t d) of
+                                Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t (EObj t d)) of
+                                    Dict -> case muC @c of
+                                        Reveal muCc Refl -> case muC @d of
+                                            Reveal muCd Refl -> case fMapSpec @_ @_ @t @hom @hom h of
+                                                Reveal th Refl -> case fMapSpec @_ @_ @t @hom @hom g of
+                                                    Reveal tg Refl -> case compSpec @_ @hom muCd th of
+                                                        Reveal extH Refl -> case compSpec @_ @hom muCc tg of
+                                                            Reveal extG Refl -> case compSpec @_ @hom extH extG of
+                                                                Reveal lhsMid Refl -> case compSpec @_ @hom extH g of
+                                                                    Reveal hg Refl -> case fMapSpec @_ @_ @t @hom @hom hg of
+                                                                        Reveal thg Refl -> case compSpec @_ @hom muCd thg of
+                                                                            Reveal rhsMid Refl ->
+                                                                                MkEqMor
+                                                                                    ( MkKleisliEq
+                                                                                        ( eqSym
+                                                                                            ( eqSym (compAssocE extH extG f)
+                                                                                                ~== compCongL lhsMid rhsMid f (kleisliAssocInner @hom @t @etaTag @muTag @b @c @d h g)
+                                                                                            )
+                                                                                        )
+                                                                                    )
 
 kleisliEqRefl ::
     forall {obj} (hom :: obj -> obj -> Type) (t :: Type) (etaTag :: Type) (muTag :: Type) {a :: obj} {b :: obj} {f :: Kleisli hom t etaTag muTag a b}.
@@ -2813,19 +2797,16 @@ kleisliForgetMapCong ::
         (EObj t b)
         (FMap (KleisliForgetF hom t etaTag muTag) (Kleisli hom t etaTag muTag) hom a b k1)
         (FMap (KleisliForgetF hom t etaTag muTag) (Kleisli hom t etaTag muTag) hom a b k2)
-kleisliForgetMapCong km1 km2 (MkEqMor (MkKleisliEq eqM)) =
-    case unKleisliSpec km1 of
-        Pair m1 Refl -> case unKleisliSpec km2 of
-            Pair m2 Refl ->
-                case catMonad @obj @hom @t @etaTag @muTag of
-                    MkCatMonad _ (MkGenNatTrans muC _) _ _ _ -> case fObjDict @_ @_ @t @hom @hom @a of
-                        Dict -> case fObjDict @_ @_ @t @hom @hom @b of
-                            Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t b) of
-                                Dict -> case muC @b of
-                                    Reveal muB Refl -> case fMapSpec @_ @_ @t @hom @hom m1 of
-                                        Reveal tm1 Refl -> case fMapSpec @_ @_ @t @hom @hom m2 of
-                                            Reveal tm2 Refl ->
-                                                compCongR muB tm1 tm2 (fMapCong @_ @_ @t @hom @hom m1 m2 eqM)
+kleisliForgetMapCong (MkKleisli m1) (MkKleisli m2) (MkEqMor (MkKleisliEq eqM)) =
+    case catMonad @obj @hom @t @etaTag @muTag of
+        MkCatMonad _ (MkGenNatTrans muC _) _ _ _ -> case fObjDict @_ @_ @t @hom @hom @a of
+            Dict -> case fObjDict @_ @_ @t @hom @hom @b of
+                Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t b) of
+                    Dict -> case muC @b of
+                        Reveal muB Refl -> case fMapSpec @_ @_ @t @hom @hom m1 of
+                            Reveal tm1 Refl -> case fMapSpec @_ @_ @t @hom @hom m2 of
+                                Reveal tm2 Refl ->
+                                    compCongR muB tm1 tm2 (fMapCong @_ @_ @t @hom @hom m1 m2 eqM)
 
 kleisliForgetMapComp ::
     forall {obj} {hom :: obj -> obj -> Type} {t :: Type} {etaTag :: Type} {muTag :: Type} {a :: obj} {b :: obj} {c :: obj}.
@@ -2845,17 +2826,14 @@ kleisliForgetMapComp ::
             (FMap (KleisliForgetF hom t etaTag muTag) (Kleisli hom t etaTag muTag) hom b c g)
             (FMap (KleisliForgetF hom t etaTag muTag) (Kleisli hom t etaTag muTag) hom a b f)
         )
-kleisliForgetMapComp kg kf =
-    case unKleisliSpec kg of
-        Pair g Refl -> case unKleisliSpec kf of
-            Pair f Refl ->
-                case fObjDict @_ @_ @t @hom @hom @a of
-                    Dict -> case fObjDict @_ @_ @t @hom @hom @b of
-                        Dict -> case fObjDict @_ @_ @t @hom @hom @c of
-                            Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t b) of
-                                Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t c) of
-                                    Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t (EObj t c)) of
-                                        Dict -> eqSym (kleisliAssocInner @hom @t @etaTag @muTag @a @b @c g f)
+kleisliForgetMapComp (MkKleisli g) (MkKleisli f) =
+    case fObjDict @_ @_ @t @hom @hom @a of
+        Dict -> case fObjDict @_ @_ @t @hom @hom @b of
+            Dict -> case fObjDict @_ @_ @t @hom @hom @c of
+                Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t b) of
+                    Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t c) of
+                        Dict -> case fObjDict @_ @_ @t @hom @hom @(EObj t (EObj t c)) of
+                            Dict -> eqSym (kleisliAssocInner @hom @t @etaTag @muTag @a @b @c g f)
 
 instance (KnownCatMonad hom t etaTag muTag) => GenFunctor (KleisliForgetF hom t etaTag muTag) (Kleisli hom t etaTag muTag) hom where
     fExtraDict = Dict
