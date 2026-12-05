@@ -1,4 +1,3 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
 {-# LANGUAGE StandaloneDeriving #-}
@@ -92,7 +91,7 @@ zipWithVec f (VCons x xs) (VCons y ys) = VCons (f x y) (zipWithVec f xs ys)
 -- | Build a vector of the requested runtime length by repeating one value.
 replicateVec :: forall a. foreach (n :: Nat) -> a -> Vec a n
 replicateVec Zero _ = VNil
-replicateVec (Succ n) x = VCons x (replicateVec @a n x)
+replicateVec (Succ n) x = VCons x (replicateVec n x)
 
 -- | Read the element at a checked 'Fin' position without a fallback branch.
 lookupVec :: Fin n -> Vec a n -> a
@@ -139,7 +138,7 @@ toListVec (VCons x xs) = x : toListVec xs
 -- | Convert an ordinary list to a vector indexed by 'size'.
 fromListVec :: forall a. foreach (xs :: [a]) -> Vec a (size xs)
 fromListVec [] = VNil
-fromListVec (x : xs) = VCons x (fromListVec @a xs)
+fromListVec (x : xs) = VCons x (fromListVec xs)
 
 {- | Check that an ordinary list has the requested runtime length.
 See Note [Exact-length list adapter].

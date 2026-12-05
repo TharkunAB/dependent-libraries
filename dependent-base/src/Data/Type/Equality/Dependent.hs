@@ -1,4 +1,3 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 
 {- | Propositional equality, congruence, substitution, ASCII equational

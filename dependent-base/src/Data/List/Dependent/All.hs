@@ -1,4 +1,3 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
@@ -99,7 +98,7 @@ tabulateAll ::
     (forall (x :: a). Elem x xs -> p x) ->
     All p xs
 tabulateAll [] _ = AllNil
-tabulateAll (x : xs) f = AllCons (f @x (Here Refl)) (tabulateAll xs (\i -> f (There i)))
+tabulateAll (_ : xs) f = AllCons (f (Here Refl)) (tabulateAll xs (\i -> f (There i)))
 
 -- | Transform universal list evidence pointwise across the list.
 mapAll ::
@@ -145,7 +144,7 @@ splitAllAppend ::
     All p (xs ++ ys) -> (All p xs, All p ys)
 splitAllAppend [] pys = (AllNil, pys)
 splitAllAppend (_ : xs) (AllCons px rest) =
-    case splitAllAppend @ys xs rest of
+    case splitAllAppend xs rest of
         (pxs, pys) -> (AllCons px pxs, pys)
 
 -- | Decide whether @All p xs@ holds given a decision procedure for @p@.
@@ -221,7 +220,7 @@ lookupMap ::
     Lookup xs i x ->
     Lookup (map f xs) i (f x)
 lookupMap LHere = LHere
-lookupMap (LThere p) = LThere (lookupMap @f p)
+lookupMap (LThere p) = LThere (lookupMap p)
 
 -- | Weaken a positional lookup into the left operand of list append.
 lookupAppendL ::

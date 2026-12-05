@@ -1,4 +1,3 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
@@ -88,7 +87,7 @@ composeLeft f g _ _ gf kh x = trans (cong g ((kh . f) x)) (gf x)
 -- | Transitivity of type isomorphism via dependent '(.)'.
 isoTrans :: forall a b c. Iso a b -> Iso b c -> Iso a c
 isoTrans (MkIso f g gf fg) (MkIso h k kh hk) =
-    MkIso @a @c
+    MkIso
         (h . f)
         (g . k)
         (composeLeft f g h k gf kh)

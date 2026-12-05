@@ -132,12 +132,12 @@ lFoldrVec f z (LVCons x xs) = f x (lFoldrVec f z xs)
 -- | Replicate an unrestricted box @n@ times into a linear vector.
 lReplicateVec :: forall a. foreach (n :: Nat) -> Ur a %1 -> LVec n (Ur a)
 lReplicateVec Zero (Ur _) = LVNil
-lReplicateVec (Succ n) (Ur x) = LVCons (Ur x) (lReplicateVec @a n (Ur x))
+lReplicateVec (Succ n) (Ur x) = LVCons (Ur x) (lReplicateVec n (Ur x))
 
 -- | Build a linear vector of length @n@ by calling a fresh-resource generator at each 'Fin' position.
 lTabulateVec :: forall a. foreach (n :: Nat) -> (Fin n -> a) -> LVec n a
 lTabulateVec Zero _ = LVNil
-lTabulateVec (Succ n) f = LVCons (f FZ) (lTabulateVec @a n (\i -> f (FS i)))
+lTabulateVec (Succ n) f = LVCons (f FZ) (lTabulateVec n (\i -> f (FS i)))
 
 {- | Linearly replace the element at checked position @Fin n@ and return the
 evicted element alongside the updated vector. Works for non-'Consumable'
@@ -160,7 +160,7 @@ lModifyAtVec (FS i) f (LVCons x xs) = case lModifyAtVec i f xs of
 -- | Split a linear vector of length @plus k m@ into a prefix of length @k@ and suffix of length @m@.
 lSplitAtVec :: forall a {m :: Nat}. foreach (k :: Nat) -> LVec (plus k m) a %1 -> (LVec k a, LVec m a)
 lSplitAtVec Zero = \xs -> (LVNil, xs)
-lSplitAtVec (Succ k) = \(LVCons x xs) -> case lSplitAtVec @a k xs of
+lSplitAtVec (Succ k) = \(LVCons x xs) -> case lSplitAtVec k xs of
     (pre, suf) -> (LVCons x pre, suf)
 
 -- | Lift an ordinary length-indexed 'Vec' into a linear vector of t'Ur' boxes.
