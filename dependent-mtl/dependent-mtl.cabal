@@ -36,7 +36,7 @@ library
     base >=4.23 && <5,
     dependent-base >=0.1 && <0.2,
     dependent-math >=0.1 && <0.2,
-    dependent-transformers >=0.1 && <0.2,
+    dependent-transformers >=0.2 && <0.3,
 
 test-suite dependent-mtl-laws
   type: exitcode-stdio-1.0
@@ -49,4 +49,4 @@ test-suite dependent-mtl-laws
     dependent-base >=0.1 && <0.2,
     dependent-math >=0.1 && <0.2,
     dependent-mtl,
-    dependent-transformers >=0.1 && <0.2,
+    dependent-transformers >=0.2 && <0.3,

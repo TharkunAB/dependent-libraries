@@ -63,87 +63,71 @@ type instance LiftOp IdentityT m a mx = MkIdentityT mx
 instance (LawfulMonad m) => LawfulMonad (IdentityT m) where
     mPure x = MkIdentityT (mPure x)
     mBind (MkIdentityT mx) k = MkIdentityT (mBind mx (\x -> runIdentityT (k x)))
-    mRefl @a @x = MkIdentityTEq (mRefl @m @a @(runIdentityT x))
-    mSym @a @x @y (MkIdentityTEq eq) =
-        MkIdentityTEq (mSym @m @a @(runIdentityT x) @(runIdentityT y) eq)
-    mTrans @a @x @y @z (MkIdentityTEq eq1) (MkIdentityTEq eq2) =
-        MkIdentityTEq (mTrans @m @a @(runIdentityT x) @(runIdentityT y) @(runIdentityT z) eq1 eq2)
-    mBindCongL @a @b @mx @my @k (MkIdentityTEq eq) =
-        MkIdentityTEq (mBindCongL @m @a @b @(runIdentityT mx) @(runIdentityT my) @(IdentityStep @m @a @b k) eq)
-    mBindCong @a @b @my @f @g mx = case mx of
+    mRefl x = MkIdentityTEq (mRefl (type (runIdentityT x)))
+    mSym x y (MkIdentityTEq eq) =
+        MkIdentityTEq (mSym (type (runIdentityT x)) (type (runIdentityT y)) eq)
+    mTrans x y z (MkIdentityTEq eq1) (MkIdentityTEq eq2) =
+        MkIdentityTEq (mTrans (type (runIdentityT x)) (type (runIdentityT y)) (type (runIdentityT z)) eq1 eq2)
+    mBindCongL @a @b mx my k (MkIdentityTEq eq) =
+        MkIdentityTEq (mBindCongL (type (runIdentityT mx)) (type (runIdentityT my)) (type (IdentityStep @m @a @b k)) eq)
+    mBindCong @a @b my f g mx = case mx of
         MkIdentityT inner -> \(MkIdentityTEq eq) fg ->
             MkIdentityTEq
                 ( mBindCong
-                    @m
-                    @a
-                    @b
-                    @(runIdentityT my)
-                    @(IdentityStep @m @a @b f)
-                    @(IdentityStep @m @a @b g)
+                    (type (runIdentityT my))
+                    (type (IdentityStep @m @a @b f))
+                    (type (IdentityStep @m @a @b g))
                     inner
                     eq
                     (\x -> case fg x of MkIdentityTEq eqK -> eqK)
                 )
-    mLeftId @a @b @x @k =
-        MkIdentityTEq (mLeftId @m @a @b @x @(IdentityStep @m @a @b k))
+    mLeftId @a @b x k =
+        MkIdentityTEq (mLeftId x (type (IdentityStep @m @a @b k)))
     mRightId @a mx = case mx of
         MkIdentityT inner ->
             MkIdentityTEq
                 ( mTrans
-                    @m
-                    @a
-                    @(BindOp m a a inner (IdentityStep @m @a @a (PureFun (IdentityT m) a)))
-                    @(BindOp m a a inner (PureFun m a))
-                    @inner
+                    (type (BindOp m a a inner (IdentityStep @m @a @a (PureFun (IdentityT m) a))))
+                    (type (BindOp m a a inner (PureFun m a)))
+                    inner
                     ( mBindCong
-                        @m
-                        @a
-                        @a
-                        @inner
-                        @(IdentityStep @m @a @a (PureFun (IdentityT m) a))
-                        @(PureFun m a)
                         inner
-                        (mRefl @m @a @inner)
-                        (\x -> mRefl @m @a @(PureOp m a x))
+                        (type (IdentityStep @m @a @a (PureFun (IdentityT m) a)))
+                        (type (PureFun m a))
+                        inner
+                        (mRefl inner)
+                        (\x -> mRefl (type (PureOp m a x)))
                     )
                     (mRightId @m @a inner)
                 )
-    mAssoc @a @b @c @f @g mx = case mx of
+    mAssoc @a @b @c f g mx = case mx of
         MkIdentityT inner ->
             MkIdentityTEq
                 ( mTrans
-                    @m
-                    @c
-                    @(BindOp m b c (BindOp m a b inner (IdentityStep @m @a @b f)) (IdentityStep @m @b @c g))
-                    @(BindOp m a c inner (BindComp @m @a @b @c (IdentityStep @m @a @b f) (IdentityStep @m @b @c g)))
-                    @(BindOp m a c inner (IdentityStep @m @a @c (BindComp @(IdentityT m) @a @b @c f g)))
-                    (mAssoc @m @a @b @c @(IdentityStep @m @a @b f) @(IdentityStep @m @b @c g) inner)
+                    (type (BindOp m b c (BindOp m a b inner (IdentityStep @m @a @b f)) (IdentityStep @m @b @c g)))
+                    (type (BindOp m a c inner (BindComp @m @a @b @c (IdentityStep @m @a @b f) (IdentityStep @m @b @c g))))
+                    (type (BindOp m a c inner (IdentityStep @m @a @c (BindComp @(IdentityT m) @a @b @c f g))))
+                    (mAssoc (type (IdentityStep @m @a @b f)) (type (IdentityStep @m @b @c g)) inner)
                     ( mBindCong
-                        @m
-                        @a
-                        @c
-                        @inner
-                        @(BindComp @m @a @b @c (IdentityStep @m @a @b f) (IdentityStep @m @b @c g))
-                        @(IdentityStep @m @a @c (BindComp @(IdentityT m) @a @b @c f g))
                         inner
-                        (mRefl @m @a @inner)
-                        (\x -> mRefl @m @c @(BindOp m b c (runIdentityT (f x)) (IdentityStep @m @b @c g)))
+                        (type (BindComp @m @a @b @c (IdentityStep @m @a @b f) (IdentityStep @m @b @c g)))
+                        (type (IdentityStep @m @a @c (BindComp @(IdentityT m) @a @b @c f g)))
+                        inner
+                        (mRefl inner)
+                        (\x -> mRefl (type (BindOp m b c (runIdentityT (f x)) (IdentityStep @m @b @c g))))
                     )
                 )
 
 instance LawfulMonadTrans IdentityT where
     tLift = MkIdentityT
-    liftReturn @m @a @x = MkIdentityTEq (mRefl @m @a @(PureOp m a x))
-    liftBind @m @a @b @k mx =
+    liftReturn @m @a x = MkIdentityTEq (mRefl (type (PureOp m a x)))
+    liftBind @m @a @b k mx =
         MkIdentityTEq
             ( mBindCong
-                @m
-                @a
-                @b
-                @mx
-                @k
-                @(IdentityStep @m @a @b (LiftComp @IdentityT @m @a @b k))
                 mx
-                (mRefl @m @a @mx)
-                (\x -> mRefl @m @b @(k x))
+                k
+                (type (IdentityStep @m @a @b (LiftComp @IdentityT @m @a @b k)))
+                mx
+                (mRefl mx)
+                (\x -> mRefl (type (k x)))
             )

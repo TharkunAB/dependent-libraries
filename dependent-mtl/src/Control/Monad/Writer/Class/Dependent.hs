@@ -197,17 +197,13 @@ mwListenTell ::
         (BindOp m () ((), w) (WriterTellOp @w @m w1) (WriterSeqCont @m @((), w) (PureOp m ((), w) '( '(), w1))))
 mwListenTell w1 =
     mTrans
-        @m
-        @((), w)
-        @(WriterListenOp w m () (WriterTellOp @w @m w1))
-        @(WriterOp w m ((), w) '( '(), w1) w1)
-        @(BindOp m () ((), w) (WriterTellOp @w @m w1) (WriterSeqCont @m @((), w) (PureOp m ((), w) '( '(), w1))))
+        (type (WriterListenOp w m () (WriterTellOp @w @m w1)))
+        (type (WriterOp w m ((), w) '( '(), w1) w1))
+        (type (BindOp m () ((), w) (WriterTellOp @w @m w1) (WriterSeqCont @m @((), w) (PureOp m ((), w) '( '(), w1)))))
         (mwListenWriter @w @m @() @'() w1)
         ( mSym
-            @m
-            @((), w)
-            @(BindOp m () ((), w) (WriterTellOp @w @m w1) (WriterSeqCont @m @((), w) (PureOp m ((), w) '( '(), w1))))
-            @(WriterOp w m ((), w) '( '(), w1) w1)
+            (type (BindOp m () ((), w) (WriterTellOp @w @m w1) (WriterSeqCont @m @((), w) (PureOp m ((), w) '( '(), w1)))))
+            (type (WriterOp w m ((), w) '( '(), w1) w1))
             (mwWriterBindPure @w @m @() @((), w) @'() @'( '(), w1) @w1 @(WriterSeqCont @m @((), w) (PureOp m ((), w) '( '(), w1))) Refl)
         )
 
@@ -269,7 +265,7 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
     mwWriterMempty @a @x =
         MkWriterTEq
             ( \acc -> case wIdR @w acc of
-                Refl -> mRefl @m @(a, w) @(PureOp m (a, w) '(x, acc))
+                Refl -> mRefl (type (PureOp m (a, w) '(x, acc)))
             )
     mwWriterBindPure @a @b @x @y @w1 @k eqK =
         MkWriterTEq
@@ -281,7 +277,7 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
                     @(UnWriterT (k x) (MappendOp w acc w1))
                     @(PureOp m (b, w) '(y, MappendOp w acc w1))
                     (eqUnWriter @w @m @b @(MappendOp w acc w1) @(k x) @(PureOp (WriterT w m) b y) eqK)
-                    (mLeftId @m @(a, w) @(b, w) @'(x, MappendOp w acc w1) @(WriterStep @w @m @a @b k))
+                    (mLeftId (type '(x, MappendOp w acc w1)) (type (WriterStep @w @m @a @b k)))
             )
     mwWriterBindWriter @a @b @x @y @k w1 w2 eqK =
         MkWriterTEq
@@ -294,19 +290,19 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
                         @(UnWriterT (k x) (MappendOp w acc w1))
                         @(PureOp m (b, w) '(y, MappendOp w (MappendOp w acc w1) w2))
                         (eqUnWriter @w @m @b @(MappendOp w acc w1) @(k x) @(WriterOp w (WriterT w m) b y w2) eqK)
-                        (mLeftId @m @(a, w) @(b, w) @'(x, MappendOp w acc w1) @(WriterStep @w @m @a @b k))
+                        (mLeftId (type '(x, MappendOp w acc w1)) (type (WriterStep @w @m @a @b k)))
             )
     mwListenWriter @a @x w1 =
         MkWriterTEq
             ( \acc -> case wIdL @w w1 of
                 Refl ->
-                    mLeftId @m @(a, w) @((a, w), w) @'(x, w1) @(ListenAccCont @w @m @a acc)
+                    mLeftId (type '(x, w1)) (type (ListenAccCont @w @m @a acc))
             )
     mwListenPureCore @a @x =
         MkWriterTEq
             ( \acc -> case wIdR @w acc of
                 Refl ->
-                    mLeftId @m @(a, w) @((a, w), w) @'(x, MemptyOp w) @(ListenAccCont @w @m @a acc)
+                    mLeftId (type '(x, MemptyOp w)) (type (ListenAccCont @w @m @a acc))
             )
     mwPassCong @a @mx @my (MkWriterTEq eq) =
         case wMemptyW @w of
@@ -314,12 +310,9 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
                 MkWriterTEq
                     ( \acc ->
                         mBindCongL
-                            @m
-                            @((a, w %U -> w), w)
-                            @(a, w)
-                            @(UnWriterT mx (MemptyOp w))
-                            @(UnWriterT my (MemptyOp w))
-                            @(PassAccCont @w @m @a acc)
+                            (type (UnWriterT mx (MemptyOp w)))
+                            (type (UnWriterT my (MemptyOp w)))
+                            (type (PassAccCont @w @m @a acc))
                             (eq e)
                     )
     mwPassPureId @a @x = passPureId @w @m @a @x
@@ -494,18 +487,13 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (StateT s m) where
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @((a, w), s)
-                    @(BindOp m ((a, s), w) ((a, w), s) (WriterListenOp w m (a, s) (WriterOp w m (a, s) '(x, st) w1)) (StateListenCont @m @a @s @w))
-                    @(BindOp m ((a, s), w) ((a, w), s) (WriterOp w m ((a, s), w) '( '(x, st), w1) w1) (StateListenCont @m @a @s @w))
-                    @(WriterOp w m ((a, w), s) '( '(x, w1), st) w1)
+                    (type (BindOp m ((a, s), w) ((a, w), s) (WriterListenOp w m (a, s) (WriterOp w m (a, s) '(x, st) w1)) (StateListenCont @m @a @s @w)))
+                    (type (BindOp m ((a, s), w) ((a, w), s) (WriterOp w m ((a, s), w) '( '(x, st), w1) w1) (StateListenCont @m @a @s @w)))
+                    (type (WriterOp w m ((a, w), s) '( '(x, w1), st) w1))
                     ( mBindCongL
-                        @m
-                        @((a, s), w)
-                        @((a, w), s)
-                        @(WriterListenOp w m (a, s) (WriterOp w m (a, s) '(x, st) w1))
-                        @(WriterOp w m ((a, s), w) '( '(x, st), w1) w1)
-                        @(StateListenCont @m @a @s @w)
+                        (type (WriterListenOp w m (a, s) (WriterOp w m (a, s) '(x, st) w1)))
+                        (type (WriterOp w m ((a, s), w) '( '(x, st), w1) w1))
+                        (type (StateListenCont @m @a @s @w))
                         (mwListenWriter @w @m @(a, s) @'(x, st) w1)
                     )
                     (mwWriterBindPure @w @m @((a, s), w) @((a, w), s) @'( '(x, st), w1) @'( '(x, w1), st) @w1 @(StateListenCont @m @a @s @w) Refl)
@@ -514,21 +502,16 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (StateT s m) where
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @((a, w), s)
-                    @(BindOp m ((a, s), w) ((a, w), s) (WriterListenOp w m (a, s) (PureOp m (a, s) '(x, st))) (StateListenCont @m @a @s @w))
-                    @(BindOp m ((a, s), w) ((a, w), s) (PureOp m ((a, s), w) '( '(x, st), MemptyOp w)) (StateListenCont @m @a @s @w))
-                    @(PureOp m ((a, w), s) '( '(x, MemptyOp w), st))
+                    (type (BindOp m ((a, s), w) ((a, w), s) (WriterListenOp w m (a, s) (PureOp m (a, s) '(x, st))) (StateListenCont @m @a @s @w)))
+                    (type (BindOp m ((a, s), w) ((a, w), s) (PureOp m ((a, s), w) '( '(x, st), MemptyOp w)) (StateListenCont @m @a @s @w)))
+                    (type (PureOp m ((a, w), s) '( '(x, MemptyOp w), st)))
                     ( mBindCongL
-                        @m
-                        @((a, s), w)
-                        @((a, w), s)
-                        @(WriterListenOp w m (a, s) (PureOp m (a, s) '(x, st)))
-                        @(PureOp m ((a, s), w) '( '(x, st), MemptyOp w))
-                        @(StateListenCont @m @a @s @w)
+                        (type (WriterListenOp w m (a, s) (PureOp m (a, s) '(x, st))))
+                        (type (PureOp m ((a, s), w) '( '(x, st), MemptyOp w)))
+                        (type (StateListenCont @m @a @s @w))
                         (mwListenPureCore @w @m @(a, s) @'(x, st))
                     )
-                    (mLeftId @m @((a, s), w) @((a, w), s) @'( '(x, st), MemptyOp w) @(StateListenCont @m @a @s @w))
+                    (mLeftId (type '( '(x, st), MemptyOp w)) (type (StateListenCont @m @a @s @w)))
             )
     mwPassCong @a @mx @my (MkStateTEq eq) =
         MkStateTEq
@@ -540,12 +523,9 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (StateT s m) where
                     @(BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateT mx st) (StatePassCont @m @a @s @w))
                     @(BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateT my st) (StatePassCont @m @a @s @w))
                     ( mBindCongL
-                        @m
-                        @((a, w %U -> w), s)
-                        @((a, s), w %U -> w)
-                        @(UnStateT mx st)
-                        @(UnStateT my st)
-                        @(StatePassCont @m @a @s @w)
+                        (type (UnStateT mx st))
+                        (type (UnStateT my st))
+                        (type (StatePassCont @m @a @s @w))
                         (eq st)
                     )
             )
@@ -553,18 +533,16 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (StateT s m) where
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @(a, s)
-                    @(WriterPassOp w m (a, s) (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (PureOp m ((a, w %U -> w), s) '( '(x, id), st)) (StatePassCont @m @a @s @w)))
-                    @(WriterPassOp w m (a, s) (PureOp m ((a, s), w %U -> w) '( '(x, st), id)))
-                    @(PureOp m (a, s) '(x, st))
+                    (type (WriterPassOp w m (a, s) (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (PureOp m ((a, w %U -> w), s) '( '(x, id), st)) (StatePassCont @m @a @s @w))))
+                    (type (WriterPassOp w m (a, s) (PureOp m ((a, s), w %U -> w) '( '(x, st), id))))
+                    (type (PureOp m (a, s) '(x, st)))
                     ( mwPassCong
                         @w
                         @m
                         @(a, s)
                         @(BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (PureOp m ((a, w %U -> w), s) '( '(x, id), st)) (StatePassCont @m @a @s @w))
                         @(PureOp m ((a, s), w %U -> w) '( '(x, st), id))
-                        (mLeftId @m @((a, w %U -> w), s) @((a, s), w %U -> w) @'( '(x, id), st) @(StatePassCont @m @a @s @w))
+                        (mLeftId (type '( '(x, id), st)) (type (StatePassCont @m @a @s @w)))
                     )
                     (mwPassPureId @w @m @(a, s) @'(x, st))
             )
@@ -658,18 +636,13 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
     mwListenWriter @a @x w1 =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e (a, w))
-                @(BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (WriterOp w m (Either e a) (Right x) w1)) (ExceptListenCont @m @e @a @w))
-                @(BindOp m (Either e a, w) (Either e (a, w)) (WriterOp w m (Either e a, w) '(Right x, w1) w1) (ExceptListenCont @m @e @a @w))
-                @(WriterOp w m (Either e (a, w)) (Right '(x, w1)) w1)
+                (type (BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (WriterOp w m (Either e a) (Right x) w1)) (ExceptListenCont @m @e @a @w)))
+                (type (BindOp m (Either e a, w) (Either e (a, w)) (WriterOp w m (Either e a, w) '(Right x, w1) w1) (ExceptListenCont @m @e @a @w)))
+                (type (WriterOp w m (Either e (a, w)) (Right '(x, w1)) w1))
                 ( mBindCongL
-                    @m
-                    @(Either e a, w)
-                    @(Either e (a, w))
-                    @(WriterListenOp w m (Either e a) (WriterOp w m (Either e a) (Right x) w1))
-                    @(WriterOp w m (Either e a, w) '(Right x, w1) w1)
-                    @(ExceptListenCont @m @e @a @w)
+                    (type (WriterListenOp w m (Either e a) (WriterOp w m (Either e a) (Right x) w1)))
+                    (type (WriterOp w m (Either e a, w) '(Right x, w1) w1))
+                    (type (ExceptListenCont @m @e @a @w))
                     (mwListenWriter @w @m @(Either e a) @(Right x) w1)
                 )
                 (mwWriterBindPure @w @m @(Either e a, w) @(Either e (a, w)) @'(Right x, w1) @(Right '(x, w1)) @w1 @(ExceptListenCont @m @e @a @w) Refl)
@@ -677,21 +650,16 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
     mwListenPureCore @a @x =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e (a, w))
-                @(BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (PureOp m (Either e a) (Right x))) (ExceptListenCont @m @e @a @w))
-                @(BindOp m (Either e a, w) (Either e (a, w)) (PureOp m (Either e a, w) '(Right x, MemptyOp w)) (ExceptListenCont @m @e @a @w))
-                @(PureOp m (Either e (a, w)) (Right '(x, MemptyOp w)))
+                (type (BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (PureOp m (Either e a) (Right x))) (ExceptListenCont @m @e @a @w)))
+                (type (BindOp m (Either e a, w) (Either e (a, w)) (PureOp m (Either e a, w) '(Right x, MemptyOp w)) (ExceptListenCont @m @e @a @w)))
+                (type (PureOp m (Either e (a, w)) (Right '(x, MemptyOp w))))
                 ( mBindCongL
-                    @m
-                    @(Either e a, w)
-                    @(Either e (a, w))
-                    @(WriterListenOp w m (Either e a) (PureOp m (Either e a) (Right x)))
-                    @(PureOp m (Either e a, w) '(Right x, MemptyOp w))
-                    @(ExceptListenCont @m @e @a @w)
+                    (type (WriterListenOp w m (Either e a) (PureOp m (Either e a) (Right x))))
+                    (type (PureOp m (Either e a, w) '(Right x, MemptyOp w)))
+                    (type (ExceptListenCont @m @e @a @w))
                     (mwListenPureCore @w @m @(Either e a) @(Right x))
                 )
-                (mLeftId @m @(Either e a, w) @(Either e (a, w)) @'(Right x, MemptyOp w) @(ExceptListenCont @m @e @a @w))
+                (mLeftId (type '(Right x, MemptyOp w)) (type (ExceptListenCont @m @e @a @w)))
             )
     mwPassCong @a @mx @my (MkExceptTEq eq) =
         MkExceptTEq
@@ -702,30 +670,25 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
                 @(BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT mx) (ExceptPassCont @m @e @a @w))
                 @(BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT my) (ExceptPassCont @m @e @a @w))
                 ( mBindCongL
-                    @m
-                    @(Either e (a, w %U -> w))
-                    @(Either e a, w %U -> w)
-                    @(runExceptT mx)
-                    @(runExceptT my)
-                    @(ExceptPassCont @m @e @a @w)
+                    (type (runExceptT mx))
+                    (type (runExceptT my))
+                    (type (ExceptPassCont @m @e @a @w))
                     eq
                 )
             )
     mwPassPureId @a @x =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e a)
-                @(WriterPassOp w m (Either e a) (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (PureOp m (Either e (a, w %U -> w)) (Right '(x, id))) (ExceptPassCont @m @e @a @w)))
-                @(WriterPassOp w m (Either e a) (PureOp m (Either e a, w %U -> w) '(Right x, id)))
-                @(PureOp m (Either e a) (Right x))
+                (type (WriterPassOp w m (Either e a) (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (PureOp m (Either e (a, w %U -> w)) (Right '(x, id))) (ExceptPassCont @m @e @a @w))))
+                (type (WriterPassOp w m (Either e a) (PureOp m (Either e a, w %U -> w) '(Right x, id))))
+                (type (PureOp m (Either e a) (Right x)))
                 ( mwPassCong
                     @w
                     @m
                     @(Either e a)
                     @(BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (PureOp m (Either e (a, w %U -> w)) (Right '(x, id))) (ExceptPassCont @m @e @a @w))
                     @(PureOp m (Either e a, w %U -> w) '(Right x, id))
-                    (mLeftId @m @(Either e (a, w %U -> w)) @(Either e a, w %U -> w) @(Right '(x, id)) @(ExceptPassCont @m @e @a @w))
+                    (mLeftId (type (Right '(x, id))) (type (ExceptPassCont @m @e @a @w)))
                 )
                 (mwPassPureId @w @m @(Either e a) @(Right x))
             )

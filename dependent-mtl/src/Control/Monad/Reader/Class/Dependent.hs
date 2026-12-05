@@ -153,17 +153,13 @@ mrAskLocal ::
         (BindOp m r r (ReaderAskOp @r @m) (ReaderMapCont @r @m f))
 mrAskLocal =
     mTrans
-        @m
-        @r
-        @(ReaderLocalOp r m r f (ReaderAsksOp r m r id))
-        @(ReaderAsksOp r m r (CompFun id f))
-        @(BindOp m r r (ReaderAsksOp r m r id) (ReaderMapCont @r @m f))
+        (type (ReaderLocalOp r m r f (ReaderAsksOp r m r id)))
+        (type (ReaderAsksOp r m r (CompFun id f)))
+        (type (BindOp m r r (ReaderAsksOp r m r id) (ReaderMapCont @r @m f)))
         (mrLocalAsks @r @m @r @f @id)
         ( mSym
-            @m
-            @r
-            @(BindOp m r r (ReaderAsksOp r m r id) (ReaderMapCont @r @m f))
-            @(ReaderAsksOp r m r (CompFun id f))
+            (type (BindOp m r r (ReaderAsksOp r m r id) (ReaderMapCont @r @m f)))
+            (type (ReaderAsksOp r m r (CompFun id f)))
             ( mrAsksBindPure
                 @r
                 @m
@@ -172,7 +168,7 @@ mrAskLocal =
                 @id
                 @(ReaderMapCont @r @m f)
                 @(CompFun id f)
-                (\env -> mRefl @m @r @(PureOp m r (f env)))
+                (\env -> mRefl (type (PureOp m r (f env))))
             )
         )
 
@@ -190,7 +186,7 @@ mrAskBindDrop =
         @id
         @(ReaderConstCont @r @m @a mx)
         @mx
-        (\_ -> mRefl @m @a @mx)
+        (\_ -> mRefl mx)
 
 -- Base instance: ReaderT r m
 
@@ -200,7 +196,7 @@ eqPure ::
     (LawfulMonad m) =>
     x :~: y ->
     MonadEq m a (PureOp m a x) (PureOp m a y)
-eqPure Refl = mRefl @m @a @(PureOp m a x)
+eqPure Refl = mRefl (type (PureOp m a x))
 
 type instance ReaderAsksOp r (ReaderT r m) a g = MkReaderT (\env -> PureOp m a (g env))
 type instance ReaderLocalOp r (ReaderT r m) a f mx = LocalOp @r @m @a f mx
@@ -212,29 +208,25 @@ instance (LawfulMonad m) => LawfulMonadReader r (ReaderT r m) where
     mrLocalComp @a @f @g @mx = localComp @r @m @a @f @g @mx
     mrAsksCong @a @f @g eq =
         MkReaderTEq (\env -> eqPure @m @a @(f env) @(g env) (eq env))
-    mrLocalAsks @a @f @g = MkReaderTEq (\env -> mRefl @m @a @(PureOp m a (g (f env))))
+    mrLocalAsks @a @f @g = MkReaderTEq (\env -> mRefl (type (PureOp m a (g (f env)))))
     mrAsksBindPure @a @b @g @k @h eq =
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @b
-                    @(BindOp m a b (PureOp m a (g env)) (ReaderStep @r @m @a @b k env))
-                    @(UnReaderT (k (g env)) env)
-                    @(PureOp m b (h env))
-                    (mLeftId @m @a @b @(g env) @(ReaderStep @r @m @a @b k env))
+                    (type (BindOp m a b (PureOp m a (g env)) (ReaderStep @r @m @a @b k env)))
+                    (type (UnReaderT (k (g env)) env))
+                    (type (PureOp m b (h env)))
+                    (mLeftId (type (g env)) (type (ReaderStep @r @m @a @b k env)))
                     (case eq env of MkReaderTEq eqEnv -> eqEnv env)
             )
     mrAsksBindConst @a @b @g @k @my eq =
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @b
-                    @(BindOp m a b (PureOp m a (g env)) (ReaderStep @r @m @a @b k env))
-                    @(UnReaderT (k (g env)) env)
-                    @(UnReaderT my env)
-                    (mLeftId @m @a @b @(g env) @(ReaderStep @r @m @a @b k env))
+                    (type (BindOp m a b (PureOp m a (g env)) (ReaderStep @r @m @a @b k env)))
+                    (type (UnReaderT (k (g env)) env))
+                    (type (UnReaderT my env))
+                    (mLeftId (type (g env)) (type (ReaderStep @r @m @a @b k env)))
                     (case eq env of MkReaderTEq eqEnv -> eqEnv env)
             )
 
@@ -308,11 +300,9 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (StateT s m) where
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @(a, s)
-                    @(ReaderLocalOp r m (a, s) f (ReaderAsksOp r m (a, s) (StateAsksFn @r @a @s g st)))
-                    @(ReaderAsksOp r m (a, s) (CompFun (StateAsksFn @r @a @s g st) f))
-                    @(ReaderAsksOp r m (a, s) (StateAsksFn @r @a @s (CompFun g f) st))
+                    (type (ReaderLocalOp r m (a, s) f (ReaderAsksOp r m (a, s) (StateAsksFn @r @a @s g st))))
+                    (type (ReaderAsksOp r m (a, s) (CompFun (StateAsksFn @r @a @s g st) f)))
+                    (type (ReaderAsksOp r m (a, s) (StateAsksFn @r @a @s (CompFun g f) st)))
                     (mrLocalAsks @r @m @(a, s) @f @(StateAsksFn @r @a @s g st))
                     ( mrAsksCong
                         @r
@@ -381,11 +371,9 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (ExceptT e m) where
     mrLocalAsks @a @f @g =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e a)
-                @(ReaderLocalOp r m (Either e a) f (ReaderAsksOp r m (Either e a) (ExceptAsksFn @e @r @a g)))
-                @(ReaderAsksOp r m (Either e a) (CompFun (ExceptAsksFn @e @r @a g) f))
-                @(ReaderAsksOp r m (Either e a) (ExceptAsksFn @e @r @a (CompFun g f)))
+                (type (ReaderLocalOp r m (Either e a) f (ReaderAsksOp r m (Either e a) (ExceptAsksFn @e @r @a g))))
+                (type (ReaderAsksOp r m (Either e a) (CompFun (ExceptAsksFn @e @r @a g) f)))
+                (type (ReaderAsksOp r m (Either e a) (ExceptAsksFn @e @r @a (CompFun g f))))
                 (mrLocalAsks @r @m @(Either e a) @f @(ExceptAsksFn @e @r @a g))
                 ( mrAsksCong
                     @r
@@ -454,11 +442,9 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(a, w)
-                    @(ReaderLocalOp r m (a, w) f (ReaderAsksOp r m (a, w) (WriterAsksFn @r @a @w g acc)))
-                    @(ReaderAsksOp r m (a, w) (CompFun (WriterAsksFn @r @a @w g acc) f))
-                    @(ReaderAsksOp r m (a, w) (WriterAsksFn @r @a @w (CompFun g f) acc))
+                    (type (ReaderLocalOp r m (a, w) f (ReaderAsksOp r m (a, w) (WriterAsksFn @r @a @w g acc))))
+                    (type (ReaderAsksOp r m (a, w) (CompFun (WriterAsksFn @r @a @w g acc) f)))
+                    (type (ReaderAsksOp r m (a, w) (WriterAsksFn @r @a @w (CompFun g f) acc)))
                     (mrLocalAsks @r @m @(a, w) @f @(WriterAsksFn @r @a @w g acc))
                     ( mrAsksCong
                         @r

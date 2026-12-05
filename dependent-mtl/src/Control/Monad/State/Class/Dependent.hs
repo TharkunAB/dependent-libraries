@@ -201,51 +201,38 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @(b, s)
-                    @(BindOp m (a, s) (b, s) (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f)) (StateStep @s @m @a @b g))
-                    @(BindOp m (a, s) (b, s) (UnStateT (f st) st) (StateStep @s @m @a @b g))
-                    @(BindOp m (s, s) (b, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g)))
+                    (type (BindOp m (a, s) (b, s) (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f)) (StateStep @s @m @a @b g)))
+                    (type (BindOp m (a, s) (b, s) (UnStateT (f st) st) (StateStep @s @m @a @b g)))
+                    (type (BindOp m (s, s) (b, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g))))
                     ( mBindCongL
-                        @m
-                        @(a, s)
-                        @(b, s)
-                        @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f))
-                        @(UnStateT (f st) st)
-                        @(StateStep @s @m @a @b g)
-                        (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a f))
+                        (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f)))
+                        (type (UnStateT (f st) st))
+                        (type (StateStep @s @m @a @b g))
+                        (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a f)))
                     )
                     ( mSym
-                        @m
-                        @(b, s)
-                        @(BindOp m (s, s) (b, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g)))
-                        @(BindOp m (a, s) (b, s) (UnStateT (f st) st) (StateStep @s @m @a @b g))
-                        (mLeftId @m @(s, s) @(b, s) @'(st, st) @(StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g)))
+                        (type (BindOp m (s, s) (b, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g))))
+                        (type (BindOp m (a, s) (b, s) (UnStateT (f st) st) (StateStep @s @m @a @b g)))
+                        (mLeftId (type '(st, st)) (type (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g))))
                     )
             )
     msGetCong @a @f @g fg =
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @(a, s)
-                    @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f))
-                    @(UnStateT (f st) st)
-                    @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g))
-                    (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a f))
+                    (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f)))
+                    (type (UnStateT (f st) st))
+                    (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g)))
+                    (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a f)))
                     ( mTrans
-                        @m
-                        @(a, s)
-                        @(UnStateT (f st) st)
-                        @(UnStateT (g st) st)
-                        @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g))
+                        (type (UnStateT (f st) st))
+                        (type (UnStateT (g st) st))
+                        (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g)))
                         (case fg st of MkStateTEq eqSt -> eqSt st)
                         ( mSym
-                            @m
-                            @(a, s)
-                            @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g))
-                            @(UnStateT (g st) st)
-                            (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a g))
+                            (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g)))
+                            (type (UnStateT (g st) st))
+                            (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a g)))
                         )
                     )
             )
@@ -253,51 +240,38 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
         MkStateTEq
             ( \_ ->
                 mTrans
-                    @m
-                    @(b, s)
-                    @(BindOp m (a, s) (b, s) (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f)) (StateStep @s @m @a @b g))
-                    @(BindOp m (a, s) (b, s) (UnStateT (f '()) st) (StateStep @s @m @a @b g))
-                    @(BindOp m ((), s) (b, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g)))
+                    (type (BindOp m (a, s) (b, s) (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f)) (StateStep @s @m @a @b g)))
+                    (type (BindOp m (a, s) (b, s) (UnStateT (f '()) st) (StateStep @s @m @a @b g)))
+                    (type (BindOp m ((), s) (b, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g))))
                     ( mBindCongL
-                        @m
-                        @(a, s)
-                        @(b, s)
-                        @(BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f))
-                        @(UnStateT (f '()) st)
-                        @(StateStep @s @m @a @b g)
-                        (mLeftId @m @((), s) @(a, s) @'( '(), st) @(StateStep @s @m @() @a f))
+                        (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f)))
+                        (type (UnStateT (f '()) st))
+                        (type (StateStep @s @m @a @b g))
+                        (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @a f)))
                     )
                     ( mSym
-                        @m
-                        @(b, s)
-                        @(BindOp m ((), s) (b, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g)))
-                        @(BindOp m (a, s) (b, s) (UnStateT (f '()) st) (StateStep @s @m @a @b g))
-                        (mLeftId @m @((), s) @(b, s) @'( '(), st) @(StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g)))
+                        (type (BindOp m ((), s) (b, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g))))
+                        (type (BindOp m (a, s) (b, s) (UnStateT (f '()) st) (StateStep @s @m @a @b g)))
+                        (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g))))
                     )
             )
     msPutCong @a @f @g st fg =
         MkStateTEq
             ( \_ ->
                 mTrans
-                    @m
-                    @(a, s)
-                    @(BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f))
-                    @(UnStateT (f '()) st)
-                    @(BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g))
-                    (mLeftId @m @((), s) @(a, s) @'( '(), st) @(StateStep @s @m @() @a f))
+                    (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f)))
+                    (type (UnStateT (f '()) st))
+                    (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g)))
+                    (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @a f)))
                     ( mTrans
-                        @m
-                        @(a, s)
-                        @(UnStateT (f '()) st)
-                        @(UnStateT (g '()) st)
-                        @(BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g))
+                        (type (UnStateT (f '()) st))
+                        (type (UnStateT (g '()) st))
+                        (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g)))
                         (case fg of MkStateTEq eqSt -> eqSt st)
                         ( mSym
-                            @m
-                            @(a, s)
-                            @(BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g))
-                            @(UnStateT (g '()) st)
-                            (mLeftId @m @((), s) @(a, s) @'( '(), st) @(StateStep @s @m @() @a g))
+                            (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g)))
+                            (type (UnStateT (g '()) st))
+                            (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @a g)))
                         )
                     )
             )
@@ -305,71 +279,52 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
         MkStateTEq
             ( \_ ->
                 mLeftId
-                    @m
-                    @((), s)
-                    @((), s)
-                    @'( '(), s1)
-                    @(StateStep @s @m @() @() (StatePutSeq @(StateT s m) @() (PutOp @s @m s2)))
+                    (type '( '(), s1))
+                    (type (StateStep @s @m @() @() (StatePutSeq @(StateT s m) @() (PutOp @s @m s2))))
             )
     msPutGet st =
         MkStateTEq
             ( \_ ->
                 mTrans
-                    @m
-                    @(s, s)
-                    @(BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (StatePutSeq @(StateT s m) @s (GetOp @s @m))))
-                    @(PureOp m (s, s) '(st, st))
-                    @(BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (StatePureCont @(StateT s m) @s st)))
+                    (type (BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (StatePutSeq @(StateT s m) @s (GetOp @s @m)))))
+                    (type (PureOp m (s, s) '(st, st)))
+                    (type (BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (StatePureCont @(StateT s m) @s st))))
                     ( mLeftId
-                        @m
-                        @((), s)
-                        @(s, s)
-                        @'( '(), st)
-                        @(StateStep @s @m @() @s (StatePutSeq @(StateT s m) @s (GetOp @s @m)))
+                        (type '( '(), st))
+                        (type (StateStep @s @m @() @s (StatePutSeq @(StateT s m) @s (GetOp @s @m))))
                     )
                     ( mSym
-                        @m
-                        @(s, s)
-                        @(BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (StatePureCont @(StateT s m) @s st)))
-                        @(PureOp m (s, s) '(st, st))
+                        (type (BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (StatePureCont @(StateT s m) @s st))))
+                        (type (PureOp m (s, s) '(st, st)))
                         ( mLeftId
-                            @m
-                            @((), s)
-                            @(s, s)
-                            @'( '(), st)
-                            @(StateStep @s @m @() @s (StatePureCont @(StateT s m) @s st))
+                            (type '( '(), st))
+                            (type (StateStep @s @m @() @s (StatePureCont @(StateT s m) @s st)))
                         )
                     )
             )
     msGetPut =
         MkStateTEq
             ( \st ->
-                mLeftId @m @(s, s) @((), s) @'(st, st) @(StateStep @s @m @s @() (StatePutCont @s @(StateT s m)))
+                mLeftId (type '(st, st)) (type (StateStep @s @m @s @() (StatePutCont @s @(StateT s m))))
             )
     msGetGet @a @k =
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @(a, s)
-                    @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k)))
-                    @(UnStateT (k st st) st)
-                    @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k)))
+                    (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k))))
+                    (type (UnStateT (k st st) st))
+                    (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k))))
                     ( mTrans
-                        @m
-                        @(a, s)
-                        @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k)))
-                        @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetInner @s @(StateT s m) @a k st)))
-                        @(UnStateT (k st st) st)
-                        (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k)))
-                        (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a (StateGetGetInner @s @(StateT s m) @a k st)))
+                        (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k))))
+                        (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetInner @s @(StateT s m) @a k st))))
+                        (type (UnStateT (k st st) st))
+                        (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k))))
+                        (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (StateGetGetInner @s @(StateT s m) @a k st))))
                     )
                     ( mSym
-                        @m
-                        @(a, s)
-                        @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k)))
-                        @(UnStateT (k st st) st)
-                        (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k)))
+                        (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k))))
+                        (type (UnStateT (k st st) st))
+                        (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k))))
                     )
             )
 
@@ -390,11 +345,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
     msGetAssoc @a @b @f @g =
         MkIdentityTEq
             ( mTrans
-                @m
-                @b
-                @(BindOp m a b (BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a f)) (IdentityStep @m @a @b g))
-                @(BindOp m s b (StateGetOp s m) (BindComp @m @s @a @b (IdentityStep @m @s @a f) (IdentityStep @m @a @b g)))
-                @(BindOp m s b (StateGetOp s m) (IdentityStep @m @s @b (BindComp @(IdentityT m) @s @a @b f g)))
+                (type (BindOp m a b (BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a f)) (IdentityStep @m @a @b g)))
+                (type (BindOp m s b (StateGetOp s m) (BindComp @m @s @a @b (IdentityStep @m @s @a f) (IdentityStep @m @a @b g))))
+                (type (BindOp m s b (StateGetOp s m) (IdentityStep @m @s @b (BindComp @(IdentityT m) @s @a @b f g))))
                 (msGetAssoc @s @m @a @b @(IdentityStep @m @s @a f) @(IdentityStep @m @a @b g))
                 ( msGetCong
                     @s
@@ -402,7 +355,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     @b
                     @(BindComp @m @s @a @b (IdentityStep @m @s @a f) (IdentityStep @m @a @b g))
                     @(IdentityStep @m @s @b (BindComp @(IdentityT m) @s @a @b f g))
-                    (\st -> mRefl @m @b @(BindOp m a b (runIdentityT (f st)) (IdentityStep @m @a @b g)))
+                    (\st -> mRefl (type (BindOp m a b (runIdentityT (f st)) (IdentityStep @m @a @b g))))
                 )
             )
     msGetCong @a @f @g fg =
@@ -418,11 +371,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
     msPutAssoc @a @b @f @g st =
         MkIdentityTEq
             ( mTrans
-                @m
-                @b
-                @(BindOp m a b (BindOp m () a (StatePutOp s m st) (IdentityStep @m @() @a f)) (IdentityStep @m @a @b g))
-                @(BindOp m () b (StatePutOp s m st) (BindComp @m @() @a @b (IdentityStep @m @() @a f) (IdentityStep @m @a @b g)))
-                @(BindOp m () b (StatePutOp s m st) (IdentityStep @m @() @b (BindComp @(IdentityT m) @() @a @b f g)))
+                (type (BindOp m a b (BindOp m () a (StatePutOp s m st) (IdentityStep @m @() @a f)) (IdentityStep @m @a @b g)))
+                (type (BindOp m () b (StatePutOp s m st) (BindComp @m @() @a @b (IdentityStep @m @() @a f) (IdentityStep @m @a @b g))))
+                (type (BindOp m () b (StatePutOp s m st) (IdentityStep @m @() @b (BindComp @(IdentityT m) @() @a @b f g))))
                 (msPutAssoc @s @m @a @b @(IdentityStep @m @() @a f) @(IdentityStep @m @a @b g) st)
                 ( msPutCong
                     @s
@@ -431,7 +382,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     @(BindComp @m @() @a @b (IdentityStep @m @() @a f) (IdentityStep @m @a @b g))
                     @(IdentityStep @m @() @b (BindComp @(IdentityT m) @() @a @b f g))
                     st
-                    (mRefl @m @b @(BindOp m a b (runIdentityT (f '())) (IdentityStep @m @a @b g)))
+                    (mRefl (type (BindOp m a b (runIdentityT (f '())) (IdentityStep @m @a @b g))))
                 )
             )
     msPutCong @a @f @g st (MkIdentityTEq fg) =
@@ -440,11 +391,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
     msPutPut s1 s2 =
         MkIdentityTEq
             ( mTrans
-                @m
-                @()
-                @(BindOp m () () (StatePutOp s m s1) (IdentityStep @m @() @() (StatePutSeq @(IdentityT m) @() (StatePutOp s (IdentityT m) s2))))
-                @(BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2)))
-                @(StatePutOp s m s2)
+                (type (BindOp m () () (StatePutOp s m s1) (IdentityStep @m @() @() (StatePutSeq @(IdentityT m) @() (StatePutOp s (IdentityT m) s2)))))
+                (type (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))))
+                (type (StatePutOp s m s2))
                 ( msPutCong
                     @s
                     @m
@@ -452,18 +401,16 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     @(IdentityStep @m @() @() (StatePutSeq @(IdentityT m) @() (StatePutOp s (IdentityT m) s2)))
                     @(StatePutSeq @m @() (StatePutOp s m s2))
                     s1
-                    (mRefl @m @() @(StatePutOp s m s2))
+                    (mRefl (type (StatePutOp s m s2)))
                 )
                 (msPutPut @s @m s1 s2)
             )
     msPutGet st =
         MkIdentityTEq
             ( mTrans
-                @m
-                @s
-                @(BindOp m () s (StatePutOp s m st) (IdentityStep @m @() @s (StatePutSeq @(IdentityT m) @s (StateGetOp s (IdentityT m)))))
-                @(BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m)))
-                @(BindOp m () s (StatePutOp s m st) (IdentityStep @m @() @s (StatePureCont @(IdentityT m) @s st)))
+                (type (BindOp m () s (StatePutOp s m st) (IdentityStep @m @() @s (StatePutSeq @(IdentityT m) @s (StateGetOp s (IdentityT m))))))
+                (type (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))))
+                (type (BindOp m () s (StatePutOp s m st) (IdentityStep @m @() @s (StatePureCont @(IdentityT m) @s st))))
                 ( msPutCong
                     @s
                     @m
@@ -471,14 +418,12 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     @(IdentityStep @m @() @s (StatePutSeq @(IdentityT m) @s (StateGetOp s (IdentityT m))))
                     @(StatePutSeq @m @s (StateGetOp s m))
                     st
-                    (mRefl @m @s @(StateGetOp s m))
+                    (mRefl (type (StateGetOp s m)))
                 )
                 ( mTrans
-                    @m
-                    @s
-                    @(BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m)))
-                    @(BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st))
-                    @(BindOp m () s (StatePutOp s m st) (IdentityStep @m @() @s (StatePureCont @(IdentityT m) @s st)))
+                    (type (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))))
+                    (type (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)))
+                    (type (BindOp m () s (StatePutOp s m st) (IdentityStep @m @() @s (StatePureCont @(IdentityT m) @s st))))
                     (msPutGet @s @m st)
                     ( msPutCong
                         @s
@@ -487,36 +432,32 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                         @(StatePureCont @m @s st)
                         @(IdentityStep @m @() @s (StatePureCont @(IdentityT m) @s st))
                         st
-                        (mRefl @m @s @(PureOp m s st))
+                        (mRefl (type (PureOp m s st)))
                     )
                 )
             )
     msGetPut =
         MkIdentityTEq
             ( mTrans
-                @m
-                @()
-                @(BindOp m s () (StateGetOp s m) (IdentityStep @m @s @() (StatePutCont @s @(IdentityT m))))
-                @(BindOp m s () (StateGetOp s m) (StatePutCont @s @m))
-                @(PureOp m () '())
+                (type (BindOp m s () (StateGetOp s m) (IdentityStep @m @s @() (StatePutCont @s @(IdentityT m)))))
+                (type (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)))
+                (type (PureOp m () '()))
                 ( msGetCong
                     @s
                     @m
                     @()
                     @(IdentityStep @m @s @() (StatePutCont @s @(IdentityT m)))
                     @(StatePutCont @s @m)
-                    (\st -> mRefl @m @() @(StatePutOp s m st))
+                    (\st -> mRefl (type (StatePutOp s m st)))
                 )
                 (msGetPut @s @m)
             )
     msGetGet @a @k =
         MkIdentityTEq
             ( mTrans
-                @m
-                @a
-                @(BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a (StateGetGetStep @s @(IdentityT m) @a k)))
-                @(BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (IdGetGetK @s @m @a k)))
-                @(BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a (StateDiagCont @s @(IdentityT m) @a k)))
+                (type (BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a (StateGetGetStep @s @(IdentityT m) @a k))))
+                (type (BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (IdGetGetK @s @m @a k))))
+                (type (BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a (StateDiagCont @s @(IdentityT m) @a k))))
                 ( msGetCong
                     @s
                     @m
@@ -530,15 +471,13 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                             @a
                             @(IdentityStep @m @s @a (StateGetGetInner @s @(IdentityT m) @a k s1))
                             @(StateGetGetInner @s @m @a (IdGetGetK @s @m @a k) s1)
-                            (\s2 -> mRefl @m @a @(runIdentityT (k s1 s2)))
+                            (\s2 -> mRefl (type (runIdentityT (k s1 s2))))
                     )
                 )
                 ( mTrans
-                    @m
-                    @a
-                    @(BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (IdGetGetK @s @m @a k)))
-                    @(BindOp m s a (StateGetOp s m) (StateDiagCont @s @m @a (IdGetGetK @s @m @a k)))
-                    @(BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a (StateDiagCont @s @(IdentityT m) @a k)))
+                    (type (BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (IdGetGetK @s @m @a k))))
+                    (type (BindOp m s a (StateGetOp s m) (StateDiagCont @s @m @a (IdGetGetK @s @m @a k))))
+                    (type (BindOp m s a (StateGetOp s m) (IdentityStep @m @s @a (StateDiagCont @s @(IdentityT m) @a k))))
                     (msGetGet @s @m @a @(IdGetGetK @s @m @a k))
                     ( msGetCong
                         @s
@@ -546,7 +485,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                         @a
                         @(StateDiagCont @s @m @a (IdGetGetK @s @m @a k))
                         @(IdentityStep @m @s @a (StateDiagCont @s @(IdentityT m) @a k))
-                        (\st -> mRefl @m @a @(runIdentityT (k st st)))
+                        (\st -> mRefl (type (runIdentityT (k st st))))
                     )
                 )
             )
@@ -569,11 +508,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @b
-                    @(BindOp m a b (BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a f env)) (ReaderStep @r @m @a @b g env))
-                    @(BindOp m s b (StateGetOp s m) (BindComp @m @s @a @b (ReaderStep @r @m @s @a f env) (ReaderStep @r @m @a @b g env)))
-                    @(BindOp m s b (StateGetOp s m) (ReaderStep @r @m @s @b (BindComp @(ReaderT r m) @s @a @b f g) env))
+                    (type (BindOp m a b (BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a f env)) (ReaderStep @r @m @a @b g env)))
+                    (type (BindOp m s b (StateGetOp s m) (BindComp @m @s @a @b (ReaderStep @r @m @s @a f env) (ReaderStep @r @m @a @b g env))))
+                    (type (BindOp m s b (StateGetOp s m) (ReaderStep @r @m @s @b (BindComp @(ReaderT r m) @s @a @b f g) env)))
                     (msGetAssoc @s @m @a @b @(ReaderStep @r @m @s @a f env) @(ReaderStep @r @m @a @b g env))
                     ( msGetCong
                         @s
@@ -581,7 +518,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                         @b
                         @(BindComp @m @s @a @b (ReaderStep @r @m @s @a f env) (ReaderStep @r @m @a @b g env))
                         @(ReaderStep @r @m @s @b (BindComp @(ReaderT r m) @s @a @b f g) env)
-                        (\st -> mRefl @m @b @(BindOp m a b (UnReaderT (f st) env) (ReaderStep @r @m @a @b g env)))
+                        (\st -> mRefl (type (BindOp m a b (UnReaderT (f st) env) (ReaderStep @r @m @a @b g env))))
                     )
             )
     msGetCong @a @f @g fg =
@@ -599,11 +536,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @b
-                    @(BindOp m a b (BindOp m () a (StatePutOp s m st) (ReaderStep @r @m @() @a f env)) (ReaderStep @r @m @a @b g env))
-                    @(BindOp m () b (StatePutOp s m st) (BindComp @m @() @a @b (ReaderStep @r @m @() @a f env) (ReaderStep @r @m @a @b g env)))
-                    @(BindOp m () b (StatePutOp s m st) (ReaderStep @r @m @() @b (BindComp @(ReaderT r m) @() @a @b f g) env))
+                    (type (BindOp m a b (BindOp m () a (StatePutOp s m st) (ReaderStep @r @m @() @a f env)) (ReaderStep @r @m @a @b g env)))
+                    (type (BindOp m () b (StatePutOp s m st) (BindComp @m @() @a @b (ReaderStep @r @m @() @a f env) (ReaderStep @r @m @a @b g env))))
+                    (type (BindOp m () b (StatePutOp s m st) (ReaderStep @r @m @() @b (BindComp @(ReaderT r m) @() @a @b f g) env)))
                     (msPutAssoc @s @m @a @b @(ReaderStep @r @m @() @a f env) @(ReaderStep @r @m @a @b g env) st)
                     ( msPutCong
                         @s
@@ -612,7 +547,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                         @(BindComp @m @() @a @b (ReaderStep @r @m @() @a f env) (ReaderStep @r @m @a @b g env))
                         @(ReaderStep @r @m @() @b (BindComp @(ReaderT r m) @() @a @b f g) env)
                         st
-                        (mRefl @m @b @(BindOp m a b (UnReaderT (f '()) env) (ReaderStep @r @m @a @b g env)))
+                        (mRefl (type (BindOp m a b (UnReaderT (f '()) env) (ReaderStep @r @m @a @b g env))))
                     )
             )
     msPutCong @a @f @g st (MkReaderTEq fg) =
@@ -622,11 +557,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @()
-                    @(BindOp m () () (StatePutOp s m s1) (ReaderStep @r @m @() @() (StatePutSeq @(ReaderT r m) @() (StatePutOp s (ReaderT r m) s2)) env))
-                    @(BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2)))
-                    @(StatePutOp s m s2)
+                    (type (BindOp m () () (StatePutOp s m s1) (ReaderStep @r @m @() @() (StatePutSeq @(ReaderT r m) @() (StatePutOp s (ReaderT r m) s2)) env)))
+                    (type (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))))
+                    (type (StatePutOp s m s2))
                     ( msPutCong
                         @s
                         @m
@@ -634,7 +567,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                         @(ReaderStep @r @m @() @() (StatePutSeq @(ReaderT r m) @() (StatePutOp s (ReaderT r m) s2)) env)
                         @(StatePutSeq @m @() (StatePutOp s m s2))
                         s1
-                        (mRefl @m @() @(StatePutOp s m s2))
+                        (mRefl (type (StatePutOp s m s2)))
                     )
                     (msPutPut @s @m s1 s2)
             )
@@ -642,11 +575,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @s
-                    @(BindOp m () s (StatePutOp s m st) (ReaderStep @r @m @() @s (StatePutSeq @(ReaderT r m) @s (StateGetOp s (ReaderT r m))) env))
-                    @(BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m)))
-                    @(BindOp m () s (StatePutOp s m st) (ReaderStep @r @m @() @s (StatePureCont @(ReaderT r m) @s st) env))
+                    (type (BindOp m () s (StatePutOp s m st) (ReaderStep @r @m @() @s (StatePutSeq @(ReaderT r m) @s (StateGetOp s (ReaderT r m))) env)))
+                    (type (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))))
+                    (type (BindOp m () s (StatePutOp s m st) (ReaderStep @r @m @() @s (StatePureCont @(ReaderT r m) @s st) env)))
                     ( msPutCong
                         @s
                         @m
@@ -654,14 +585,12 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                         @(ReaderStep @r @m @() @s (StatePutSeq @(ReaderT r m) @s (StateGetOp s (ReaderT r m))) env)
                         @(StatePutSeq @m @s (StateGetOp s m))
                         st
-                        (mRefl @m @s @(StateGetOp s m))
+                        (mRefl (type (StateGetOp s m)))
                     )
                     ( mTrans
-                        @m
-                        @s
-                        @(BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m)))
-                        @(BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st))
-                        @(BindOp m () s (StatePutOp s m st) (ReaderStep @r @m @() @s (StatePureCont @(ReaderT r m) @s st) env))
+                        (type (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))))
+                        (type (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)))
+                        (type (BindOp m () s (StatePutOp s m st) (ReaderStep @r @m @() @s (StatePureCont @(ReaderT r m) @s st) env)))
                         (msPutGet @s @m st)
                         ( msPutCong
                             @s
@@ -670,7 +599,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                             @(StatePureCont @m @s st)
                             @(ReaderStep @r @m @() @s (StatePureCont @(ReaderT r m) @s st) env)
                             st
-                            (mRefl @m @s @(PureOp m s st))
+                            (mRefl (type (PureOp m s st)))
                         )
                     )
             )
@@ -678,18 +607,16 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @()
-                    @(BindOp m s () (StateGetOp s m) (ReaderStep @r @m @s @() (StatePutCont @s @(ReaderT r m)) env))
-                    @(BindOp m s () (StateGetOp s m) (StatePutCont @s @m))
-                    @(PureOp m () '())
+                    (type (BindOp m s () (StateGetOp s m) (ReaderStep @r @m @s @() (StatePutCont @s @(ReaderT r m)) env)))
+                    (type (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)))
+                    (type (PureOp m () '()))
                     ( msGetCong
                         @s
                         @m
                         @()
                         @(ReaderStep @r @m @s @() (StatePutCont @s @(ReaderT r m)) env)
                         @(StatePutCont @s @m)
-                        (\st -> mRefl @m @() @(StatePutOp s m st))
+                        (\st -> mRefl (type (StatePutOp s m st)))
                     )
                     (msGetPut @s @m)
             )
@@ -697,11 +624,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
         MkReaderTEq
             ( \env ->
                 mTrans
-                    @m
-                    @a
-                    @(BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a (StateGetGetStep @s @(ReaderT r m) @a k) env))
-                    @(BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (ReaderGetGetK @r @s @m @a k env)))
-                    @(BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a (StateDiagCont @s @(ReaderT r m) @a k) env))
+                    (type (BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a (StateGetGetStep @s @(ReaderT r m) @a k) env)))
+                    (type (BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (ReaderGetGetK @r @s @m @a k env))))
+                    (type (BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a (StateDiagCont @s @(ReaderT r m) @a k) env)))
                     ( msGetCong
                         @s
                         @m
@@ -715,15 +640,13 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                                 @a
                                 @(ReaderStep @r @m @s @a (StateGetGetInner @s @(ReaderT r m) @a k s1) env)
                                 @(StateGetGetInner @s @m @a (ReaderGetGetK @r @s @m @a k env) s1)
-                                (\s2 -> mRefl @m @a @(UnReaderT (k s1 s2) env))
+                                (\s2 -> mRefl (type (UnReaderT (k s1 s2) env)))
                         )
                     )
                     ( mTrans
-                        @m
-                        @a
-                        @(BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (ReaderGetGetK @r @s @m @a k env)))
-                        @(BindOp m s a (StateGetOp s m) (StateDiagCont @s @m @a (ReaderGetGetK @r @s @m @a k env)))
-                        @(BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a (StateDiagCont @s @(ReaderT r m) @a k) env))
+                        (type (BindOp m s a (StateGetOp s m) (StateGetGetStep @s @m @a (ReaderGetGetK @r @s @m @a k env))))
+                        (type (BindOp m s a (StateGetOp s m) (StateDiagCont @s @m @a (ReaderGetGetK @r @s @m @a k env))))
+                        (type (BindOp m s a (StateGetOp s m) (ReaderStep @r @m @s @a (StateDiagCont @s @(ReaderT r m) @a k) env)))
                         (msGetGet @s @m @a @(ReaderGetGetK @r @s @m @a k env))
                         ( msGetCong
                             @s
@@ -731,7 +654,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                             @a
                             @(StateDiagCont @s @m @a (ReaderGetGetK @r @s @m @a k env))
                             @(ReaderStep @r @m @s @a (StateDiagCont @s @(ReaderT r m) @a k) env)
-                            (\st -> mRefl @m @a @(UnReaderT (k st st) env))
+                            (\st -> mRefl (type (UnReaderT (k st st) env)))
                         )
                     )
             )
@@ -764,11 +687,9 @@ exceptGetCollapse ::
         (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a k))
 exceptGetCollapse =
     mTrans
-        @m
-        @(Either e a)
-        @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a k))
-        @(BindOp m s (Either e a) (StateGetOp s m) (BindComp @m @s @(Either e s) @(Either e a) (ExceptLiftCont @e @m @s) (ExceptStep @e @m @s @a k)))
-        @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a k))
+        (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a k)))
+        (type (BindOp m s (Either e a) (StateGetOp s m) (BindComp @m @s @(Either e s) @(Either e a) (ExceptLiftCont @e @m @s) (ExceptStep @e @m @s @a k))))
+        (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a k)))
         (msGetAssoc @s @m @(Either e s) @(Either e a) @(ExceptLiftCont @e @m @s) @(ExceptStep @e @m @s @a k))
         ( msGetCong
             @s
@@ -776,7 +697,7 @@ exceptGetCollapse =
             @(Either e a)
             @(BindComp @m @s @(Either e s) @(Either e a) (ExceptLiftCont @e @m @s) (ExceptStep @e @m @s @a k))
             @(ExceptUnwrapCont @e @m @s @a k)
-            (\st -> mLeftId @m @(Either e s) @(Either e a) @(Right st) @(ExceptStep @e @m @s @a k))
+            (\st -> mLeftId (type (Right st)) (type (ExceptStep @e @m @s @a k)))
         )
 
 -- | Simplify @BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (put st) ExceptLiftCont) (ExceptStep k)@.
@@ -791,11 +712,9 @@ exceptPutCollapse ::
         (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a k))
 exceptPutCollapse st =
     mTrans
-        @m
-        @(Either e a)
-        @(BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a k))
-        @(BindOp m () (Either e a) (StatePutOp s m st) (BindComp @m @() @(Either e ()) @(Either e a) (ExceptLiftCont @e @m @()) (ExceptStep @e @m @() @a k)))
-        @(BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a k))
+        (type (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a k)))
+        (type (BindOp m () (Either e a) (StatePutOp s m st) (BindComp @m @() @(Either e ()) @(Either e a) (ExceptLiftCont @e @m @()) (ExceptStep @e @m @() @a k))))
+        (type (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a k)))
         (msPutAssoc @s @m @(Either e ()) @(Either e a) @(ExceptLiftCont @e @m @()) @(ExceptStep @e @m @() @a k) st)
         ( msPutCong
             @s
@@ -804,7 +723,7 @@ exceptPutCollapse st =
             @(BindComp @m @() @(Either e ()) @(Either e a) (ExceptLiftCont @e @m @()) (ExceptStep @e @m @() @a k))
             @(ExceptUnwrapCont @e @m @() @a k)
             st
-            (mLeftId @m @(Either e ()) @(Either e a) @(Right '()) @(ExceptStep @e @m @() @a k))
+            (mLeftId (type (Right '())) (type (ExceptStep @e @m @() @a k)))
         )
 
 instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
@@ -813,32 +732,23 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
     msGetAssoc @a @b @f @g =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e b)
-                @(BindOp m (Either e a) (Either e b) (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f)) (ExceptStep @e @m @a @b g))
-                @(BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g)))
-                @(BindOp m (Either e s) (Either e b) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g)))
+                (type (BindOp m (Either e a) (Either e b) (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f)) (ExceptStep @e @m @a @b g)))
+                (type (BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))))
+                (type (BindOp m (Either e s) (Either e b) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))))
                 ( mTrans
-                    @m
-                    @(Either e b)
-                    @(BindOp m (Either e a) (Either e b) (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f)) (ExceptStep @e @m @a @b g))
-                    @(BindOp m (Either e a) (Either e b) (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f)) (ExceptStep @e @m @a @b g))
-                    @(BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g)))
+                    (type (BindOp m (Either e a) (Either e b) (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f)) (ExceptStep @e @m @a @b g)))
+                    (type (BindOp m (Either e a) (Either e b) (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f)) (ExceptStep @e @m @a @b g)))
+                    (type (BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))))
                     ( mBindCongL
-                        @m
-                        @(Either e a)
-                        @(Either e b)
-                        @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f))
-                        @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f))
-                        @(ExceptStep @e @m @a @b g)
+                        (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f)))
+                        (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f)))
+                        (type (ExceptStep @e @m @a @b g))
                         (exceptGetCollapse @e @s @m @a @f)
                     )
                     ( mTrans
-                        @m
-                        @(Either e b)
-                        @(BindOp m (Either e a) (Either e b) (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f)) (ExceptStep @e @m @a @b g))
-                        @(BindOp m s (Either e b) (StateGetOp s m) (BindComp @m @s @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @s @a f) (ExceptStep @e @m @a @b g)))
-                        @(BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g)))
+                        (type (BindOp m (Either e a) (Either e b) (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f)) (ExceptStep @e @m @a @b g)))
+                        (type (BindOp m s (Either e b) (StateGetOp s m) (BindComp @m @s @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @s @a f) (ExceptStep @e @m @a @b g))))
+                        (type (BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))))
                         (msGetAssoc @s @m @(Either e a) @(Either e b) @(ExceptUnwrapCont @e @m @s @a f) @(ExceptStep @e @m @a @b g))
                         ( msGetCong
                             @s
@@ -846,33 +756,27 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(Either e b)
                             @(BindComp @m @s @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @s @a f) (ExceptStep @e @m @a @b g))
                             @(ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))
-                            (\st -> mRefl @m @(Either e b) @(BindOp m (Either e a) (Either e b) (runExceptT (f st)) (ExceptStep @e @m @a @b g)))
+                            (\st -> mRefl (type (BindOp m (Either e a) (Either e b) (runExceptT (f st)) (ExceptStep @e @m @a @b g))))
                         )
                     )
                 )
                 ( mSym
-                    @m
-                    @(Either e b)
-                    @(BindOp m (Either e s) (Either e b) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g)))
-                    @(BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g)))
+                    (type (BindOp m (Either e s) (Either e b) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))))
+                    (type (BindOp m s (Either e b) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g))))
                     (exceptGetCollapse @e @s @m @b @(BindComp @(ExceptT e m) @s @a @b f g))
                 )
             )
     msGetCong @a @f @g fg =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e a)
-                @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f))
-                @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f))
-                @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a g))
+                (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a f)))
+                (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f)))
+                (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a g)))
                 (exceptGetCollapse @e @s @m @a @f)
                 ( mTrans
-                    @m
-                    @(Either e a)
-                    @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f))
-                    @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a g))
-                    @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a g))
+                    (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a f)))
+                    (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a g)))
+                    (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a g)))
                     ( msGetCong
                         @s
                         @m
@@ -882,10 +786,8 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                         (\st -> case fg st of MkExceptTEq eq -> eq)
                     )
                     ( mSym
-                        @m
-                        @(Either e a)
-                        @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a g))
-                        @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a g))
+                        (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a g)))
+                        (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a g)))
                         (exceptGetCollapse @e @s @m @a @g)
                     )
                 )
@@ -893,32 +795,23 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
     msPutAssoc @a @b @f @g st =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e b)
-                @(BindOp m (Either e a) (Either e b) (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f)) (ExceptStep @e @m @a @b g))
-                @(BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g)))
-                @(BindOp m (Either e ()) (Either e b) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g)))
+                (type (BindOp m (Either e a) (Either e b) (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f)) (ExceptStep @e @m @a @b g)))
+                (type (BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))))
+                (type (BindOp m (Either e ()) (Either e b) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))))
                 ( mTrans
-                    @m
-                    @(Either e b)
-                    @(BindOp m (Either e a) (Either e b) (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f)) (ExceptStep @e @m @a @b g))
-                    @(BindOp m (Either e a) (Either e b) (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f)) (ExceptStep @e @m @a @b g))
-                    @(BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g)))
+                    (type (BindOp m (Either e a) (Either e b) (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f)) (ExceptStep @e @m @a @b g)))
+                    (type (BindOp m (Either e a) (Either e b) (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f)) (ExceptStep @e @m @a @b g)))
+                    (type (BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))))
                     ( mBindCongL
-                        @m
-                        @(Either e a)
-                        @(Either e b)
-                        @(BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f))
-                        @(BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f))
-                        @(ExceptStep @e @m @a @b g)
+                        (type (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f)))
+                        (type (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f)))
+                        (type (ExceptStep @e @m @a @b g))
                         (exceptPutCollapse @e @s @m @a @f st)
                     )
                     ( mTrans
-                        @m
-                        @(Either e b)
-                        @(BindOp m (Either e a) (Either e b) (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f)) (ExceptStep @e @m @a @b g))
-                        @(BindOp m () (Either e b) (StatePutOp s m st) (BindComp @m @() @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @() @a f) (ExceptStep @e @m @a @b g)))
-                        @(BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g)))
+                        (type (BindOp m (Either e a) (Either e b) (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f)) (ExceptStep @e @m @a @b g)))
+                        (type (BindOp m () (Either e b) (StatePutOp s m st) (BindComp @m @() @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @() @a f) (ExceptStep @e @m @a @b g))))
+                        (type (BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))))
                         (msPutAssoc @s @m @(Either e a) @(Either e b) @(ExceptUnwrapCont @e @m @() @a f) @(ExceptStep @e @m @a @b g) st)
                         ( msPutCong
                             @s
@@ -927,39 +820,31 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(BindComp @m @() @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @() @a f) (ExceptStep @e @m @a @b g))
                             @(ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))
                             st
-                            (mRefl @m @(Either e b) @(BindOp m (Either e a) (Either e b) (runExceptT (f '())) (ExceptStep @e @m @a @b g)))
+                            (mRefl (type (BindOp m (Either e a) (Either e b) (runExceptT (f '())) (ExceptStep @e @m @a @b g))))
                         )
                     )
                 )
                 ( mSym
-                    @m
-                    @(Either e b)
-                    @(BindOp m (Either e ()) (Either e b) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g)))
-                    @(BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g)))
+                    (type (BindOp m (Either e ()) (Either e b) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))))
+                    (type (BindOp m () (Either e b) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g))))
                     (exceptPutCollapse @e @s @m @b @(BindComp @(ExceptT e m) @() @a @b f g) st)
                 )
             )
     msPutCong @a @f @g st (MkExceptTEq fg) =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e a)
-                @(BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f))
-                @(BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f))
-                @(BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a g))
+                (type (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a f)))
+                (type (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f)))
+                (type (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a g)))
                 (exceptPutCollapse @e @s @m @a @f st)
                 ( mTrans
-                    @m
-                    @(Either e a)
-                    @(BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f))
-                    @(BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a g))
-                    @(BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a g))
+                    (type (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a f)))
+                    (type (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a g)))
+                    (type (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a g)))
                     (msPutCong @s @m @(Either e a) @(ExceptUnwrapCont @e @m @() @a f) @(ExceptUnwrapCont @e @m @() @a g) st fg)
                     ( mSym
-                        @m
-                        @(Either e a)
-                        @(BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a g))
-                        @(BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a g))
+                        (type (BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @a g)))
+                        (type (BindOp m () (Either e a) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @a g)))
                         (exceptPutCollapse @e @s @m @a @g st)
                     )
                 )
@@ -967,24 +852,18 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
     msPutPut s1 s2 =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e ())
-                @(BindOp m (Either e ()) (Either e ()) (BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2))))
-                @(BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @()))
-                @(BindOp m () (Either e ()) (StatePutOp s m s2) (ExceptLiftCont @e @m @()))
+                (type (BindOp m (Either e ()) (Either e ()) (BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2)))))
+                (type (BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @())))
+                (type (BindOp m () (Either e ()) (StatePutOp s m s2) (ExceptLiftCont @e @m @())))
                 ( mTrans
-                    @m
-                    @(Either e ())
-                    @(BindOp m (Either e ()) (Either e ()) (BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2))))
-                    @(BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptUnwrapCont @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2))))
-                    @(BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @()))
+                    (type (BindOp m (Either e ()) (Either e ()) (BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2)))))
+                    (type (BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptUnwrapCont @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2)))))
+                    (type (BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @())))
                     (exceptPutCollapse @e @s @m @() @(StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2)) s1)
                     ( mTrans
-                        @m
-                        @(Either e ())
-                        @(BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptUnwrapCont @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2))))
-                        @(BindOp m () (Either e ()) (StatePutOp s m s1) (BindComp @m @() @() @(Either e ()) (StatePutSeq @m @() (StatePutOp s m s2)) (ExceptLiftCont @e @m @())))
-                        @(BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @()))
+                        (type (BindOp m () (Either e ()) (StatePutOp s m s1) (ExceptUnwrapCont @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2)))))
+                        (type (BindOp m () (Either e ()) (StatePutOp s m s1) (BindComp @m @() @() @(Either e ()) (StatePutSeq @m @() (StatePutOp s m s2)) (ExceptLiftCont @e @m @()))))
+                        (type (BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @())))
                         ( msPutCong
                             @s
                             @m
@@ -992,48 +871,37 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(ExceptUnwrapCont @e @m @() @() (StatePutSeq @(ExceptT e m) @() (StatePutOp s (ExceptT e m) s2)))
                             @(BindComp @m @() @() @(Either e ()) (StatePutSeq @m @() (StatePutOp s m s2)) (ExceptLiftCont @e @m @()))
                             s1
-                            (mRefl @m @(Either e ()) @(BindOp m () (Either e ()) (StatePutOp s m s2) (ExceptLiftCont @e @m @())))
+                            (mRefl (type (BindOp m () (Either e ()) (StatePutOp s m s2) (ExceptLiftCont @e @m @()))))
                         )
                         ( mSym
-                            @m
-                            @(Either e ())
-                            @(BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @()))
-                            @(BindOp m () (Either e ()) (StatePutOp s m s1) (BindComp @m @() @() @(Either e ()) (StatePutSeq @m @() (StatePutOp s m s2)) (ExceptLiftCont @e @m @())))
+                            (type (BindOp m () (Either e ()) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (ExceptLiftCont @e @m @())))
+                            (type (BindOp m () (Either e ()) (StatePutOp s m s1) (BindComp @m @() @() @(Either e ()) (StatePutSeq @m @() (StatePutOp s m s2)) (ExceptLiftCont @e @m @()))))
                             (msPutAssoc @s @m @() @(Either e ()) @(StatePutSeq @m @() (StatePutOp s m s2)) @(ExceptLiftCont @e @m @()) s1)
                         )
                     )
                 )
                 ( mBindCongL
-                    @m
-                    @()
-                    @(Either e ())
-                    @(BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2)))
-                    @(StatePutOp s m s2)
-                    @(ExceptLiftCont @e @m @())
+                    (type (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))))
+                    (type (StatePutOp s m s2))
+                    (type (ExceptLiftCont @e @m @()))
                     (msPutPut @s @m s1 s2)
                 )
             )
     msPutGet st =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e s)
-                @(BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m)))))
-                @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s))
-                @(BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePureCont @(ExceptT e m) @s st)))
+                (type (BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m))))))
+                (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s)))
+                (type (BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePureCont @(ExceptT e m) @s st))))
                 ( mTrans
-                    @m
-                    @(Either e s)
-                    @(BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m)))))
-                    @(BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m)))))
-                    @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s))
+                    (type (BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m))))))
+                    (type (BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m))))))
+                    (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s)))
                     (exceptPutCollapse @e @s @m @s @(StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m))) st)
                     ( mTrans
-                        @m
-                        @(Either e s)
-                        @(BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m)))))
-                        @(BindOp m () (Either e s) (StatePutOp s m st) (BindComp @m @() @s @(Either e s) (StatePutSeq @m @s (StateGetOp s m)) (ExceptLiftCont @e @m @s)))
-                        @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s))
+                        (type (BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m))))))
+                        (type (BindOp m () (Either e s) (StatePutOp s m st) (BindComp @m @() @s @(Either e s) (StatePutSeq @m @s (StateGetOp s m)) (ExceptLiftCont @e @m @s))))
+                        (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s)))
                         ( msPutCong
                             @s
                             @m
@@ -1041,44 +909,33 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(ExceptUnwrapCont @e @m @() @s (StatePutSeq @(ExceptT e m) @s (StateGetOp s (ExceptT e m))))
                             @(BindComp @m @() @s @(Either e s) (StatePutSeq @m @s (StateGetOp s m)) (ExceptLiftCont @e @m @s))
                             st
-                            (mRefl @m @(Either e s) @(BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)))
+                            (mRefl (type (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s))))
                         )
                         ( mSym
-                            @m
-                            @(Either e s)
-                            @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s))
-                            @(BindOp m () (Either e s) (StatePutOp s m st) (BindComp @m @() @s @(Either e s) (StatePutSeq @m @s (StateGetOp s m)) (ExceptLiftCont @e @m @s)))
+                            (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s)))
+                            (type (BindOp m () (Either e s) (StatePutOp s m st) (BindComp @m @() @s @(Either e s) (StatePutSeq @m @s (StateGetOp s m)) (ExceptLiftCont @e @m @s))))
                             (msPutAssoc @s @m @s @(Either e s) @(StatePutSeq @m @s (StateGetOp s m)) @(ExceptLiftCont @e @m @s) st)
                         )
                     )
                 )
                 ( mTrans
-                    @m
-                    @(Either e s)
-                    @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s))
-                    @(BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st)))
-                    @(BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePureCont @(ExceptT e m) @s st)))
+                    (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s)))
+                    (type (BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st))))
+                    (type (BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePureCont @(ExceptT e m) @s st))))
                     ( mTrans
-                        @m
-                        @(Either e s)
-                        @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s))
-                        @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (ExceptLiftCont @e @m @s))
-                        @(BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st)))
+                        (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (ExceptLiftCont @e @m @s)))
+                        (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (ExceptLiftCont @e @m @s)))
+                        (type (BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st))))
                         ( mBindCongL
-                            @m
-                            @s
-                            @(Either e s)
-                            @(BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m)))
-                            @(BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st))
-                            @(ExceptLiftCont @e @m @s)
+                            (type (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))))
+                            (type (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)))
+                            (type (ExceptLiftCont @e @m @s))
                             (msPutGet @s @m st)
                         )
                         ( mTrans
-                            @m
-                            @(Either e s)
-                            @(BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (ExceptLiftCont @e @m @s))
-                            @(BindOp m () (Either e s) (StatePutOp s m st) (BindComp @m @() @s @(Either e s) (StatePureCont @m @s st) (ExceptLiftCont @e @m @s)))
-                            @(BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st)))
+                            (type (BindOp m s (Either e s) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (ExceptLiftCont @e @m @s)))
+                            (type (BindOp m () (Either e s) (StatePutOp s m st) (BindComp @m @() @s @(Either e s) (StatePureCont @m @s st) (ExceptLiftCont @e @m @s))))
+                            (type (BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st))))
                             (msPutAssoc @s @m @s @(Either e s) @(StatePureCont @m @s st) @(ExceptLiftCont @e @m @s) st)
                             ( msPutCong
                                 @s
@@ -1087,15 +944,13 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                                 @(BindComp @m @() @s @(Either e s) (StatePureCont @m @s st) (ExceptLiftCont @e @m @s))
                                 @(ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st))
                                 st
-                                (mLeftId @m @s @(Either e s) @st @(ExceptLiftCont @e @m @s))
+                                (mLeftId st (type (ExceptLiftCont @e @m @s)))
                             )
                         )
                     )
                     ( mSym
-                        @m
-                        @(Either e s)
-                        @(BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePureCont @(ExceptT e m) @s st)))
-                        @(BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st)))
+                        (type (BindOp m (Either e ()) (Either e s) (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())) (ExceptStep @e @m @() @s (StatePureCont @(ExceptT e m) @s st))))
+                        (type (BindOp m () (Either e s) (StatePutOp s m st) (ExceptUnwrapCont @e @m @() @s (StatePureCont @(ExceptT e m) @s st))))
                         (exceptPutCollapse @e @s @m @s @(StatePureCont @(ExceptT e m) @s st) st)
                     )
                 )
@@ -1103,73 +958,56 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
     msGetPut =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e ())
-                @(BindOp m (Either e s) (Either e ()) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @() (StatePutCont @s @(ExceptT e m))))
-                @(BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @()))
-                @(PureOp m (Either e ()) (Right '()))
+                (type (BindOp m (Either e s) (Either e ()) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @() (StatePutCont @s @(ExceptT e m)))))
+                (type (BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @())))
+                (type (PureOp m (Either e ()) (Right '())))
                 ( mTrans
-                    @m
-                    @(Either e ())
-                    @(BindOp m (Either e s) (Either e ()) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @() (StatePutCont @s @(ExceptT e m))))
-                    @(BindOp m s (Either e ()) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @() (StatePutCont @s @(ExceptT e m))))
-                    @(BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @()))
+                    (type (BindOp m (Either e s) (Either e ()) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @() (StatePutCont @s @(ExceptT e m)))))
+                    (type (BindOp m s (Either e ()) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @() (StatePutCont @s @(ExceptT e m)))))
+                    (type (BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @())))
                     (exceptGetCollapse @e @s @m @() @(StatePutCont @s @(ExceptT e m)))
                     ( mTrans
-                        @m
-                        @(Either e ())
-                        @(BindOp m s (Either e ()) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @() (StatePutCont @s @(ExceptT e m))))
-                        @(BindOp m s (Either e ()) (StateGetOp s m) (BindComp @m @s @() @(Either e ()) (StatePutCont @s @m) (ExceptLiftCont @e @m @())))
-                        @(BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @()))
+                        (type (BindOp m s (Either e ()) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @() (StatePutCont @s @(ExceptT e m)))))
+                        (type (BindOp m s (Either e ()) (StateGetOp s m) (BindComp @m @s @() @(Either e ()) (StatePutCont @s @m) (ExceptLiftCont @e @m @()))))
+                        (type (BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @())))
                         ( msGetCong
                             @s
                             @m
                             @(Either e ())
                             @(ExceptUnwrapCont @e @m @s @() (StatePutCont @s @(ExceptT e m)))
                             @(BindComp @m @s @() @(Either e ()) (StatePutCont @s @m) (ExceptLiftCont @e @m @()))
-                            (\st -> mRefl @m @(Either e ()) @(BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @())))
+                            (\st -> mRefl (type (BindOp m () (Either e ()) (StatePutOp s m st) (ExceptLiftCont @e @m @()))))
                         )
                         ( mSym
-                            @m
-                            @(Either e ())
-                            @(BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @()))
-                            @(BindOp m s (Either e ()) (StateGetOp s m) (BindComp @m @s @() @(Either e ()) (StatePutCont @s @m) (ExceptLiftCont @e @m @())))
+                            (type (BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @())))
+                            (type (BindOp m s (Either e ()) (StateGetOp s m) (BindComp @m @s @() @(Either e ()) (StatePutCont @s @m) (ExceptLiftCont @e @m @()))))
                             (msGetAssoc @s @m @() @(Either e ()) @(StatePutCont @s @m) @(ExceptLiftCont @e @m @()))
                         )
                     )
                 )
                 ( mTrans
-                    @m
-                    @(Either e ())
-                    @(BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @()))
-                    @(BindOp m () (Either e ()) (PureOp m () '()) (ExceptLiftCont @e @m @()))
-                    @(PureOp m (Either e ()) (Right '()))
+                    (type (BindOp m () (Either e ()) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (ExceptLiftCont @e @m @())))
+                    (type (BindOp m () (Either e ()) (PureOp m () '()) (ExceptLiftCont @e @m @())))
+                    (type (PureOp m (Either e ()) (Right '())))
                     ( mBindCongL
-                        @m
-                        @()
-                        @(Either e ())
-                        @(BindOp m s () (StateGetOp s m) (StatePutCont @s @m))
-                        @(PureOp m () '())
-                        @(ExceptLiftCont @e @m @())
+                        (type (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)))
+                        (type (PureOp m () '()))
+                        (type (ExceptLiftCont @e @m @()))
                         (msGetPut @s @m)
                     )
-                    (mLeftId @m @() @(Either e ()) @'() @(ExceptLiftCont @e @m @()))
+                    (mLeftId (type '()) (type (ExceptLiftCont @e @m @())))
                 )
             )
     msGetGet @a @k =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e a)
-                @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateGetGetStep @s @(ExceptT e m) @a k)))
-                @(BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k)))
-                @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k)))
+                (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateGetGetStep @s @(ExceptT e m) @a k))))
+                (type (BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))))
+                (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))))
                 ( mTrans
-                    @m
-                    @(Either e a)
-                    @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateGetGetStep @s @(ExceptT e m) @a k)))
-                    @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateGetGetStep @s @(ExceptT e m) @a k)))
-                    @(BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k)))
+                    (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateGetGetStep @s @(ExceptT e m) @a k))))
+                    (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateGetGetStep @s @(ExceptT e m) @a k))))
+                    (type (BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))))
                     (exceptGetCollapse @e @s @m @a @(StateGetGetStep @s @(ExceptT e m) @a k))
                     ( msGetCong
                         @s
@@ -1179,11 +1017,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                         @(StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))
                         ( \s1 ->
                             mTrans
-                                @m
-                                @(Either e a)
-                                @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateGetGetInner @s @(ExceptT e m) @a k s1)))
-                                @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateGetGetInner @s @(ExceptT e m) @a k s1)))
-                                @(BindOp m s (Either e a) (StateGetOp s m) (StateGetGetInner @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k) s1))
+                                (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateGetGetInner @s @(ExceptT e m) @a k s1))))
+                                (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateGetGetInner @s @(ExceptT e m) @a k s1))))
+                                (type (BindOp m s (Either e a) (StateGetOp s m) (StateGetGetInner @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k) s1)))
                                 (exceptGetCollapse @e @s @m @a @(StateGetGetInner @s @(ExceptT e m) @a k s1))
                                 ( msGetCong
                                     @s
@@ -1191,23 +1027,19 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                                     @(Either e a)
                                     @(ExceptUnwrapCont @e @m @s @a (StateGetGetInner @s @(ExceptT e m) @a k s1))
                                     @(StateGetGetInner @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k) s1)
-                                    (\s2 -> mRefl @m @(Either e a) @(runExceptT (k s1 s2)))
+                                    (\s2 -> mRefl (type (runExceptT (k s1 s2))))
                                 )
                         )
                     )
                 )
                 ( mTrans
-                    @m
-                    @(Either e a)
-                    @(BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k)))
-                    @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k)))
-                    @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k)))
+                    (type (BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))))
+                    (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))))
+                    (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))))
                     ( mTrans
-                        @m
-                        @(Either e a)
-                        @(BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k)))
-                        @(BindOp m s (Either e a) (StateGetOp s m) (StateDiagCont @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k)))
-                        @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k)))
+                        (type (BindOp m s (Either e a) (StateGetOp s m) (StateGetGetStep @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))))
+                        (type (BindOp m s (Either e a) (StateGetOp s m) (StateDiagCont @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))))
+                        (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))))
                         (msGetGet @s @m @(Either e a) @(ExceptGetGetK @e @s @m @a k))
                         ( msGetCong
                             @s
@@ -1215,14 +1047,12 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             @(Either e a)
                             @(StateDiagCont @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k))
                             @(ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))
-                            (\st -> mRefl @m @(Either e a) @(runExceptT (k st st)))
+                            (\st -> mRefl (type (runExceptT (k st st))))
                         )
                     )
                     ( mSym
-                        @m
-                        @(Either e a)
-                        @(BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k)))
-                        @(BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k)))
+                        (type (BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) (StateGetOp s m) (ExceptLiftCont @e @m @s)) (ExceptStep @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))))
+                        (type (BindOp m s (Either e a) (StateGetOp s m) (ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k))))
                         (exceptGetCollapse @e @s @m @a @(StateDiagCont @s @(ExceptT e m) @a k))
                     )
                 )
@@ -1256,11 +1086,9 @@ writerGetCollapse ::
         (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a k acc))
 writerGetCollapse =
     mTrans
-        @m
-        @(a, w)
-        @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a k))
-        @(BindOp m s (a, w) (StateGetOp s m) (BindComp @m @s @(s, w) @(a, w) (WriterLiftCont @w @m @s acc) (WriterStep @w @m @s @a k)))
-        @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a k acc))
+        (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a k)))
+        (type (BindOp m s (a, w) (StateGetOp s m) (BindComp @m @s @(s, w) @(a, w) (WriterLiftCont @w @m @s acc) (WriterStep @w @m @s @a k))))
+        (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a k acc)))
         (msGetAssoc @s @m @(s, w) @(a, w) @(WriterLiftCont @w @m @s acc) @(WriterStep @w @m @s @a k))
         ( msGetCong
             @s
@@ -1268,7 +1096,7 @@ writerGetCollapse =
             @(a, w)
             @(BindComp @m @s @(s, w) @(a, w) (WriterLiftCont @w @m @s acc) (WriterStep @w @m @s @a k))
             @(WriterUnwrapCont @w @m @s @a k acc)
-            (\st -> mLeftId @m @(s, w) @(a, w) @'(st, acc) @(WriterStep @w @m @s @a k))
+            (\st -> mLeftId (type '(st, acc)) (type (WriterStep @w @m @s @a k)))
         )
 
 -- | Simplify @BindOp m ((), w) (a, w) (BindOp m () ((), w) (put st) (WriterLiftCont acc)) (WriterStep k)@.
@@ -1283,11 +1111,9 @@ writerPutCollapse ::
         (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a k acc))
 writerPutCollapse st =
     mTrans
-        @m
-        @(a, w)
-        @(BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a k))
-        @(BindOp m () (a, w) (StatePutOp s m st) (BindComp @m @() @((), w) @(a, w) (WriterLiftCont @w @m @() acc) (WriterStep @w @m @() @a k)))
-        @(BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a k acc))
+        (type (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a k)))
+        (type (BindOp m () (a, w) (StatePutOp s m st) (BindComp @m @() @((), w) @(a, w) (WriterLiftCont @w @m @() acc) (WriterStep @w @m @() @a k))))
+        (type (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a k acc)))
         (msPutAssoc @s @m @((), w) @(a, w) @(WriterLiftCont @w @m @() acc) @(WriterStep @w @m @() @a k) st)
         ( msPutCong
             @s
@@ -1296,7 +1122,7 @@ writerPutCollapse st =
             @(BindComp @m @() @((), w) @(a, w) (WriterLiftCont @w @m @() acc) (WriterStep @w @m @() @a k))
             @(WriterUnwrapCont @w @m @() @a k acc)
             st
-            (mLeftId @m @((), w) @(a, w) @'( '(), acc) @(WriterStep @w @m @() @a k))
+            (mLeftId (type '( '(), acc)) (type (WriterStep @w @m @() @a k)))
         )
 
 instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
@@ -1306,32 +1132,23 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(b, w)
-                    @(BindOp m (a, w) (b, w) (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f)) (WriterStep @w @m @a @b g))
-                    @(BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc))
-                    @(BindOp m (s, w) (b, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g)))
+                    (type (BindOp m (a, w) (b, w) (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f)) (WriterStep @w @m @a @b g)))
+                    (type (BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc)))
+                    (type (BindOp m (s, w) (b, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g))))
                     ( mTrans
-                        @m
-                        @(b, w)
-                        @(BindOp m (a, w) (b, w) (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f)) (WriterStep @w @m @a @b g))
-                        @(BindOp m (a, w) (b, w) (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc)) (WriterStep @w @m @a @b g))
-                        @(BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc))
+                        (type (BindOp m (a, w) (b, w) (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f)) (WriterStep @w @m @a @b g)))
+                        (type (BindOp m (a, w) (b, w) (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc)) (WriterStep @w @m @a @b g)))
+                        (type (BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc)))
                         ( mBindCongL
-                            @m
-                            @(a, w)
-                            @(b, w)
-                            @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f))
-                            @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc))
-                            @(WriterStep @w @m @a @b g)
+                            (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f)))
+                            (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc)))
+                            (type (WriterStep @w @m @a @b g))
                             (writerGetCollapse @w @s @m @a @acc @f)
                         )
                         ( mTrans
-                            @m
-                            @(b, w)
-                            @(BindOp m (a, w) (b, w) (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc)) (WriterStep @w @m @a @b g))
-                            @(BindOp m s (b, w) (StateGetOp s m) (BindComp @m @s @(a, w) @(b, w) (WriterUnwrapCont @w @m @s @a f acc) (WriterStep @w @m @a @b g)))
-                            @(BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc))
+                            (type (BindOp m (a, w) (b, w) (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc)) (WriterStep @w @m @a @b g)))
+                            (type (BindOp m s (b, w) (StateGetOp s m) (BindComp @m @s @(a, w) @(b, w) (WriterUnwrapCont @w @m @s @a f acc) (WriterStep @w @m @a @b g))))
+                            (type (BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc)))
                             (msGetAssoc @s @m @(a, w) @(b, w) @(WriterUnwrapCont @w @m @s @a f acc) @(WriterStep @w @m @a @b g))
                             ( msGetCong
                                 @s
@@ -1339,15 +1156,13 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                 @(b, w)
                                 @(BindComp @m @s @(a, w) @(b, w) (WriterUnwrapCont @w @m @s @a f acc) (WriterStep @w @m @a @b g))
                                 @(WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc)
-                                (\st -> mRefl @m @(b, w) @(BindOp m (a, w) (b, w) (UnWriterT (f st) acc) (WriterStep @w @m @a @b g)))
+                                (\st -> mRefl (type (BindOp m (a, w) (b, w) (UnWriterT (f st) acc) (WriterStep @w @m @a @b g))))
                             )
                         )
                     )
                     ( mSym
-                        @m
-                        @(b, w)
-                        @(BindOp m (s, w) (b, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g)))
-                        @(BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc))
+                        (type (BindOp m (s, w) (b, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g))))
+                        (type (BindOp m s (b, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc)))
                         (writerGetCollapse @w @s @m @b @acc @(BindComp @(WriterT w m) @s @a @b f g))
                     )
             )
@@ -1355,18 +1170,14 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(a, w)
-                    @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f))
-                    @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc))
-                    @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a g))
+                    (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a f)))
+                    (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc)))
+                    (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a g)))
                     (writerGetCollapse @w @s @m @a @acc @f)
                     ( mTrans
-                        @m
-                        @(a, w)
-                        @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc))
-                        @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a g acc))
-                        @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a g))
+                        (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a f acc)))
+                        (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a g acc)))
+                        (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a g)))
                         ( msGetCong
                             @s
                             @m
@@ -1376,10 +1187,8 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                             (\st -> case fg st of MkWriterTEq eq -> eq acc)
                         )
                         ( mSym
-                            @m
-                            @(a, w)
-                            @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a g))
-                            @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a g acc))
+                            (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a g)))
+                            (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a g acc)))
                             (writerGetCollapse @w @s @m @a @acc @g)
                         )
                     )
@@ -1388,32 +1197,23 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(b, w)
-                    @(BindOp m (a, w) (b, w) (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f)) (WriterStep @w @m @a @b g))
-                    @(BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc))
-                    @(BindOp m ((), w) (b, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g)))
+                    (type (BindOp m (a, w) (b, w) (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f)) (WriterStep @w @m @a @b g)))
+                    (type (BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc)))
+                    (type (BindOp m ((), w) (b, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g))))
                     ( mTrans
-                        @m
-                        @(b, w)
-                        @(BindOp m (a, w) (b, w) (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f)) (WriterStep @w @m @a @b g))
-                        @(BindOp m (a, w) (b, w) (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc)) (WriterStep @w @m @a @b g))
-                        @(BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc))
+                        (type (BindOp m (a, w) (b, w) (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f)) (WriterStep @w @m @a @b g)))
+                        (type (BindOp m (a, w) (b, w) (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc)) (WriterStep @w @m @a @b g)))
+                        (type (BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc)))
                         ( mBindCongL
-                            @m
-                            @(a, w)
-                            @(b, w)
-                            @(BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f))
-                            @(BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc))
-                            @(WriterStep @w @m @a @b g)
+                            (type (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f)))
+                            (type (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc)))
+                            (type (WriterStep @w @m @a @b g))
                             (writerPutCollapse @w @s @m @a @acc @f st)
                         )
                         ( mTrans
-                            @m
-                            @(b, w)
-                            @(BindOp m (a, w) (b, w) (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc)) (WriterStep @w @m @a @b g))
-                            @(BindOp m () (b, w) (StatePutOp s m st) (BindComp @m @() @(a, w) @(b, w) (WriterUnwrapCont @w @m @() @a f acc) (WriterStep @w @m @a @b g)))
-                            @(BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc))
+                            (type (BindOp m (a, w) (b, w) (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc)) (WriterStep @w @m @a @b g)))
+                            (type (BindOp m () (b, w) (StatePutOp s m st) (BindComp @m @() @(a, w) @(b, w) (WriterUnwrapCont @w @m @() @a f acc) (WriterStep @w @m @a @b g))))
+                            (type (BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc)))
                             (msPutAssoc @s @m @(a, w) @(b, w) @(WriterUnwrapCont @w @m @() @a f acc) @(WriterStep @w @m @a @b g) st)
                             ( msPutCong
                                 @s
@@ -1422,15 +1222,13 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                 @(BindComp @m @() @(a, w) @(b, w) (WriterUnwrapCont @w @m @() @a f acc) (WriterStep @w @m @a @b g))
                                 @(WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc)
                                 st
-                                (mRefl @m @(b, w) @(BindOp m (a, w) (b, w) (UnWriterT (f '()) acc) (WriterStep @w @m @a @b g)))
+                                (mRefl (type (BindOp m (a, w) (b, w) (UnWriterT (f '()) acc) (WriterStep @w @m @a @b g))))
                             )
                         )
                     )
                     ( mSym
-                        @m
-                        @(b, w)
-                        @(BindOp m ((), w) (b, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g)))
-                        @(BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc))
+                        (type (BindOp m ((), w) (b, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g))))
+                        (type (BindOp m () (b, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc)))
                         (writerPutCollapse @w @s @m @b @acc @(BindComp @(WriterT w m) @() @a @b f g) st)
                     )
             )
@@ -1438,24 +1236,18 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(a, w)
-                    @(BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f))
-                    @(BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc))
-                    @(BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a g))
+                    (type (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a f)))
+                    (type (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc)))
+                    (type (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a g)))
                     (writerPutCollapse @w @s @m @a @acc @f st)
                     ( mTrans
-                        @m
-                        @(a, w)
-                        @(BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc))
-                        @(BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a g acc))
-                        @(BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a g))
+                        (type (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a f acc)))
+                        (type (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a g acc)))
+                        (type (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a g)))
                         (msPutCong @s @m @(a, w) @(WriterUnwrapCont @w @m @() @a f acc) @(WriterUnwrapCont @w @m @() @a g acc) st (fg acc))
                         ( mSym
-                            @m
-                            @(a, w)
-                            @(BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a g))
-                            @(BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a g acc))
+                            (type (BindOp m ((), w) (a, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @a g)))
+                            (type (BindOp m () (a, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @a g acc)))
                             (writerPutCollapse @w @s @m @a @acc @g st)
                         )
                     )
@@ -1464,24 +1256,18 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @((), w)
-                    @(BindOp m ((), w) ((), w) (BindOp m () ((), w) (StatePutOp s m s1) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2))))
-                    @(BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc))
-                    @(BindOp m () ((), w) (StatePutOp s m s2) (WriterLiftCont @w @m @() acc))
+                    (type (BindOp m ((), w) ((), w) (BindOp m () ((), w) (StatePutOp s m s1) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)))))
+                    (type (BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc)))
+                    (type (BindOp m () ((), w) (StatePutOp s m s2) (WriterLiftCont @w @m @() acc)))
                     ( mTrans
-                        @m
-                        @((), w)
-                        @(BindOp m ((), w) ((), w) (BindOp m () ((), w) (StatePutOp s m s1) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2))))
-                        @(BindOp m () ((), w) (StatePutOp s m s1) (WriterUnwrapCont @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)) acc))
-                        @(BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc))
+                        (type (BindOp m ((), w) ((), w) (BindOp m () ((), w) (StatePutOp s m s1) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)))))
+                        (type (BindOp m () ((), w) (StatePutOp s m s1) (WriterUnwrapCont @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)) acc)))
+                        (type (BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc)))
                         (writerPutCollapse @w @s @m @() @acc @(StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)) s1)
                         ( mTrans
-                            @m
-                            @((), w)
-                            @(BindOp m () ((), w) (StatePutOp s m s1) (WriterUnwrapCont @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)) acc))
-                            @(BindOp m () ((), w) (StatePutOp s m s1) (BindComp @m @() @() @((), w) (StatePutSeq @m @() (StatePutOp s m s2)) (WriterLiftCont @w @m @() acc)))
-                            @(BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc))
+                            (type (BindOp m () ((), w) (StatePutOp s m s1) (WriterUnwrapCont @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)) acc)))
+                            (type (BindOp m () ((), w) (StatePutOp s m s1) (BindComp @m @() @() @((), w) (StatePutSeq @m @() (StatePutOp s m s2)) (WriterLiftCont @w @m @() acc))))
+                            (type (BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc)))
                             ( msPutCong
                                 @s
                                 @m
@@ -1489,24 +1275,19 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                 @(WriterUnwrapCont @w @m @() @() (StatePutSeq @(WriterT w m) @() (StatePutOp s (WriterT w m) s2)) acc)
                                 @(BindComp @m @() @() @((), w) (StatePutSeq @m @() (StatePutOp s m s2)) (WriterLiftCont @w @m @() acc))
                                 s1
-                                (mRefl @m @((), w) @(BindOp m () ((), w) (StatePutOp s m s2) (WriterLiftCont @w @m @() acc)))
+                                (mRefl (type (BindOp m () ((), w) (StatePutOp s m s2) (WriterLiftCont @w @m @() acc))))
                             )
                             ( mSym
-                                @m
-                                @((), w)
-                                @(BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc))
-                                @(BindOp m () ((), w) (StatePutOp s m s1) (BindComp @m @() @() @((), w) (StatePutSeq @m @() (StatePutOp s m s2)) (WriterLiftCont @w @m @() acc)))
+                                (type (BindOp m () ((), w) (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))) (WriterLiftCont @w @m @() acc)))
+                                (type (BindOp m () ((), w) (StatePutOp s m s1) (BindComp @m @() @() @((), w) (StatePutSeq @m @() (StatePutOp s m s2)) (WriterLiftCont @w @m @() acc))))
                                 (msPutAssoc @s @m @() @((), w) @(StatePutSeq @m @() (StatePutOp s m s2)) @(WriterLiftCont @w @m @() acc) s1)
                             )
                         )
                     )
                     ( mBindCongL
-                        @m
-                        @()
-                        @((), w)
-                        @(BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2)))
-                        @(StatePutOp s m s2)
-                        @(WriterLiftCont @w @m @() acc)
+                        (type (BindOp m () () (StatePutOp s m s1) (StatePutSeq @m @() (StatePutOp s m s2))))
+                        (type (StatePutOp s m s2))
+                        (type (WriterLiftCont @w @m @() acc))
                         (msPutPut @s @m s1 s2)
                     )
             )
@@ -1514,24 +1295,18 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(s, w)
-                    @(BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m)))))
-                    @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc))
-                    @(BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePureCont @(WriterT w m) @s st)))
+                    (type (BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))))))
+                    (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc)))
+                    (type (BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePureCont @(WriterT w m) @s st))))
                     ( mTrans
-                        @m
-                        @(s, w)
-                        @(BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m)))))
-                        @(BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))) acc))
-                        @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc))
+                        (type (BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))))))
+                        (type (BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))) acc)))
+                        (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc)))
                         (writerPutCollapse @w @s @m @s @acc @(StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))) st)
                         ( mTrans
-                            @m
-                            @(s, w)
-                            @(BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))) acc))
-                            @(BindOp m () (s, w) (StatePutOp s m st) (BindComp @m @() @s @(s, w) (StatePutSeq @m @s (StateGetOp s m)) (WriterLiftCont @w @m @s acc)))
-                            @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc))
+                            (type (BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))) acc)))
+                            (type (BindOp m () (s, w) (StatePutOp s m st) (BindComp @m @() @s @(s, w) (StatePutSeq @m @s (StateGetOp s m)) (WriterLiftCont @w @m @s acc))))
+                            (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc)))
                             ( msPutCong
                                 @s
                                 @m
@@ -1539,44 +1314,33 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                 @(WriterUnwrapCont @w @m @() @s (StatePutSeq @(WriterT w m) @s (StateGetOp s (WriterT w m))) acc)
                                 @(BindComp @m @() @s @(s, w) (StatePutSeq @m @s (StateGetOp s m)) (WriterLiftCont @w @m @s acc))
                                 st
-                                (mRefl @m @(s, w) @(BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)))
+                                (mRefl (type (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc))))
                             )
                             ( mSym
-                                @m
-                                @(s, w)
-                                @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc))
-                                @(BindOp m () (s, w) (StatePutOp s m st) (BindComp @m @() @s @(s, w) (StatePutSeq @m @s (StateGetOp s m)) (WriterLiftCont @w @m @s acc)))
+                                (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc)))
+                                (type (BindOp m () (s, w) (StatePutOp s m st) (BindComp @m @() @s @(s, w) (StatePutSeq @m @s (StateGetOp s m)) (WriterLiftCont @w @m @s acc))))
                                 (msPutAssoc @s @m @s @(s, w) @(StatePutSeq @m @s (StateGetOp s m)) @(WriterLiftCont @w @m @s acc) st)
                             )
                         )
                     )
                     ( mTrans
-                        @m
-                        @(s, w)
-                        @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc))
-                        @(BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc))
-                        @(BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePureCont @(WriterT w m) @s st)))
+                        (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc)))
+                        (type (BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc)))
+                        (type (BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePureCont @(WriterT w m) @s st))))
                         ( mTrans
-                            @m
-                            @(s, w)
-                            @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc))
-                            @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (WriterLiftCont @w @m @s acc))
-                            @(BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc))
+                            (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))) (WriterLiftCont @w @m @s acc)))
+                            (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (WriterLiftCont @w @m @s acc)))
+                            (type (BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc)))
                             ( mBindCongL
-                                @m
-                                @s
-                                @(s, w)
-                                @(BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m)))
-                                @(BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st))
-                                @(WriterLiftCont @w @m @s acc)
+                                (type (BindOp m () s (StatePutOp s m st) (StatePutSeq @m @s (StateGetOp s m))))
+                                (type (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)))
+                                (type (WriterLiftCont @w @m @s acc))
                                 (msPutGet @s @m st)
                             )
                             ( mTrans
-                                @m
-                                @(s, w)
-                                @(BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (WriterLiftCont @w @m @s acc))
-                                @(BindOp m () (s, w) (StatePutOp s m st) (BindComp @m @() @s @(s, w) (StatePureCont @m @s st) (WriterLiftCont @w @m @s acc)))
-                                @(BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc))
+                                (type (BindOp m s (s, w) (BindOp m () s (StatePutOp s m st) (StatePureCont @m @s st)) (WriterLiftCont @w @m @s acc)))
+                                (type (BindOp m () (s, w) (StatePutOp s m st) (BindComp @m @() @s @(s, w) (StatePureCont @m @s st) (WriterLiftCont @w @m @s acc))))
+                                (type (BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc)))
                                 (msPutAssoc @s @m @s @(s, w) @(StatePureCont @m @s st) @(WriterLiftCont @w @m @s acc) st)
                                 ( msPutCong
                                     @s
@@ -1585,15 +1349,13 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                     @(BindComp @m @() @s @(s, w) (StatePureCont @m @s st) (WriterLiftCont @w @m @s acc))
                                     @(WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc)
                                     st
-                                    (mLeftId @m @s @(s, w) @st @(WriterLiftCont @w @m @s acc))
+                                    (mLeftId st (type (WriterLiftCont @w @m @s acc)))
                                 )
                             )
                         )
                         ( mSym
-                            @m
-                            @(s, w)
-                            @(BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePureCont @(WriterT w m) @s st)))
-                            @(BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc))
+                            (type (BindOp m ((), w) (s, w) (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)) (WriterStep @w @m @() @s (StatePureCont @(WriterT w m) @s st))))
+                            (type (BindOp m () (s, w) (StatePutOp s m st) (WriterUnwrapCont @w @m @() @s (StatePureCont @(WriterT w m) @s st) acc)))
                             (writerPutCollapse @w @s @m @s @acc @(StatePureCont @(WriterT w m) @s st) st)
                         )
                     )
@@ -1602,74 +1364,57 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @((), w)
-                    @(BindOp m (s, w) ((), w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @() (StatePutCont @s @(WriterT w m))))
-                    @(BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc))
-                    @(PureOp m ((), w) '( '(), acc))
+                    (type (BindOp m (s, w) ((), w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @() (StatePutCont @s @(WriterT w m)))))
+                    (type (BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc)))
+                    (type (PureOp m ((), w) '( '(), acc)))
                     ( mTrans
-                        @m
-                        @((), w)
-                        @(BindOp m (s, w) ((), w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @() (StatePutCont @s @(WriterT w m))))
-                        @(BindOp m s ((), w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @() (StatePutCont @s @(WriterT w m)) acc))
-                        @(BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc))
+                        (type (BindOp m (s, w) ((), w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @() (StatePutCont @s @(WriterT w m)))))
+                        (type (BindOp m s ((), w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @() (StatePutCont @s @(WriterT w m)) acc)))
+                        (type (BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc)))
                         (writerGetCollapse @w @s @m @() @acc @(StatePutCont @s @(WriterT w m)))
                         ( mTrans
-                            @m
-                            @((), w)
-                            @(BindOp m s ((), w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @() (StatePutCont @s @(WriterT w m)) acc))
-                            @(BindOp m s ((), w) (StateGetOp s m) (BindComp @m @s @() @((), w) (StatePutCont @s @m) (WriterLiftCont @w @m @() acc)))
-                            @(BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc))
+                            (type (BindOp m s ((), w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @() (StatePutCont @s @(WriterT w m)) acc)))
+                            (type (BindOp m s ((), w) (StateGetOp s m) (BindComp @m @s @() @((), w) (StatePutCont @s @m) (WriterLiftCont @w @m @() acc))))
+                            (type (BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc)))
                             ( msGetCong
                                 @s
                                 @m
                                 @((), w)
                                 @(WriterUnwrapCont @w @m @s @() (StatePutCont @s @(WriterT w m)) acc)
                                 @(BindComp @m @s @() @((), w) (StatePutCont @s @m) (WriterLiftCont @w @m @() acc))
-                                (\st -> mRefl @m @((), w) @(BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc)))
+                                (\st -> mRefl (type (BindOp m () ((), w) (StatePutOp s m st) (WriterLiftCont @w @m @() acc))))
                             )
                             ( mSym
-                                @m
-                                @((), w)
-                                @(BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc))
-                                @(BindOp m s ((), w) (StateGetOp s m) (BindComp @m @s @() @((), w) (StatePutCont @s @m) (WriterLiftCont @w @m @() acc)))
+                                (type (BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc)))
+                                (type (BindOp m s ((), w) (StateGetOp s m) (BindComp @m @s @() @((), w) (StatePutCont @s @m) (WriterLiftCont @w @m @() acc))))
                                 (msGetAssoc @s @m @() @((), w) @(StatePutCont @s @m) @(WriterLiftCont @w @m @() acc))
                             )
                         )
                     )
                     ( mTrans
-                        @m
-                        @((), w)
-                        @(BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc))
-                        @(BindOp m () ((), w) (PureOp m () '()) (WriterLiftCont @w @m @() acc))
-                        @(PureOp m ((), w) '( '(), acc))
+                        (type (BindOp m () ((), w) (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)) (WriterLiftCont @w @m @() acc)))
+                        (type (BindOp m () ((), w) (PureOp m () '()) (WriterLiftCont @w @m @() acc)))
+                        (type (PureOp m ((), w) '( '(), acc)))
                         ( mBindCongL
-                            @m
-                            @()
-                            @((), w)
-                            @(BindOp m s () (StateGetOp s m) (StatePutCont @s @m))
-                            @(PureOp m () '())
-                            @(WriterLiftCont @w @m @() acc)
+                            (type (BindOp m s () (StateGetOp s m) (StatePutCont @s @m)))
+                            (type (PureOp m () '()))
+                            (type (WriterLiftCont @w @m @() acc))
                             (msGetPut @s @m)
                         )
-                        (mLeftId @m @() @((), w) @'() @(WriterLiftCont @w @m @() acc))
+                        (mLeftId (type '()) (type (WriterLiftCont @w @m @() acc)))
                     )
             )
     msGetGet @a @k =
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(a, w)
-                    @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateGetGetStep @s @(WriterT w m) @a k)))
-                    @(BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc)))
-                    @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k)))
+                    (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateGetGetStep @s @(WriterT w m) @a k))))
+                    (type (BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc))))
+                    (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k))))
                     ( mTrans
-                        @m
-                        @(a, w)
-                        @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateGetGetStep @s @(WriterT w m) @a k)))
-                        @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateGetGetStep @s @(WriterT w m) @a k) acc))
-                        @(BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc)))
+                        (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateGetGetStep @s @(WriterT w m) @a k))))
+                        (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateGetGetStep @s @(WriterT w m) @a k) acc)))
+                        (type (BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc))))
                         (writerGetCollapse @w @s @m @a @acc @(StateGetGetStep @s @(WriterT w m) @a k))
                         ( msGetCong
                             @s
@@ -1679,11 +1424,9 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                             @(StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc))
                             ( \s1 ->
                                 mTrans
-                                    @m
-                                    @(a, w)
-                                    @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateGetGetInner @s @(WriterT w m) @a k s1)))
-                                    @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateGetGetInner @s @(WriterT w m) @a k s1) acc))
-                                    @(BindOp m s (a, w) (StateGetOp s m) (StateGetGetInner @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc) s1))
+                                    (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateGetGetInner @s @(WriterT w m) @a k s1))))
+                                    (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateGetGetInner @s @(WriterT w m) @a k s1) acc)))
+                                    (type (BindOp m s (a, w) (StateGetOp s m) (StateGetGetInner @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc) s1)))
                                     (writerGetCollapse @w @s @m @a @acc @(StateGetGetInner @s @(WriterT w m) @a k s1))
                                     ( msGetCong
                                         @s
@@ -1691,23 +1434,19 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                         @(a, w)
                                         @(WriterUnwrapCont @w @m @s @a (StateGetGetInner @s @(WriterT w m) @a k s1) acc)
                                         @(StateGetGetInner @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc) s1)
-                                        (\s2 -> mRefl @m @(a, w) @(UnWriterT (k s1 s2) acc))
+                                        (\s2 -> mRefl (type (UnWriterT (k s1 s2) acc)))
                                     )
                             )
                         )
                     )
                     ( mTrans
-                        @m
-                        @(a, w)
-                        @(BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc)))
-                        @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc))
-                        @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k)))
+                        (type (BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc))))
+                        (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc)))
+                        (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k))))
                         ( mTrans
-                            @m
-                            @(a, w)
-                            @(BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc)))
-                            @(BindOp m s (a, w) (StateGetOp s m) (StateDiagCont @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc)))
-                            @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc))
+                            (type (BindOp m s (a, w) (StateGetOp s m) (StateGetGetStep @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc))))
+                            (type (BindOp m s (a, w) (StateGetOp s m) (StateDiagCont @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc))))
+                            (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc)))
                             (msGetGet @s @m @(a, w) @(WriterGetGetK @w @s @m @a k acc))
                             ( msGetCong
                                 @s
@@ -1715,14 +1454,12 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                 @(a, w)
                                 @(StateDiagCont @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc))
                                 @(WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc)
-                                (\st -> mRefl @m @(a, w) @(UnWriterT (k st st) acc))
+                                (\st -> mRefl (type (UnWriterT (k st st) acc)))
                             )
                         )
                         ( mSym
-                            @m
-                            @(a, w)
-                            @(BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k)))
-                            @(BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc))
+                            (type (BindOp m (s, w) (a, w) (BindOp m s (s, w) (StateGetOp s m) (WriterLiftCont @w @m @s acc)) (WriterStep @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k))))
+                            (type (BindOp m s (a, w) (StateGetOp s m) (WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc)))
                             (writerGetCollapse @w @s @m @a @acc @(StateDiagCont @s @(WriterT w m) @a k))
                         )
                     )

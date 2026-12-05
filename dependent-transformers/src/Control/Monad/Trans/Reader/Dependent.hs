@@ -83,94 +83,78 @@ type instance LiftOp (ReaderT r) m a mx = MkReaderT (\_ -> mx)
 instance (LawfulMonad m) => LawfulMonad (ReaderT r m) where
     mPure x = MkReaderT (\_ -> mPure x)
     mBind (MkReaderT f) k = MkReaderT (\env -> mBind (f env) (\x -> runReaderT (k x) env))
-    mRefl @a @x = MkReaderTEq (\env -> mRefl @m @a @(UnReaderT x env))
-    mSym @a @x @y (MkReaderTEq eq) =
-        MkReaderTEq (\env -> mSym @m @a @(UnReaderT x env) @(UnReaderT y env) (eq env))
-    mTrans @a @x @y @z (MkReaderTEq eq1) (MkReaderTEq eq2) =
-        MkReaderTEq (\env -> mTrans @m @a @(UnReaderT x env) @(UnReaderT y env) @(UnReaderT z env) (eq1 env) (eq2 env))
-    mBindCongL @a @b @mx @my @k (MkReaderTEq eq) =
+    mRefl x = MkReaderTEq (\env -> mRefl (type (UnReaderT x env)))
+    mSym x y (MkReaderTEq eq) =
+        MkReaderTEq (\env -> mSym (type (UnReaderT x env)) (type (UnReaderT y env)) (eq env))
+    mTrans x y z (MkReaderTEq eq1) (MkReaderTEq eq2) =
+        MkReaderTEq (\env -> mTrans (type (UnReaderT x env)) (type (UnReaderT y env)) (type (UnReaderT z env)) (eq1 env) (eq2 env))
+    mBindCongL @a @b mx my k (MkReaderTEq eq) =
         MkReaderTEq
-            (\env -> mBindCongL @m @a @b @(UnReaderT mx env) @(UnReaderT my env) @(ReaderStep @r @m @a @b k env) (eq env))
-    mBindCong @a @b @my @f @g mx = case mx of
+            (\env -> mBindCongL (type (UnReaderT mx env)) (type (UnReaderT my env)) (type (ReaderStep @r @m @a @b k env)) (eq env))
+    mBindCong @a @b my f g mx = case mx of
         MkReaderT fn -> \(MkReaderTEq eq) fg ->
             MkReaderTEq
                 ( \env ->
                     mBindCong
-                        @m
-                        @a
-                        @b
-                        @(UnReaderT my env)
-                        @(ReaderStep @r @m @a @b f env)
-                        @(ReaderStep @r @m @a @b g env)
+                        (type (UnReaderT my env))
+                        (type (ReaderStep @r @m @a @b f env))
+                        (type (ReaderStep @r @m @a @b g env))
                         (fn env)
                         (eq env)
                         (\x -> case fg x of MkReaderTEq eqK -> eqK env)
                 )
-    mLeftId @a @b @x @k =
-        MkReaderTEq (\env -> mLeftId @m @a @b @x @(ReaderStep @r @m @a @b k env))
+    mLeftId @a @b x k =
+        MkReaderTEq (\env -> mLeftId x (type (ReaderStep @r @m @a @b k env)))
     mRightId @a mx = case mx of
         MkReaderT fn ->
             MkReaderTEq
                 ( \env ->
                     mTrans
-                        @m
-                        @a
-                        @(BindOp m a a (fn env) (ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env))
-                        @(BindOp m a a (fn env) (PureFun m a))
-                        @(fn env)
+                        (type (BindOp m a a (fn env) (ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env)))
+                        (type (BindOp m a a (fn env) (PureFun m a)))
+                        (type (fn env))
                         ( mBindCong
-                            @m
-                            @a
-                            @a
-                            @(fn env)
-                            @(ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env)
-                            @(PureFun m a)
+                            (type (fn env))
+                            (type (ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env))
+                            (type (PureFun m a))
                             (fn env)
-                            (mRefl @m @a @(fn env))
-                            (\x -> mRefl @m @a @(PureOp m a x))
+                            (mRefl (type (fn env)))
+                            (\x -> mRefl (type (PureOp m a x)))
                         )
                         (mRightId @m @a (fn env))
                 )
-    mAssoc @a @b @c @f @g mx = case mx of
+    mAssoc @a @b @c f g mx = case mx of
         MkReaderT fn ->
             MkReaderTEq
                 ( \env ->
                     mTrans
-                        @m
-                        @c
-                        @(BindOp m b c (BindOp m a b (fn env) (ReaderStep @r @m @a @b f env)) (ReaderStep @r @m @b @c g env))
-                        @(BindOp m a c (fn env) (BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env)))
-                        @(BindOp m a c (fn env) (ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env))
-                        (mAssoc @m @a @b @c @(ReaderStep @r @m @a @b f env) @(ReaderStep @r @m @b @c g env) (fn env))
+                        (type (BindOp m b c (BindOp m a b (fn env) (ReaderStep @r @m @a @b f env)) (ReaderStep @r @m @b @c g env)))
+                        (type (BindOp m a c (fn env) (BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env))))
+                        (type (BindOp m a c (fn env) (ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env)))
+                        (mAssoc (type (ReaderStep @r @m @a @b f env)) (type (ReaderStep @r @m @b @c g env)) (fn env))
                         ( mBindCong
-                            @m
-                            @a
-                            @c
-                            @(fn env)
-                            @(BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env))
-                            @(ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env)
+                            (type (fn env))
+                            (type (BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env)))
+                            (type (ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env))
                             (fn env)
-                            (mRefl @m @a @(fn env))
-                            (\x -> mRefl @m @c @(BindOp m b c (UnReaderT (f x) env) (ReaderStep @r @m @b @c g env)))
+                            (mRefl (type (fn env)))
+                            (\x -> mRefl (type (BindOp m b c (UnReaderT (f x) env) (ReaderStep @r @m @b @c g env))))
                         )
                 )
 
 instance LawfulMonadTrans (ReaderT r) where
     tLift mx = MkReaderT (\_ -> mx)
-    liftReturn @m @a @x = MkReaderTEq (\_ -> mRefl @m @a @(PureOp m a x))
-    liftBind @m @a @b @k mx =
+    liftReturn @m @a x = MkReaderTEq (\_ -> mRefl (type (PureOp m a x)))
+    liftBind @m @a @b k mx =
         MkReaderTEq
             ( \env ->
                 mBindCong
-                    @m
-                    @a
-                    @b
-                    @mx
-                    @k
-                    @(ReaderStep @r @m @a @b (LiftComp @(ReaderT r) @m @a @b k) env)
                     mx
-                    (mRefl @m @a @mx)
-                    (\x -> mRefl @m @b @(k x))
+                    k
+                    (type (ReaderStep @r @m @a @b (LiftComp @(ReaderT r) @m @a @b k) env))
+                    mx
+                    (mRefl mx)
+                    (\x -> mRefl (type (k x)))
             )
 
 -- | Read the current environment.
@@ -204,14 +188,14 @@ localId ::
     forall r m a (mx :: ReaderT r m a).
     (LawfulMonad m) =>
     MonadEq (ReaderT r m) a (LocalOp @r @m @a id mx) mx
-localId = MkReaderTEq (\env -> mRefl @m @a @(UnReaderT mx env))
+localId = MkReaderTEq (\env -> mRefl (type (UnReaderT mx env)))
 
 -- | Reader law: @local f (local g mx) == local (g . f) mx@.
 localComp ::
     forall r m a (f :: r %U -> r) (g :: r %U -> r) (mx :: ReaderT r m a).
     (LawfulMonad m) =>
     MonadEq (ReaderT r m) a (LocalOp @r @m @a f (LocalOp @r @m @a g mx)) (LocalOp @r @m @a (CompFun g f) mx)
-localComp = MkReaderTEq (\env -> mRefl @m @a @(UnReaderT mx (g (f env))))
+localComp = MkReaderTEq (\env -> mRefl (type (UnReaderT mx (g (f env)))))
 
 -- | Type-level map over 'ask': @\x -> PureOp (ReaderT r m) r (f x)@.
 type AskMapCont :: forall (r :: Type) (m :: Type -> Type). (r %U -> r) -> r %U -> ReaderT r m r
@@ -230,11 +214,9 @@ askLocal =
     MkReaderTEq
         ( \env ->
             mSym
-                @m
-                @r
-                @(BindOp m r r (PureOp m r env) (ReaderStep @r @m @r @r (AskMapCont @r @m f) env))
-                @(PureOp m r (f env))
-                (mLeftId @m @r @r @env @(ReaderStep @r @m @r @r (AskMapCont @r @m f) env))
+                (type (BindOp m r r (PureOp m r env) (ReaderStep @r @m @r @r (AskMapCont @r @m f) env)))
+                (type (PureOp m r (f env)))
+                (mLeftId env (type (ReaderStep @r @m @r @r (AskMapCont @r @m f) env)))
         )
 
 -- | Reader law: @ask >>= (\_ -> mx) == mx@.
@@ -249,5 +231,5 @@ askBindDrop ::
 askBindDrop =
     MkReaderTEq
         ( \env ->
-            mLeftId @m @r @a @env @(ReaderStep @r @m @r @a (ConstCont @r @(ReaderT r m a) mx) env)
+            mLeftId env (type (ReaderStep @r @m @r @a (ConstCont @r @(ReaderT r m a) mx) env))
         )

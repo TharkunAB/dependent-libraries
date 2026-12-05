@@ -133,146 +133,111 @@ instance (LawfulMonad m) => LawfulMonad (ExceptT e m) where
                     Right val -> runExceptT (k val)
                 )
             )
-    mRefl @a @x = MkExceptTEq (mRefl @m @(Either e a) @(runExceptT x))
-    mSym @a @x @y (MkExceptTEq eq) =
-        MkExceptTEq (mSym @m @(Either e a) @(runExceptT x) @(runExceptT y) eq)
-    mTrans @a @x @y @z (MkExceptTEq eq1) (MkExceptTEq eq2) =
-        MkExceptTEq (mTrans @m @(Either e a) @(runExceptT x) @(runExceptT y) @(runExceptT z) eq1 eq2)
-    mBindCongL @a @b @mx @my @k (MkExceptTEq eq) =
+    mRefl x = MkExceptTEq (mRefl (type (runExceptT x)))
+    mSym x y (MkExceptTEq eq) =
+        MkExceptTEq (mSym (type (runExceptT x)) (type (runExceptT y)) eq)
+    mTrans x y z (MkExceptTEq eq1) (MkExceptTEq eq2) =
+        MkExceptTEq (mTrans (type (runExceptT x)) (type (runExceptT y)) (type (runExceptT z)) eq1 eq2)
+    mBindCongL @a @b mx my k (MkExceptTEq eq) =
         MkExceptTEq
-            (mBindCongL @m @(Either e a) @(Either e b) @(runExceptT mx) @(runExceptT my) @(ExceptStep @e @m @a @b k) eq)
-    mBindCong @a @b @my @f @g mx = case mx of
+            (mBindCongL (type (runExceptT mx)) (type (runExceptT my)) (type (ExceptStep @e @m @a @b k)) eq)
+    mBindCong @a @b my f g mx = case mx of
         MkExceptT inner -> \(MkExceptTEq eq) fg ->
             MkExceptTEq
                 ( mBindCong
-                    @m
-                    @(Either e a)
-                    @(Either e b)
-                    @(runExceptT my)
-                    @(ExceptStep @e @m @a @b f)
-                    @(ExceptStep @e @m @a @b g)
+                    (type (runExceptT my))
+                    (type (ExceptStep @e @m @a @b f))
+                    (type (ExceptStep @e @m @a @b g))
                     inner
                     eq
                     ( \res -> case res of
-                        Left err -> mRefl @m @(Either e b) @(PureOp m (Either e b) (Left err))
+                        Left err -> mRefl (type (PureOp m (Either e b) (Left err)))
                         Right val -> case fg val of MkExceptTEq eqK -> eqK
                     )
                 )
-    mLeftId @a @b @x @k =
-        MkExceptTEq (mLeftId @m @(Either e a) @(Either e b) @(Right x) @(ExceptStep @e @m @a @b k))
+    mLeftId @a @b x k =
+        MkExceptTEq (mLeftId (type (Right x)) (type (ExceptStep @e @m @a @b k)))
     mRightId @a mx = case mx of
         MkExceptT inner ->
             MkExceptTEq
                 ( mTrans
-                    @m
-                    @(Either e a)
-                    @(BindOp m (Either e a) (Either e a) inner (ExceptStep @e @m @a @a (PureFun (ExceptT e m) a)))
-                    @(BindOp m (Either e a) (Either e a) inner (PureFun m (Either e a)))
-                    @inner
+                    (type (BindOp m (Either e a) (Either e a) inner (ExceptStep @e @m @a @a (PureFun (ExceptT e m) a))))
+                    (type (BindOp m (Either e a) (Either e a) inner (PureFun m (Either e a))))
+                    inner
                     ( mBindCong
-                        @m
-                        @(Either e a)
-                        @(Either e a)
-                        @inner
-                        @(ExceptStep @e @m @a @a (PureFun (ExceptT e m) a))
-                        @(PureFun m (Either e a))
                         inner
-                        (mRefl @m @(Either e a) @inner)
+                        (type (ExceptStep @e @m @a @a (PureFun (ExceptT e m) a)))
+                        (type (PureFun m (Either e a)))
+                        inner
+                        (mRefl inner)
                         ( \res -> case res of
-                            Left err -> mRefl @m @(Either e a) @(PureOp m (Either e a) (Left err))
-                            Right val -> mRefl @m @(Either e a) @(PureOp m (Either e a) (Right val))
+                            Left err -> mRefl (type (PureOp m (Either e a) (Left err)))
+                            Right val -> mRefl (type (PureOp m (Either e a) (Right val)))
                         )
                     )
                     (mRightId @m @(Either e a) inner)
                 )
-    mAssoc @a @b @c @f @g mx = case mx of
+    mAssoc @a @b @c f g mx = case mx of
         MkExceptT inner ->
             MkExceptTEq
                 ( mTrans
-                    @m
-                    @(Either e c)
-                    @(BindOp m (Either e b) (Either e c) (BindOp m (Either e a) (Either e b) inner (ExceptStep @e @m @a @b f)) (ExceptStep @e @m @b @c g))
-                    @(BindOp m (Either e a) (Either e c) inner (BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g)))
-                    @(BindOp m (Either e a) (Either e c) inner (ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g)))
+                    (type (BindOp m (Either e b) (Either e c) (BindOp m (Either e a) (Either e b) inner (ExceptStep @e @m @a @b f)) (ExceptStep @e @m @b @c g)))
+                    (type (BindOp m (Either e a) (Either e c) inner (BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g))))
+                    (type (BindOp m (Either e a) (Either e c) inner (ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g))))
                     ( mAssoc
-                        @m
-                        @(Either e a)
-                        @(Either e b)
-                        @(Either e c)
-                        @(ExceptStep @e @m @a @b f)
-                        @(ExceptStep @e @m @b @c g)
+                        (type (ExceptStep @e @m @a @b f))
+                        (type (ExceptStep @e @m @b @c g))
                         inner
                     )
                     ( mBindCong
-                        @m
-                        @(Either e a)
-                        @(Either e c)
-                        @inner
-                        @(BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g))
-                        @(ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g))
                         inner
-                        (mRefl @m @(Either e a) @inner)
+                        (type (BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g)))
+                        (type (ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g)))
+                        inner
+                        (mRefl inner)
                         ( \res -> case res of
                             Left err ->
-                                mLeftId @m @(Either e b) @(Either e c) @(Left err) @(ExceptStep @e @m @b @c g)
+                                mLeftId (type (Left err)) (type (ExceptStep @e @m @b @c g))
                             Right val ->
                                 mRefl
-                                    @m
-                                    @(Either e c)
-                                    @(BindOp m (Either e b) (Either e c) (runExceptT (f val)) (ExceptStep @e @m @b @c g))
+                                    (type (BindOp m (Either e b) (Either e c) (runExceptT (f val)) (ExceptStep @e @m @b @c g)))
                         )
                     )
                 )
 
 instance LawfulMonadTrans (ExceptT e) where
     tLift mx = MkExceptT (mBind mx (\x -> mPure (Right x)))
-    liftReturn @m @a @x =
-        MkExceptTEq (mLeftId @m @a @(Either e a) @x @(ExceptLiftCont @e @m @a))
-    liftBind @m @a @b @k mx =
+    liftReturn @m @a x =
+        MkExceptTEq (mLeftId x (type (ExceptLiftCont @e @m @a)))
+    liftBind @m @a @b k mx =
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e b)
-                @(BindOp m b (Either e b) (BindOp m a b mx k) (ExceptLiftCont @e @m @b))
-                @(BindOp m a (Either e b) mx (BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b)))
-                @(BindOp m (Either e a) (Either e b) (BindOp m a (Either e a) mx (ExceptLiftCont @e @m @a)) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k)))
-                (mAssoc @m @a @b @(Either e b) @k @(ExceptLiftCont @e @m @b) mx)
+                (type (BindOp m b (Either e b) (BindOp m a b mx k) (ExceptLiftCont @e @m @b)))
+                (type (BindOp m a (Either e b) mx (BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b))))
+                (type (BindOp m (Either e a) (Either e b) (BindOp m a (Either e a) mx (ExceptLiftCont @e @m @a)) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k))))
+                (mAssoc k (type (ExceptLiftCont @e @m @b)) mx)
                 ( mSym
-                    @m
-                    @(Either e b)
-                    @(BindOp m (Either e a) (Either e b) (BindOp m a (Either e a) mx (ExceptLiftCont @e @m @a)) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k)))
-                    @(BindOp m a (Either e b) mx (BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b)))
+                    (type (BindOp m (Either e a) (Either e b) (BindOp m a (Either e a) mx (ExceptLiftCont @e @m @a)) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k))))
+                    (type (BindOp m a (Either e b) mx (BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b))))
                     ( mTrans
-                        @m
-                        @(Either e b)
-                        @(BindOp m (Either e a) (Either e b) (BindOp m a (Either e a) mx (ExceptLiftCont @e @m @a)) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k)))
-                        @(BindOp m a (Either e b) mx (BindComp @m @a @(Either e a) @(Either e b) (ExceptLiftCont @e @m @a) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k))))
-                        @(BindOp m a (Either e b) mx (BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b)))
+                        (type (BindOp m (Either e a) (Either e b) (BindOp m a (Either e a) mx (ExceptLiftCont @e @m @a)) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k))))
+                        (type (BindOp m a (Either e b) mx (BindComp @m @a @(Either e a) @(Either e b) (ExceptLiftCont @e @m @a) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k)))))
+                        (type (BindOp m a (Either e b) mx (BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b))))
                         ( mAssoc
-                            @m
-                            @a
-                            @(Either e a)
-                            @(Either e b)
-                            @(ExceptLiftCont @e @m @a)
-                            @(ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k))
+                            (type (ExceptLiftCont @e @m @a))
+                            (type (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k)))
                             mx
                         )
                         ( mBindCong
-                            @m
-                            @a
-                            @(Either e b)
-                            @mx
-                            @(BindComp @m @a @(Either e a) @(Either e b) (ExceptLiftCont @e @m @a) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k)))
-                            @(BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b))
                             mx
-                            (mRefl @m @a @mx)
+                            (type (BindComp @m @a @(Either e a) @(Either e b) (ExceptLiftCont @e @m @a) (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k))))
+                            (type (BindComp @m @a @b @(Either e b) k (ExceptLiftCont @e @m @b)))
+                            mx
+                            (mRefl mx)
                             ( \x ->
                                 mLeftId
-                                    @m
-                                    @(Either e a)
-                                    @(Either e b)
-                                    @(Right x)
-                                    @(ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k))
+                                    (type (Right x))
+                                    (type (ExceptStep @e @m @a @b (LiftComp @(ExceptT e) @m @a @b k)))
                             )
                         )
                     )
@@ -378,7 +343,7 @@ throwBind ::
         (BindOp (ExceptT e m) a b (ThrowOp @e @m @a err) k)
         (ThrowOp @e @m @b err)
 throwBind err =
-    MkExceptTEq (mLeftId @m @(Either e a) @(Either e b) @(Left err) @(ExceptStep @e @m @a @b k))
+    MkExceptTEq (mLeftId (type (Left err)) (type (ExceptStep @e @m @a @b k)))
 
 -- | Exception law: @catchE (pure x) h == pure x@.
 catchPure ::
@@ -391,7 +356,7 @@ catchPure ::
         (CatchOp @e @m @a (PureOp (ExceptT e m) a x) h)
         (PureOp (ExceptT e m) a x)
 catchPure x =
-    MkExceptTEq (mLeftId @m @(Either e a) @(Either e a) @(Right x) @(CatchStep @e @m @a h))
+    MkExceptTEq (mLeftId (type (Right x)) (type (CatchStep @e @m @a h)))
 
 -- | Exception law: @catchE (throwE err) h == h err@.
 catchThrow ::
@@ -404,7 +369,7 @@ catchThrow ::
         (CatchOp @e @m @a (ThrowOp @e @m @a err) h)
         (h err)
 catchThrow err =
-    MkExceptTEq (mLeftId @m @(Either e a) @(Either e a) @(Left err) @(CatchStep @e @m @a h))
+    MkExceptTEq (mLeftId (type (Left err)) (type (CatchStep @e @m @a h)))
 
 -- | Exception law: @catchE (catchE mx h1) h2 == catchE mx (\err -> catchE (h1 err) h2)@.
 catchAssoc ::
@@ -420,37 +385,26 @@ catchAssoc mx = case mx of
     MkExceptT inner ->
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e a)
-                @(BindOp m (Either e a) (Either e a) (BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a h1)) (CatchStep @e @m @a h2))
-                @(BindOp m (Either e a) (Either e a) inner (BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2)))
-                @(BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a (CatchComp @e @m @a h1 h2)))
+                (type (BindOp m (Either e a) (Either e a) (BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a h1)) (CatchStep @e @m @a h2)))
+                (type (BindOp m (Either e a) (Either e a) inner (BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2))))
+                (type (BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a (CatchComp @e @m @a h1 h2))))
                 ( mAssoc
-                    @m
-                    @(Either e a)
-                    @(Either e a)
-                    @(Either e a)
-                    @(CatchStep @e @m @a h1)
-                    @(CatchStep @e @m @a h2)
+                    (type (CatchStep @e @m @a h1))
+                    (type (CatchStep @e @m @a h2))
                     inner
                 )
                 ( mBindCong
-                    @m
-                    @(Either e a)
-                    @(Either e a)
-                    @inner
-                    @(BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2))
-                    @(CatchStep @e @m @a (CatchComp @e @m @a h1 h2))
                     inner
-                    (mRefl @m @(Either e a) @inner)
+                    (type (BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2)))
+                    (type (CatchStep @e @m @a (CatchComp @e @m @a h1 h2)))
+                    inner
+                    (mRefl inner)
                     ( \res -> case res of
                         Left err ->
                             mRefl
-                                @m
-                                @(Either e a)
-                                @(BindOp m (Either e a) (Either e a) (runExceptT (h1 err)) (CatchStep @e @m @a h2))
+                                (type (BindOp m (Either e a) (Either e a) (runExceptT (h1 err)) (CatchStep @e @m @a h2)))
                         Right val ->
-                            mLeftId @m @(Either e a) @(Either e a) @(Right val) @(CatchStep @e @m @a h2)
+                            mLeftId (type (Right val)) (type (CatchStep @e @m @a h2))
                     )
                 )
             )
@@ -513,7 +467,7 @@ withExceptPure ::
         (WithExceptOp @e @e' @m @a f (PureOp (ExceptT e m) a x))
         (PureOp (ExceptT e' m) a x)
 withExceptPure x =
-    MkExceptTEq (mLeftId @m @(Either e a) @(Either e' a) @(Right x) @(WithExceptStep @e @e' @m @a f))
+    MkExceptTEq (mLeftId (type (Right x)) (type (WithExceptStep @e @e' @m @a f)))
 
 -- | Structured-error law: @withExceptT f (throwE err) == throwE (f err)@.
 withExceptThrow ::
@@ -526,7 +480,7 @@ withExceptThrow ::
         (WithExceptOp @e @e' @m @a f (ThrowOp @e @m @a err))
         (ThrowOp @e' @m @a (f err))
 withExceptThrow err =
-    MkExceptTEq (mLeftId @m @(Either e a) @(Either e' a) @(Left err) @(WithExceptStep @e @e' @m @a f))
+    MkExceptTEq (mLeftId (type (Left err)) (type (WithExceptStep @e @e' @m @a f)))
 
 -- | Structured-error functor identity law: @withExceptT id mx == mx@.
 withExceptId ::
@@ -542,23 +496,18 @@ withExceptId mx = case mx of
     MkExceptT inner ->
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e a)
-                @(BindOp m (Either e a) (Either e a) inner (WithExceptStep @e @e @m @a (ErrorId @e)))
-                @(BindOp m (Either e a) (Either e a) inner (PureFun m (Either e a)))
-                @inner
+                (type (BindOp m (Either e a) (Either e a) inner (WithExceptStep @e @e @m @a (ErrorId @e))))
+                (type (BindOp m (Either e a) (Either e a) inner (PureFun m (Either e a))))
+                inner
                 ( mBindCong
-                    @m
-                    @(Either e a)
-                    @(Either e a)
-                    @inner
-                    @(WithExceptStep @e @e @m @a (ErrorId @e))
-                    @(PureFun m (Either e a))
                     inner
-                    (mRefl @m @(Either e a) @inner)
+                    (type (WithExceptStep @e @e @m @a (ErrorId @e)))
+                    (type (PureFun m (Either e a)))
+                    inner
+                    (mRefl inner)
                     ( \res -> case res of
-                        Left err -> mRefl @m @(Either e a) @(PureOp m (Either e a) (Left err))
-                        Right val -> mRefl @m @(Either e a) @(PureOp m (Either e a) (Right val))
+                        Left err -> mRefl (type (PureOp m (Either e a) (Left err)))
+                        Right val -> mRefl (type (PureOp m (Either e a) (Right val)))
                     )
                 )
                 (mRightId @m @(Either e a) inner)
@@ -578,34 +527,25 @@ withExceptComp mx = case mx of
     MkExceptT inner ->
         MkExceptTEq
             ( mTrans
-                @m
-                @(Either e2 a)
-                @(BindOp m (Either e1 a) (Either e2 a) (BindOp m (Either e a) (Either e1 a) inner (WithExceptStep @e @e1 @m @a f)) (WithExceptStep @e1 @e2 @m @a g))
-                @(BindOp m (Either e a) (Either e2 a) inner (BindComp @m @(Either e a) @(Either e1 a) @(Either e2 a) (WithExceptStep @e @e1 @m @a f) (WithExceptStep @e1 @e2 @m @a g)))
-                @(BindOp m (Either e a) (Either e2 a) inner (WithExceptStep @e @e2 @m @a (ErrorComp @e @e1 @e2 g f)))
+                (type (BindOp m (Either e1 a) (Either e2 a) (BindOp m (Either e a) (Either e1 a) inner (WithExceptStep @e @e1 @m @a f)) (WithExceptStep @e1 @e2 @m @a g)))
+                (type (BindOp m (Either e a) (Either e2 a) inner (BindComp @m @(Either e a) @(Either e1 a) @(Either e2 a) (WithExceptStep @e @e1 @m @a f) (WithExceptStep @e1 @e2 @m @a g))))
+                (type (BindOp m (Either e a) (Either e2 a) inner (WithExceptStep @e @e2 @m @a (ErrorComp @e @e1 @e2 g f))))
                 ( mAssoc
-                    @m
-                    @(Either e a)
-                    @(Either e1 a)
-                    @(Either e2 a)
-                    @(WithExceptStep @e @e1 @m @a f)
-                    @(WithExceptStep @e1 @e2 @m @a g)
+                    (type (WithExceptStep @e @e1 @m @a f))
+                    (type (WithExceptStep @e1 @e2 @m @a g))
                     inner
                 )
                 ( mBindCong
-                    @m
-                    @(Either e a)
-                    @(Either e2 a)
-                    @inner
-                    @(BindComp @m @(Either e a) @(Either e1 a) @(Either e2 a) (WithExceptStep @e @e1 @m @a f) (WithExceptStep @e1 @e2 @m @a g))
-                    @(WithExceptStep @e @e2 @m @a (ErrorComp @e @e1 @e2 g f))
                     inner
-                    (mRefl @m @(Either e a) @inner)
+                    (type (BindComp @m @(Either e a) @(Either e1 a) @(Either e2 a) (WithExceptStep @e @e1 @m @a f) (WithExceptStep @e1 @e2 @m @a g)))
+                    (type (WithExceptStep @e @e2 @m @a (ErrorComp @e @e1 @e2 g f)))
+                    inner
+                    (mRefl inner)
                     ( \res -> case res of
                         Left err ->
-                            mLeftId @m @(Either e1 a) @(Either e2 a) @(Left (f err)) @(WithExceptStep @e1 @e2 @m @a g)
+                            mLeftId (type (Left (f err))) (type (WithExceptStep @e1 @e2 @m @a g))
                         Right val ->
-                            mLeftId @m @(Either e1 a) @(Either e2 a) @(Right val) @(WithExceptStep @e1 @e2 @m @a g)
+                            mLeftId (type (Right val)) (type (WithExceptStep @e1 @e2 @m @a g))
                     )
                 )
             )
@@ -621,7 +561,7 @@ noteExceptNothing ::
         (NoteExceptOp @e @m @a err Nothing)
         (ThrowOp @e @m @a err)
 noteExceptNothing err =
-    MkExceptTEq (mRefl @m @(Either e a) @(PureOp m (Either e a) (Left err)))
+    MkExceptTEq (mRefl (type (PureOp m (Either e a) (Left err))))
 
 -- | Lifting 'Just' with 'noteExceptT' equals 'mPure'.
 noteExceptJust ::
@@ -635,7 +575,7 @@ noteExceptJust ::
         (NoteExceptOp @e @m @a err (Just x))
         (PureOp (ExceptT e m) a x)
 noteExceptJust _ x =
-    MkExceptTEq (mRefl @m @(Either e a) @(PureOp m (Either e a) (Right x)))
+    MkExceptTEq (mRefl (type (PureOp m (Either e a) (Right x))))
 
 -- | Hoisting 'Left' equals 'throwE'.
 hoistEitherLeft ::
@@ -648,7 +588,7 @@ hoistEitherLeft ::
         (HoistEitherOp @e @m @a (Left err))
         (ThrowOp @e @m @a err)
 hoistEitherLeft err =
-    MkExceptTEq (mRefl @m @(Either e a) @(PureOp m (Either e a) (Left err)))
+    MkExceptTEq (mRefl (type (PureOp m (Either e a) (Left err))))
 
 -- | Hoisting 'Right' equals 'mPure'.
 hoistEitherRight ::
@@ -661,4 +601,4 @@ hoistEitherRight ::
         (HoistEitherOp @e @m @a (Right x))
         (PureOp (ExceptT e m) a x)
 hoistEitherRight x =
-    MkExceptTEq (mRefl @m @(Either e a) @(PureOp m (Either e a) (Right x)))
+    MkExceptTEq (mRefl (type (PureOp m (Either e a) (Right x))))

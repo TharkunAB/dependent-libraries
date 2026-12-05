@@ -223,26 +223,23 @@ instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
     mPure x = MkWriterT (\acc -> mPure (x, acc))
     mBind (MkWriterT f) k =
         MkWriterT (\acc -> mBind (f acc) (\(x, acc') -> case k x of MkWriterT g -> g acc'))
-    mRefl @a @x = MkWriterTEq (\acc -> mRefl @m @(a, w) @(UnWriterT x acc))
-    mSym @a @x @y (MkWriterTEq eq) =
-        MkWriterTEq (\acc -> mSym @m @(a, w) @(UnWriterT x acc) @(UnWriterT y acc) (eq acc))
-    mTrans @a @x @y @z (MkWriterTEq eq1) (MkWriterTEq eq2) =
+    mRefl x = MkWriterTEq (\acc -> mRefl (type (UnWriterT x acc)))
+    mSym x y (MkWriterTEq eq) =
+        MkWriterTEq (\acc -> mSym (type (UnWriterT x acc)) (type (UnWriterT y acc)) (eq acc))
+    mTrans x y z (MkWriterTEq eq1) (MkWriterTEq eq2) =
         MkWriterTEq
-            (\acc -> mTrans @m @(a, w) @(UnWriterT x acc) @(UnWriterT y acc) @(UnWriterT z acc) (eq1 acc) (eq2 acc))
-    mBindCongL @a @b @mx @my @k (MkWriterTEq eq) =
+            (\acc -> mTrans (type (UnWriterT x acc)) (type (UnWriterT y acc)) (type (UnWriterT z acc)) (eq1 acc) (eq2 acc))
+    mBindCongL @a @b mx my k (MkWriterTEq eq) =
         MkWriterTEq
-            (\acc -> mBindCongL @m @(a, w) @(b, w) @(UnWriterT mx acc) @(UnWriterT my acc) @(WriterStep @w @m @a @b k) (eq acc))
-    mBindCong @a @b @my @f @g mx = case mx of
+            (\acc -> mBindCongL (type (UnWriterT mx acc)) (type (UnWriterT my acc)) (type (WriterStep @w @m @a @b k)) (eq acc))
+    mBindCong @a @b my f g mx = case mx of
         MkWriterT fn -> \(MkWriterTEq eq) fg ->
             MkWriterTEq
                 ( \acc ->
                     mBindCong
-                        @m
-                        @(a, w)
-                        @(b, w)
-                        @(UnWriterT my acc)
-                        @(WriterStep @w @m @a @b f)
-                        @(WriterStep @w @m @a @b g)
+                        (type (UnWriterT my acc))
+                        (type (WriterStep @w @m @a @b f))
+                        (type (WriterStep @w @m @a @b g))
                         (fn acc)
                         (eq acc)
                         ( \p -> case p of
@@ -250,111 +247,83 @@ instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
                                 MkWriterTEq eqK -> eqK acc'
                         )
                 )
-    mLeftId @a @b @x @k =
-        MkWriterTEq (\acc -> mLeftId @m @(a, w) @(b, w) @'(x, acc) @(WriterStep @w @m @a @b k))
+    mLeftId @a @b x k =
+        MkWriterTEq (\acc -> mLeftId (type '(x, acc)) (type (WriterStep @w @m @a @b k)))
     mRightId @a mx = case mx of
         MkWriterT fn ->
             MkWriterTEq
                 ( \acc ->
                     mTrans
-                        @m
-                        @(a, w)
-                        @(BindOp m (a, w) (a, w) (fn acc) (WriterStep @w @m @a @a (PureFun (WriterT w m) a)))
-                        @(BindOp m (a, w) (a, w) (fn acc) (PureFun m (a, w)))
-                        @(fn acc)
+                        (type (BindOp m (a, w) (a, w) (fn acc) (WriterStep @w @m @a @a (PureFun (WriterT w m) a))))
+                        (type (BindOp m (a, w) (a, w) (fn acc) (PureFun m (a, w))))
+                        (type (fn acc))
                         ( mBindCong
-                            @m
-                            @(a, w)
-                            @(a, w)
-                            @(fn acc)
-                            @(WriterStep @w @m @a @a (PureFun (WriterT w m) a))
-                            @(PureFun m (a, w))
+                            (type (fn acc))
+                            (type (WriterStep @w @m @a @a (PureFun (WriterT w m) a)))
+                            (type (PureFun m (a, w)))
                             (fn acc)
-                            (mRefl @m @(a, w) @(fn acc))
-                            (\p -> case p of (x, acc') -> mRefl @m @(a, w) @(PureOp m (a, w) '(x, acc')))
+                            (mRefl (type (fn acc)))
+                            (\p -> case p of (x, acc') -> mRefl (type (PureOp m (a, w) '(x, acc'))))
                         )
                         (mRightId @m @(a, w) (fn acc))
                 )
-    mAssoc @a @b @c @f @g mx = case mx of
+    mAssoc @a @b @c f g mx = case mx of
         MkWriterT fn ->
             MkWriterTEq
                 ( \acc ->
                     mTrans
-                        @m
-                        @(c, w)
-                        @(BindOp m (b, w) (c, w) (BindOp m (a, w) (b, w) (fn acc) (WriterStep @w @m @a @b f)) (WriterStep @w @m @b @c g))
-                        @(BindOp m (a, w) (c, w) (fn acc) (BindComp @m @(a, w) @(b, w) @(c, w) (WriterStep @w @m @a @b f) (WriterStep @w @m @b @c g)))
-                        @(BindOp m (a, w) (c, w) (fn acc) (WriterStep @w @m @a @c (BindComp @(WriterT w m) @a @b @c f g)))
-                        (mAssoc @m @(a, w) @(b, w) @(c, w) @(WriterStep @w @m @a @b f) @(WriterStep @w @m @b @c g) (fn acc))
+                        (type (BindOp m (b, w) (c, w) (BindOp m (a, w) (b, w) (fn acc) (WriterStep @w @m @a @b f)) (WriterStep @w @m @b @c g)))
+                        (type (BindOp m (a, w) (c, w) (fn acc) (BindComp @m @(a, w) @(b, w) @(c, w) (WriterStep @w @m @a @b f) (WriterStep @w @m @b @c g))))
+                        (type (BindOp m (a, w) (c, w) (fn acc) (WriterStep @w @m @a @c (BindComp @(WriterT w m) @a @b @c f g))))
+                        (mAssoc (type (WriterStep @w @m @a @b f)) (type (WriterStep @w @m @b @c g)) (fn acc))
                         ( mBindCong
-                            @m
-                            @(a, w)
-                            @(c, w)
-                            @(fn acc)
-                            @(BindComp @m @(a, w) @(b, w) @(c, w) (WriterStep @w @m @a @b f) (WriterStep @w @m @b @c g))
-                            @(WriterStep @w @m @a @c (BindComp @(WriterT w m) @a @b @c f g))
+                            (type (fn acc))
+                            (type (BindComp @m @(a, w) @(b, w) @(c, w) (WriterStep @w @m @a @b f) (WriterStep @w @m @b @c g)))
+                            (type (WriterStep @w @m @a @c (BindComp @(WriterT w m) @a @b @c f g)))
                             (fn acc)
-                            (mRefl @m @(a, w) @(fn acc))
+                            (mRefl (type (fn acc)))
                             ( \p -> case p of
                                 (x, acc') ->
                                     mRefl
-                                        @m
-                                        @(c, w)
-                                        @(BindOp m (b, w) (c, w) (UnWriterT (f x) acc') (WriterStep @w @m @b @c g))
+                                        (type (BindOp m (b, w) (c, w) (UnWriterT (f x) acc') (WriterStep @w @m @b @c g)))
                             )
                         )
                 )
 
 instance LawfulMonadTrans (WriterT w) where
     tLift mx = MkWriterT (\acc -> mBind mx (\x -> mPure (x, acc)))
-    liftReturn @m @a @x =
-        MkWriterTEq (\acc -> mLeftId @m @a @(a, w) @x @(WriterLiftCont @w @m @a acc))
-    liftBind @m @a @b @k mx =
+    liftReturn @m @a x =
+        MkWriterTEq (\acc -> mLeftId x (type (WriterLiftCont @w @m @a acc)))
+    liftBind @m @a @b k mx =
         MkWriterTEq
             ( \acc ->
                 mTrans
-                    @m
-                    @(b, w)
-                    @(BindOp m b (b, w) (BindOp m a b mx k) (WriterLiftCont @w @m @b acc))
-                    @(BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc)))
-                    @(BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))
-                    (mAssoc @m @a @b @(b, w) @k @(WriterLiftCont @w @m @b acc) mx)
+                    (type (BindOp m b (b, w) (BindOp m a b mx k) (WriterLiftCont @w @m @b acc)))
+                    (type (BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc))))
+                    (type (BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
+                    (mAssoc k (type (WriterLiftCont @w @m @b acc)) mx)
                     ( mSym
-                        @m
-                        @(b, w)
-                        @(BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))
-                        @(BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc)))
+                        (type (BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
+                        (type (BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc))))
                         ( mTrans
-                            @m
-                            @(b, w)
-                            @(BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))
-                            @(BindOp m a (b, w) mx (BindComp @m @a @(a, w) @(b, w) (WriterLiftCont @w @m @a acc) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
-                            @(BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc)))
+                            (type (BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
+                            (type (BindOp m a (b, w) mx (BindComp @m @a @(a, w) @(b, w) (WriterLiftCont @w @m @a acc) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))))
+                            (type (BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc))))
                             ( mAssoc
-                                @m
-                                @a
-                                @(a, w)
-                                @(b, w)
-                                @(WriterLiftCont @w @m @a acc)
-                                @(WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))
+                                (type (WriterLiftCont @w @m @a acc))
+                                (type (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))
                                 mx
                             )
                             ( mBindCong
-                                @m
-                                @a
-                                @(b, w)
-                                @mx
-                                @(BindComp @m @a @(a, w) @(b, w) (WriterLiftCont @w @m @a acc) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))
-                                @(BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc))
                                 mx
-                                (mRefl @m @a @mx)
+                                (type (BindComp @m @a @(a, w) @(b, w) (WriterLiftCont @w @m @a acc) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
+                                (type (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc)))
+                                mx
+                                (mRefl mx)
                                 ( \x ->
                                     mLeftId
-                                        @m
-                                        @(a, w)
-                                        @(b, w)
-                                        @'(x, acc)
-                                        @(WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))
+                                        (type '(x, acc))
+                                        (type (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))
                                 )
                             )
                         )
@@ -428,7 +397,7 @@ tellMempty ::
 tellMempty =
     MkWriterTEq
         ( \acc -> case wIdR @w acc of
-            Refl -> mRefl @m @((), w) @(PureOp m ((), w) '( '(), acc))
+            Refl -> mRefl (type (PureOp m ((), w) '( '(), acc)))
         )
 
 -- | Writer law: @tell w1 >> tell w2 == tell (w1 <> w2)@.
@@ -447,11 +416,8 @@ tellAppend w1 w2 =
         ( \acc -> case wAssoc @w acc w1 w2 of
             Refl ->
                 mLeftId
-                    @m
-                    @((), w)
-                    @((), w)
-                    @'( '(), MappendOp w acc w1)
-                    @(WriterStep @w @m @() @() (TellSeq @w @m @() (TellOp @w @m w2)))
+                    (type '( '(), MappendOp w acc w1))
+                    (type (WriterStep @w @m @() @() (TellSeq @w @m @() (TellOp @w @m w2))))
         )
 
 -- | Writer law: @listen (pure x) == pure (x, mempty)@.
@@ -467,7 +433,7 @@ listenPure =
     MkWriterTEq
         ( \acc -> case wIdR @w acc of
             Refl ->
-                mLeftId @m @(a, w) @((a, w), w) @'(x, MemptyOp w) @(ListenAccCont @w @m @a acc)
+                mLeftId (type '(x, MemptyOp w)) (type (ListenAccCont @w @m @a acc))
         )
 
 -- | Writer law: @listen (tell w1) == tell w1 >> pure ((), w1)@.
@@ -485,23 +451,16 @@ listenTell w1 =
         ( \acc -> case wIdL @w w1 of
             Refl ->
                 mTrans
-                    @m
-                    @(((), w), w)
-                    @(BindOp m ((), w) (((), w), w) (PureOp m ((), w) '( '(), w1)) (ListenAccCont @w @m @() acc))
-                    @(PureOp m (((), w), w) '( '( '(), w1), MappendOp w acc w1))
-                    @(BindOp m ((), w) (((), w), w) (PureOp m ((), w) '( '(), MappendOp w acc w1)) (WriterStep @w @m @() @((), w) (TellSeq @w @m @((), w) (PureOp (WriterT w m) ((), w) '( '(), w1)))))
-                    (mLeftId @m @((), w) @(((), w), w) @'( '(), w1) @(ListenAccCont @w @m @() acc))
+                    (type (BindOp m ((), w) (((), w), w) (PureOp m ((), w) '( '(), w1)) (ListenAccCont @w @m @() acc)))
+                    (type (PureOp m (((), w), w) '( '( '(), w1), MappendOp w acc w1)))
+                    (type (BindOp m ((), w) (((), w), w) (PureOp m ((), w) '( '(), MappendOp w acc w1)) (WriterStep @w @m @() @((), w) (TellSeq @w @m @((), w) (PureOp (WriterT w m) ((), w) '( '(), w1))))))
+                    (mLeftId (type '( '(), w1)) (type (ListenAccCont @w @m @() acc)))
                     ( mSym
-                        @m
-                        @(((), w), w)
-                        @(BindOp m ((), w) (((), w), w) (PureOp m ((), w) '( '(), MappendOp w acc w1)) (WriterStep @w @m @() @((), w) (TellSeq @w @m @((), w) (PureOp (WriterT w m) ((), w) '( '(), w1)))))
-                        @(PureOp m (((), w), w) '( '( '(), w1), MappendOp w acc w1))
+                        (type (BindOp m ((), w) (((), w), w) (PureOp m ((), w) '( '(), MappendOp w acc w1)) (WriterStep @w @m @() @((), w) (TellSeq @w @m @((), w) (PureOp (WriterT w m) ((), w) '( '(), w1))))))
+                        (type (PureOp m (((), w), w) '( '( '(), w1), MappendOp w acc w1)))
                         ( mLeftId
-                            @m
-                            @((), w)
-                            @(((), w), w)
-                            @'( '(), MappendOp w acc w1)
-                            @(WriterStep @w @m @() @((), w) (TellSeq @w @m @((), w) (PureOp (WriterT w m) ((), w) '( '(), w1))))
+                            (type '( '(), MappendOp w acc w1))
+                            (type (WriterStep @w @m @() @((), w) (TellSeq @w @m @((), w) (PureOp (WriterT w m) ((), w) '( '(), w1)))))
                         )
                     )
         )
@@ -519,5 +478,5 @@ passPureId =
     MkWriterTEq
         ( \acc -> case wIdR @w acc of
             Refl ->
-                mLeftId @m @((a, w %U -> w), w) @(a, w) @'( '(x, id), MemptyOp w) @(PassAccCont @w @m @a acc)
+                mLeftId (type '( '(x, id), MemptyOp w)) (type (PassAccCont @w @m @a acc))
         )

@@ -94,27 +94,30 @@ class LawfulMonad (m :: Type -> Type) where
     mBind :: forall a b. m a -> (a -> m b) -> m b
 
     -- | Reflexivity of 'MonadEq'.
-    mRefl :: forall a (x :: m a). MonadEq m a x x
+    mRefl :: forall a. forall (x :: m a) -> MonadEq m a x x
 
     -- | Symmetry of 'MonadEq'.
-    mSym :: forall a (x :: m a) (y :: m a). MonadEq m a x y -> MonadEq m a y x
+    mSym :: forall a. forall (x :: m a) (y :: m a) -> MonadEq m a x y -> MonadEq m a y x
 
     -- | Transitivity of 'MonadEq'.
     mTrans ::
-        forall a (x :: m a) (y :: m a) (z :: m a).
+        forall a.
+        forall (x :: m a) (y :: m a) (z :: m a) ->
         MonadEq m a x y ->
         MonadEq m a y z ->
         MonadEq m a x z
 
     -- | Left congruence of 'BindOp' with erased scrutinees: @mx == my ==> (mx >>= k) == (my >>= k)@.
     mBindCongL ::
-        forall a b (mx :: m a) (my :: m a) (k :: a %U -> m b).
+        forall a b.
+        forall (mx :: m a) (my :: m a) (k :: a %U -> m b) ->
         MonadEq m a mx my ->
         MonadEq m b (BindOp m a b mx k) (BindOp m a b my k)
 
     -- | Congruence of 'BindOp' in both the scrutinised computation and pointwise-equal continuations.
     mBindCong ::
-        forall a b (my :: m a) (f :: a %U -> m b) (g :: a %U -> m b).
+        forall a b.
+        forall (my :: m a) (f :: a %U -> m b) (g :: a %U -> m b) ->
         foreach (mx :: m a) ->
         MonadEq m a mx my ->
         (foreach (x :: a) -> MonadEq m b (f x) (g x)) ->
@@ -122,7 +125,8 @@ class LawfulMonad (m :: Type -> Type) where
 
     -- | Left identity law: @mPure x >>= k == k x@.
     mLeftId ::
-        forall a b (x :: a) (k :: a %U -> m b).
+        forall a b.
+        forall (x :: a) (k :: a %U -> m b) ->
         MonadEq m b (BindOp m a b (PureOp m a x) k) (k x)
 
     -- | Right identity law: @mx >>= mPure == mx@.
@@ -133,7 +137,8 @@ class LawfulMonad (m :: Type -> Type) where
 
     -- | Associativity law: @(mx >>= f) >>= g == mx >>= (\x -> f x >>= g)@.
     mAssoc ::
-        forall a b c (f :: a %U -> m b) (g :: b %U -> m c).
+        forall a b c.
+        forall (f :: a %U -> m b) (g :: b %U -> m c) ->
         foreach (mx :: m a) ->
         MonadEq m c (BindOp m b c (BindOp m a b mx f) g) (BindOp m a c mx (BindComp @m @a @b @c f g))
 
@@ -144,13 +149,15 @@ class LawfulMonadTrans (t :: (Type -> Type) -> Type -> Type) where
 
     -- | Lifting preserves 'mPure': @lift (pure x) == pure x@.
     liftReturn ::
-        forall m a (x :: a).
+        forall m a.
+        forall (x :: a) ->
         (LawfulMonad m) =>
         MonadEq (t m) a (LiftOp t m a (PureOp m a x)) (PureOp (t m) a x)
 
     -- | Lifting preserves 'mBind': @lift (mx >>= k) == lift mx >>= (lift . k)@.
     liftBind ::
-        forall m a b (k :: a %U -> m b).
+        forall m a b.
+        forall (k :: a %U -> m b) ->
         (LawfulMonad m) =>
         foreach (mx :: m a) ->
         MonadEq
@@ -192,15 +199,15 @@ type instance BindOp Identity a b mx k = k (runIdentity mx)
 instance LawfulMonad Identity where
     mPure = MkIdentity
     mBind (MkIdentity x) k = k x
-    mRefl = Refl
-    mSym = sym
-    mTrans = trans
-    mBindCongL Refl = Refl
-    mBindCong mx = case mx of
+    mRefl _ = Refl
+    mSym _ _ = sym
+    mTrans _ _ _ = trans
+    mBindCongL _ _ _ Refl = Refl
+    mBindCong _ _ _ mx = case mx of
         MkIdentity x -> \Refl fg -> fg x
-    mLeftId = Refl
+    mLeftId _ _ = Refl
     mRightId mx = case mx of MkIdentity _ -> Refl
-    mAssoc mx = case mx of MkIdentity _ -> Refl
+    mAssoc _ _ mx = case mx of MkIdentity _ -> Refl
 
 -- | Sequentially compose a 'Maybe' computation with a continuation.
 bindMaybe :: forall a b. Maybe a -> (a -> Maybe b) -> Maybe b
@@ -217,18 +224,18 @@ type instance BindOp Maybe a b mx k = bindMaybe mx k
 instance LawfulMonad Maybe where
     mPure = Just
     mBind = bindMaybe
-    mRefl = Refl
-    mSym = sym
-    mTrans = trans
-    mBindCongL Refl = Refl
-    mBindCong mx = case mx of
+    mRefl _ = Refl
+    mSym _ _ = sym
+    mTrans _ _ _ = trans
+    mBindCongL _ _ _ Refl = Refl
+    mBindCong _ _ _ mx = case mx of
         Nothing -> \Refl _ -> Refl
         Just x -> \Refl fg -> fg x
-    mLeftId = Refl
+    mLeftId _ _ = Refl
     mRightId mx = case mx of
         Nothing -> Refl
         Just _ -> Refl
-    mAssoc mx = case mx of
+    mAssoc _ _ mx = case mx of
         Nothing -> Refl
         Just _ -> Refl
 
@@ -247,17 +254,17 @@ type instance BindOp (Either e) a b mx k = bindEither mx k
 instance LawfulMonad (Either e) where
     mPure = Right
     mBind = bindEither
-    mRefl = Refl
-    mSym = sym
-    mTrans = trans
-    mBindCongL Refl = Refl
-    mBindCong mx = case mx of
+    mRefl _ = Refl
+    mSym _ _ = sym
+    mTrans _ _ _ = trans
+    mBindCongL _ _ _ Refl = Refl
+    mBindCong _ _ _ mx = case mx of
         Left _ -> \Refl _ -> Refl
         Right x -> \Refl fg -> fg x
-    mLeftId = Refl
+    mLeftId _ _ = Refl
     mRightId mx = case mx of
         Left _ -> Refl
         Right _ -> Refl
-    mAssoc mx = case mx of
+    mAssoc _ _ mx = case mx of
         Left _ -> Refl
         Right _ -> Refl

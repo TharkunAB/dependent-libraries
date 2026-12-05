@@ -117,28 +117,25 @@ type instance
 instance (LawfulMonad m) => LawfulMonad (StateT s m) where
     mPure x = MkStateT (\st -> mPure (x, st))
     mBind (MkStateT f) k = MkStateT (\st -> mBind (f st) (\(x, st') -> runStateT (k x) st'))
-    mRefl @a @x = MkStateTEq (\st -> mRefl @m @(a, s) @(UnStateT x st))
-    mSym @a @x @y (MkStateTEq eq) =
-        MkStateTEq (\st -> mSym @m @(a, s) @(UnStateT x st) @(UnStateT y st) (eq st))
-    mTrans @a @x @y @z (MkStateTEq eq1) (MkStateTEq eq2) =
+    mRefl x = MkStateTEq (\st -> mRefl (type (UnStateT x st)))
+    mSym x y (MkStateTEq eq) =
+        MkStateTEq (\st -> mSym (type (UnStateT x st)) (type (UnStateT y st)) (eq st))
+    mTrans x y z (MkStateTEq eq1) (MkStateTEq eq2) =
         MkStateTEq
             ( \st ->
-                mTrans @m @(a, s) @(UnStateT x st) @(UnStateT y st) @(UnStateT z st) (eq1 st) (eq2 st)
+                mTrans (type (UnStateT x st)) (type (UnStateT y st)) (type (UnStateT z st)) (eq1 st) (eq2 st)
             )
-    mBindCongL @a @b @mx @my @k (MkStateTEq eq) =
+    mBindCongL @a @b mx my k (MkStateTEq eq) =
         MkStateTEq
-            (\st -> mBindCongL @m @(a, s) @(b, s) @(UnStateT mx st) @(UnStateT my st) @(StateStep @s @m @a @b k) (eq st))
-    mBindCong @a @b @my @f @g mx = case mx of
+            (\st -> mBindCongL (type (UnStateT mx st)) (type (UnStateT my st)) (type (StateStep @s @m @a @b k)) (eq st))
+    mBindCong @a @b my f g mx = case mx of
         MkStateT fn -> \(MkStateTEq eq) fg ->
             MkStateTEq
                 ( \st ->
                     mBindCong
-                        @m
-                        @(a, s)
-                        @(b, s)
-                        @(UnStateT my st)
-                        @(StateStep @s @m @a @b f)
-                        @(StateStep @s @m @a @b g)
+                        (type (UnStateT my st))
+                        (type (StateStep @s @m @a @b f))
+                        (type (StateStep @s @m @a @b g))
                         (fn st)
                         (eq st)
                         ( \p -> case p of
@@ -146,111 +143,83 @@ instance (LawfulMonad m) => LawfulMonad (StateT s m) where
                                 MkStateTEq eqK -> eqK st'
                         )
                 )
-    mLeftId @a @b @x @k =
-        MkStateTEq (\st -> mLeftId @m @(a, s) @(b, s) @'(x, st) @(StateStep @s @m @a @b k))
+    mLeftId @a @b x k =
+        MkStateTEq (\st -> mLeftId (type '(x, st)) (type (StateStep @s @m @a @b k)))
     mRightId @a mx = case mx of
         MkStateT fn ->
             MkStateTEq
                 ( \st ->
                     mTrans
-                        @m
-                        @(a, s)
-                        @(BindOp m (a, s) (a, s) (fn st) (StateStep @s @m @a @a (PureFun (StateT s m) a)))
-                        @(BindOp m (a, s) (a, s) (fn st) (PureFun m (a, s)))
-                        @(fn st)
+                        (type (BindOp m (a, s) (a, s) (fn st) (StateStep @s @m @a @a (PureFun (StateT s m) a))))
+                        (type (BindOp m (a, s) (a, s) (fn st) (PureFun m (a, s))))
+                        (type (fn st))
                         ( mBindCong
-                            @m
-                            @(a, s)
-                            @(a, s)
-                            @(fn st)
-                            @(StateStep @s @m @a @a (PureFun (StateT s m) a))
-                            @(PureFun m (a, s))
+                            (type (fn st))
+                            (type (StateStep @s @m @a @a (PureFun (StateT s m) a)))
+                            (type (PureFun m (a, s)))
                             (fn st)
-                            (mRefl @m @(a, s) @(fn st))
-                            (\p -> case p of (x, st') -> mRefl @m @(a, s) @(PureOp m (a, s) '(x, st')))
+                            (mRefl (type (fn st)))
+                            (\p -> case p of (x, st') -> mRefl (type (PureOp m (a, s) '(x, st'))))
                         )
                         (mRightId @m @(a, s) (fn st))
                 )
-    mAssoc @a @b @c @f @g mx = case mx of
+    mAssoc @a @b @c f g mx = case mx of
         MkStateT fn ->
             MkStateTEq
                 ( \st ->
                     mTrans
-                        @m
-                        @(c, s)
-                        @(BindOp m (b, s) (c, s) (BindOp m (a, s) (b, s) (fn st) (StateStep @s @m @a @b f)) (StateStep @s @m @b @c g))
-                        @(BindOp m (a, s) (c, s) (fn st) (BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g)))
-                        @(BindOp m (a, s) (c, s) (fn st) (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g)))
-                        (mAssoc @m @(a, s) @(b, s) @(c, s) @(StateStep @s @m @a @b f) @(StateStep @s @m @b @c g) (fn st))
+                        (type (BindOp m (b, s) (c, s) (BindOp m (a, s) (b, s) (fn st) (StateStep @s @m @a @b f)) (StateStep @s @m @b @c g)))
+                        (type (BindOp m (a, s) (c, s) (fn st) (BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g))))
+                        (type (BindOp m (a, s) (c, s) (fn st) (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g))))
+                        (mAssoc (type (StateStep @s @m @a @b f)) (type (StateStep @s @m @b @c g)) (fn st))
                         ( mBindCong
-                            @m
-                            @(a, s)
-                            @(c, s)
-                            @(fn st)
-                            @(BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g))
-                            @(StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g))
+                            (type (fn st))
+                            (type (BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g)))
+                            (type (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g)))
                             (fn st)
-                            (mRefl @m @(a, s) @(fn st))
+                            (mRefl (type (fn st)))
                             ( \p -> case p of
                                 (x, st') ->
                                     mRefl
-                                        @m
-                                        @(c, s)
-                                        @(BindOp m (b, s) (c, s) (UnStateT (f x) st') (StateStep @s @m @b @c g))
+                                        (type (BindOp m (b, s) (c, s) (UnStateT (f x) st') (StateStep @s @m @b @c g)))
                             )
                         )
                 )
 
 instance LawfulMonadTrans (StateT s) where
     tLift mx = MkStateT (\st -> mBind mx (\x -> mPure (x, st)))
-    liftReturn @m @a @x =
-        MkStateTEq (\st -> mLeftId @m @a @(a, s) @x @(StateLiftCont @s @m @a st))
-    liftBind @m @a @b @k mx =
+    liftReturn @m @a x =
+        MkStateTEq (\st -> mLeftId x (type (StateLiftCont @s @m @a st)))
+    liftBind @m @a @b k mx =
         MkStateTEq
             ( \st ->
                 mTrans
-                    @m
-                    @(b, s)
-                    @(BindOp m b (b, s) (BindOp m a b mx k) (StateLiftCont @s @m @b st))
-                    @(BindOp m a (b, s) mx (BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st)))
-                    @(BindOp m (a, s) (b, s) (BindOp m a (a, s) mx (StateLiftCont @s @m @a st)) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k)))
-                    (mAssoc @m @a @b @(b, s) @k @(StateLiftCont @s @m @b st) mx)
+                    (type (BindOp m b (b, s) (BindOp m a b mx k) (StateLiftCont @s @m @b st)))
+                    (type (BindOp m a (b, s) mx (BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st))))
+                    (type (BindOp m (a, s) (b, s) (BindOp m a (a, s) mx (StateLiftCont @s @m @a st)) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k))))
+                    (mAssoc k (type (StateLiftCont @s @m @b st)) mx)
                     ( mSym
-                        @m
-                        @(b, s)
-                        @(BindOp m (a, s) (b, s) (BindOp m a (a, s) mx (StateLiftCont @s @m @a st)) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k)))
-                        @(BindOp m a (b, s) mx (BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st)))
+                        (type (BindOp m (a, s) (b, s) (BindOp m a (a, s) mx (StateLiftCont @s @m @a st)) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k))))
+                        (type (BindOp m a (b, s) mx (BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st))))
                         ( mTrans
-                            @m
-                            @(b, s)
-                            @(BindOp m (a, s) (b, s) (BindOp m a (a, s) mx (StateLiftCont @s @m @a st)) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k)))
-                            @(BindOp m a (b, s) mx (BindComp @m @a @(a, s) @(b, s) (StateLiftCont @s @m @a st) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k))))
-                            @(BindOp m a (b, s) mx (BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st)))
+                            (type (BindOp m (a, s) (b, s) (BindOp m a (a, s) mx (StateLiftCont @s @m @a st)) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k))))
+                            (type (BindOp m a (b, s) mx (BindComp @m @a @(a, s) @(b, s) (StateLiftCont @s @m @a st) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k)))))
+                            (type (BindOp m a (b, s) mx (BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st))))
                             ( mAssoc
-                                @m
-                                @a
-                                @(a, s)
-                                @(b, s)
-                                @(StateLiftCont @s @m @a st)
-                                @(StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k))
+                                (type (StateLiftCont @s @m @a st))
+                                (type (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k)))
                                 mx
                             )
                             ( mBindCong
-                                @m
-                                @a
-                                @(b, s)
-                                @mx
-                                @(BindComp @m @a @(a, s) @(b, s) (StateLiftCont @s @m @a st) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k)))
-                                @(BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st))
                                 mx
-                                (mRefl @m @a @mx)
+                                (type (BindComp @m @a @(a, s) @(b, s) (StateLiftCont @s @m @a st) (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k))))
+                                (type (BindComp @m @a @b @(b, s) k (StateLiftCont @s @m @b st)))
+                                mx
+                                (mRefl mx)
                                 ( \x ->
                                     mLeftId
-                                        @m
-                                        @(a, s)
-                                        @(b, s)
-                                        @'(x, st)
-                                        @(StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k))
+                                        (type '(x, st))
+                                        (type (StateStep @s @m @a @b (LiftComp @(StateT s) @m @a @b k)))
                                 )
                             )
                         )
@@ -325,7 +294,7 @@ putPut ::
 putPut s1 s2 =
     MkStateTEq
         ( \_ ->
-            mLeftId @m @((), s) @((), s) @'( '(), s1) @(StateStep @s @m @() @() (PutSeq @s @m @() (PutOp @s @m s2)))
+            mLeftId (type '( '(), s1)) (type (StateStep @s @m @() @() (PutSeq @s @m @() (PutOp @s @m s2))))
         )
 
 -- | State law (Put-Get): @put s >> get == put s >> pure s@.
@@ -342,18 +311,14 @@ putGet st =
     MkStateTEq
         ( \_ ->
             mTrans
-                @m
-                @(s, s)
-                @(BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (PutSeq @s @m @s (GetOp @s @m))))
-                @(PureOp m (s, s) '(st, st))
-                @(BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (PurePairCont @s @m st)))
-                (mLeftId @m @((), s) @(s, s) @'( '(), st) @(StateStep @s @m @() @s (PutSeq @s @m @s (GetOp @s @m))))
+                (type (BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (PutSeq @s @m @s (GetOp @s @m)))))
+                (type (PureOp m (s, s) '(st, st)))
+                (type (BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (PurePairCont @s @m st))))
+                (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @s (PutSeq @s @m @s (GetOp @s @m)))))
                 ( mSym
-                    @m
-                    @(s, s)
-                    @(BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (PurePairCont @s @m st)))
-                    @(PureOp m (s, s) '(st, st))
-                    (mLeftId @m @((), s) @(s, s) @'( '(), st) @(StateStep @s @m @() @s (PurePairCont @s @m st)))
+                    (type (BindOp m ((), s) (s, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @s (PurePairCont @s @m st))))
+                    (type (PureOp m (s, s) '(st, st)))
+                    (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @s (PurePairCont @s @m st))))
                 )
         )
 
@@ -369,7 +334,7 @@ getPut ::
 getPut =
     MkStateTEq
         ( \st ->
-            mLeftId @m @(s, s) @((), s) @'(st, st) @(StateStep @s @m @s @() (PutCont @s @m))
+            mLeftId (type '(st, st)) (type (StateStep @s @m @s @() (PutCont @s @m)))
         )
 
 -- | State law (Get-Get): @get >>= (\s1 -> get >>= (\s2 -> k s1 s2)) == get >>= (\s -> k s s)@.
@@ -385,25 +350,19 @@ getGet =
     MkStateTEq
         ( \st ->
             mTrans
-                @m
-                @(a, s)
-                @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (GetGetStep @s @m @a k)))
-                @(UnStateT (k st st) st)
-                @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (DiagCont @s @m @a k)))
+                (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (GetGetStep @s @m @a k))))
+                (type (UnStateT (k st st) st))
+                (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (DiagCont @s @m @a k))))
                 ( mTrans
-                    @m
-                    @(a, s)
-                    @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (GetGetStep @s @m @a k)))
-                    @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (GetGetInner @s @m @a k st)))
-                    @(UnStateT (k st st) st)
-                    (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a (GetGetStep @s @m @a k)))
-                    (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a (GetGetInner @s @m @a k st)))
+                    (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (GetGetStep @s @m @a k))))
+                    (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (GetGetInner @s @m @a k st))))
+                    (type (UnStateT (k st st) st))
+                    (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (GetGetStep @s @m @a k))))
+                    (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (GetGetInner @s @m @a k st))))
                 )
                 ( mSym
-                    @m
-                    @(a, s)
-                    @(BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (DiagCont @s @m @a k)))
-                    @(UnStateT (k st st) st)
-                    (mLeftId @m @(s, s) @(a, s) @'(st, st) @(StateStep @s @m @s @a (DiagCont @s @m @a k)))
+                    (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (DiagCont @s @m @a k))))
+                    (type (UnStateT (k st st) st))
+                    (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (DiagCont @s @m @a k))))
                 )
         )
