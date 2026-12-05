@@ -39,9 +39,7 @@ library
     Data.Relation.WellFounded.Dependent
 
   other-modules:
-    Data.Algebra.Dependent.Internal
     Data.Category.Dependent.Internal
-    Data.Iso.Dependent.Internal
     Data.Lattice.FixedPoint.Dependent.Internal
     Data.List.Env.Dependent.Internal
     Data.List.Thinning.Dependent.Internal

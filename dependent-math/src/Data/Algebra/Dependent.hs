@@ -73,7 +73,6 @@ module Data.Algebra.Dependent (
     foldrOpAppend,
 ) where
 
-import Data.Algebra.Dependent.Internal (appendOrdering (..), foldrOp (..))
 import Data.Bool.Dependent (
     Bool (..),
     andAssoc,
@@ -454,6 +453,12 @@ nonEmptyAppendSemigroup :: forall a. SemigroupBundle (NonEmpty a)
 nonEmptyAppendSemigroup =
     MkSemigroup (\xs ys -> Reveal (appendNE xs ys) Refl) (MkIsSemigroup appendAssocNE)
 
+-- | Lexicographic monoid multiplication on 'Ordering'.
+appendOrdering :: Ordering -> Ordering -> Ordering
+appendOrdering LT _ = LT
+appendOrdering EQ y = y
+appendOrdering GT _ = GT
+
 appendOrderingAssoc :: Associative @Ordering appendOrdering
 appendOrderingAssoc LT _ _ = Refl
 appendOrderingAssoc EQ _ _ = Refl
@@ -514,6 +519,14 @@ commSwapMiddle evalOp assoc comm x y z w =
                                 )
                                 (sym (assoc x z yw))
                             )
+
+{- | 'foldr' for a binary operation with an explicit unit. Use 'foldr'.
+
+The equation names all arguments. A type does not unfold the point-free
+form @foldrOp = foldr@ to 'foldr'.
+-}
+foldrOp :: forall a. (a -> a -> a) -> a -> [a] -> a
+foldrOp op e xs = foldr op e xs
 
 -- | Folding a monoid over @xs ++ ys@ combines the folds of @xs@ and @ys@.
 foldrAppend ::

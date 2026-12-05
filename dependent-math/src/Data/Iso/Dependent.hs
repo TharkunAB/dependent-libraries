@@ -67,14 +67,6 @@ module Data.Iso.Dependent (
 import Data.Decision (Iff (..), Void, absurd)
 import Data.Either.Dependent (bimapEither (..), either, sumAssocIso, sumCommIso)
 import Data.Function.Dependent (const, id, (.))
-import Data.Iso.Dependent.Internal (
-    prodZeroLFrom (..),
-    prodZeroRFrom (..),
-    sumDistribProdFrom (..),
-    sumDistribProdTo (..),
-    sumZeroLTo (..),
-    sumZeroRTo (..),
- )
 import Data.Kind (Type)
 import Data.List.Dependent (map (..))
 import Data.Maybe.Dependent (fmapMaybe (..))
@@ -283,6 +275,10 @@ isoCongVec (MkIso f g gf fg) =
         (vecCongRT f g gf)
         (vecCongRT g f fg)
 
+-- | Construct a left-annihilated product from 'Void' by empty case analysis.
+prodZeroLFrom :: forall a. Void -> (Void, a)
+prodZeroLFrom v = case v of {}
+
 prodZeroLFromTo :: forall a. foreach (p :: (Void, a)) -> prodZeroLFrom (fst p) :~: p
 prodZeroLFromTo (v, _) = case v of {}
 
@@ -293,6 +289,10 @@ prodZeroLToFrom v = case v of {}
 prodZeroLIso :: forall a. Iso (Void, a) Void
 prodZeroLIso = MkIso fst prodZeroLFrom prodZeroLFromTo (prodZeroLToFrom @a)
 
+-- | Construct a right-annihilated product from 'Void' by empty case analysis.
+prodZeroRFrom :: forall a. Void -> (a, Void)
+prodZeroRFrom v = case v of {}
+
 prodZeroRFromTo :: forall a. foreach (p :: (a, Void)) -> prodZeroRFrom (snd p) :~: p
 prodZeroRFromTo (_, v) = case v of {}
 
@@ -302,6 +302,11 @@ prodZeroRToFrom v = case v of {}
 -- | Right zero of product types: @(a, Void)@ is isomorphic to 'Void'.
 prodZeroRIso :: forall a. Iso (a, Void) Void
 prodZeroRIso = MkIso snd prodZeroRFrom prodZeroRFromTo (prodZeroRToFrom @a)
+
+-- | Eliminate a left 'Void' summand from an 'Either'.
+sumZeroLTo :: forall a. Either Void a -> a
+sumZeroLTo (Left v) = case v of {}
+sumZeroLTo (Right x) = x
 
 sumZeroLFromTo :: forall a. foreach (e :: Either Void a) -> Right (sumZeroLTo e) :~: e
 sumZeroLFromTo (Left v) = case v of {}
@@ -314,6 +319,11 @@ sumZeroLToFrom _ = Refl
 sumZeroLIso :: forall a. Iso (Either Void a) a
 sumZeroLIso = MkIso sumZeroLTo Right sumZeroLFromTo sumZeroLToFrom
 
+-- | Eliminate a right 'Void' summand from an 'Either'.
+sumZeroRTo :: forall a. Either a Void -> a
+sumZeroRTo (Left x) = x
+sumZeroRTo (Right v) = case v of {}
+
 sumZeroRFromTo :: forall a. foreach (e :: Either a Void) -> Left (sumZeroRTo e) :~: e
 sumZeroRFromTo (Left _) = Refl
 sumZeroRFromTo (Right v) = case v of {}
@@ -324,6 +334,17 @@ sumZeroRToFrom _ = Refl
 -- | Right identity of sum types: @Either a Void@ is isomorphic to @a@.
 sumZeroRIso :: forall a. Iso (Either a Void) a
 sumZeroRIso = MkIso sumZeroRTo Left sumZeroRFromTo sumZeroRToFrom
+
+-- | Distribute a sum over a product: @Either (a, b) c -> (Either a c, Either b c)@.
+sumDistribProdTo :: forall a b c. Either (a, b) c -> (Either a c, Either b c)
+sumDistribProdTo (Left (x, y)) = (Left x, Left y)
+sumDistribProdTo (Right z) = (Right z, Right z)
+
+-- | Left inverse of 'sumDistribProdTo'.
+sumDistribProdFrom :: forall a b c. (Either a c, Either b c) -> Either (a, b) c
+sumDistribProdFrom (Left x, Left y) = Left (x, y)
+sumDistribProdFrom (Left _, Right z) = Right z
+sumDistribProdFrom (Right z, _) = Right z
 
 sumDistribProdRT ::
     forall a b c.
