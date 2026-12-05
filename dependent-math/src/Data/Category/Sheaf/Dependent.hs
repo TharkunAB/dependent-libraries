@@ -80,6 +80,7 @@ module Data.Category.Sheaf.Dependent (
     -- * Category of sheaves and inclusion into presheaves
     SheafObj (..),
     Sh (..),
+    unSh (..),
     UnSh,
     ShEq (..),
     SheafInclF,
@@ -923,8 +924,14 @@ data Sh (jTag :: Type) (homC :: objC -> objC -> Type) (p :: Type) (q :: Type) wh
         Sh jTag homC p q
 
 -- | Unwrap a sheaf morphism to the underlying presheaf morphism.
-type family UnSh (m :: Sh jTag homC p q) :: PSh homC p q where
-    UnSh (MkSh alpha) = alpha
+unSh ::
+    forall {objC} {jTag :: Type} {homC :: objC -> objC -> Type} {p :: Type} {q :: Type}.
+    Sh jTag homC p q ->
+    PSh homC p q
+unSh (MkSh alpha) = alpha
+
+-- | 'unSh' in a type. Use 'unSh'.
+type UnSh (m :: Sh jTag homC p q) = unSh m
 
 -- | Equivalence of sheaf morphisms inherited from @PSh homC@.
 type ShEq ::
@@ -938,19 +945,13 @@ data ShEq jTag homC p q m1 m2 where
     MkShEq ::
         forall {objC} {jTag :: Type} {homC :: objC -> objC -> Type} {p :: Type} {q :: Type}
                {m1 :: Sh jTag homC p q} {m2 :: Sh jTag homC p q}.
-        EqMor (PSh homC) p q (UnSh m1) (UnSh m2) ->
+        EqMor (PSh homC) p q (unSh m1) (unSh m2) ->
         ShEq jTag homC p q m1 m2
 
 type instance CatObj (Sh jTag homC) p = SheafObj jTag homC p
 type instance MorEq (Sh jTag homC) p q m1 m2 = ShEq jTag homC p q m1 m2
 type instance IdMor (Sh jTag homC) p = MkSh PShId
-type instance CompMor (Sh jTag homC) p q r m2 m1 = MkSh (PShComp (UnSh m2) (UnSh m1))
-
-unShSpec ::
-    forall {objC} {jTag :: Type} {homC :: objC -> objC -> Type} {p :: Type} {q :: Type}.
-    foreach (m :: Sh jTag homC p q) ->
-    some (a :: PSh homC p q) | m :~: MkSh a
-unShSpec (MkSh a) = Pair a Refl
+type instance CompMor (Sh jTag homC) p q r m2 m1 = MkSh (PShComp (unSh m2) (unSh m1))
 
 shCompCong ::
     forall {objC} (jTag :: Type) (homC :: objC -> objC -> Type) {p :: Type} {q :: Type} {r :: Type}.
@@ -963,11 +964,7 @@ shCompCong ::
     EqMor (Sh jTag homC) p q f1 f2 ->
     EqMor (Sh jTag homC) p r (CompMor (Sh jTag homC) p q r g1 f1) (CompMor (Sh jTag homC) p q r g2 f2)
 shCompCong g1 g2 f1 f2 (MkEqMor (MkShEq eqG)) (MkEqMor (MkShEq eqF)) =
-    case unShSpec g1 of
-        Pair g1' Refl -> case unShSpec g2 of
-            Pair g2' Refl -> case unShSpec f1 of
-                Pair f1' Refl -> case unShSpec f2 of
-                    Pair f2' Refl -> MkEqMor (MkShEq (compCong g1' g2' f1' f2' eqG eqF))
+    MkEqMor (MkShEq (compCong (unSh g1) (unSh g2) (unSh f1) (unSh f2) eqG eqF))
 
 instance (PropagatesObj homC) => GenCat (Sh jTag homC) where
     idSpec = Reveal (MkSh PShId) Refl
@@ -984,7 +981,7 @@ instance (PropagatesObj homC) => GenCat (Sh jTag homC) where
 data SheafInclF (jTag :: Type) (homC :: objC -> objC -> Type)
 
 type instance FObj (SheafInclF jTag homC) p = p
-type instance FMap (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) p q m = UnSh m
+type instance FMap (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) p q m = unSh m
 type instance FunctorExtra (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) = PropagatesObj homC
 
 instance (PropagatesObj homC) => GenFunctor (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) where
