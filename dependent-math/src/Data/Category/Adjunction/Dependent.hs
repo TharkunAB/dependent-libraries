@@ -52,6 +52,10 @@ module Data.Category.Adjunction.Dependent (
     singNatSpec,
     singNatToKnown,
     NatLECat (..),
+    natLEDom (..),
+    natLECod (..),
+    unNatLE (..),
+    compNatLE (..),
     NatLEDom,
     NatLECod,
     UnNatLE,
@@ -1923,34 +1927,40 @@ singNatToKnown (SSucc sn) = case singNatToKnown sn of
 data NatLECat (m :: Nat) (n :: Nat) = MkNatLECat (SingNat m) (SingNat n) (PreorderMor LE m n)
 
 -- | Project the domain singleton from 'NatLECat'.
-type family NatLEDom (p :: NatLECat m n) :: SingNat m where
-    NatLEDom (MkNatLECat sm _ _) = sm
+natLEDom :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> SingNat m
+natLEDom (MkNatLECat sm _ _) = sm
 
 -- | Project the codomain singleton from 'NatLECat'.
-type family NatLECod (p :: NatLECat m n) :: SingNat n where
-    NatLECod (MkNatLECat _ sn _) = sn
+natLECod :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> SingNat n
+natLECod (MkNatLECat _ sn _) = sn
 
 -- | Project the underlying 'PreorderMor' from 'NatLECat'.
-type family UnNatLE (p :: NatLECat m n) :: PreorderMor LE m n where
-    UnNatLE (MkNatLECat _ _ p) = p
+unNatLE :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> PreorderMor LE m n
+unNatLE (MkNatLECat _ _ p) = p
+
+-- | Compose two 'NatLECat' morphisms.
+compNatLE :: forall {m :: Nat} {n :: Nat} {p :: Nat}. NatLECat n p -> NatLECat m n -> NatLECat m p
+compNatLE (MkNatLECat _ sp g) (MkNatLECat sm _ f) = MkNatLECat sm sp (compPreorder g f)
+
+-- | The type-level name of 'natLEDom'.
+type NatLEDom (p :: NatLECat m n) = natLEDom p
+
+-- | The type-level name of 'natLECod'.
+type NatLECod (p :: NatLECat m n) = natLECod p
+
+-- | The type-level name of 'unNatLE'.
+type UnNatLE (p :: NatLECat m n) = unNatLE p
 
 type instance CatObj NatLECat n = KnownPeano n
 type instance MorEq NatLECat m n p q = ThinEq p q
 type instance IdMor NatLECat n = MkNatLECat (SingNatTy n) (SingNatTy n) PreId
-type instance CompMor NatLECat m n p g f = MkNatLECat (NatLEDom f) (NatLECod g) (compPreorder (UnNatLE g) (UnNatLE f))
-
-natLECompSpec ::
-    forall {m :: Nat} {n :: Nat} {p :: Nat}.
-    foreach (g :: NatLECat n p) ->
-    foreach (f :: NatLECat m n) ->
-    Inspect (CompMor NatLECat m n p g f)
-natLECompSpec (MkNatLECat _ sp g) (MkNatLECat sm _ f) = Reveal (MkNatLECat sm sp (compPreorder g f)) Refl
+type instance CompMor NatLECat m n p g f = compNatLE g f
 
 instance GenCat NatLECat where
     idSpec @n = case peanoSpec @n of
         Reveal nv Refl -> case singNatSpec nv of
             Reveal sn Refl -> Reveal (MkNatLECat sn sn PreId) Refl
-    compSpec = natLECompSpec
+    compSpec g f = Reveal (compNatLE g f) Refl
     eqRefl = MkEqMor MkThinEq
     eqSym (MkEqMor MkThinEq) = MkEqMor MkThinEq
     eqTrans (MkEqMor MkThinEq) (MkEqMor MkThinEq) = MkEqMor MkThinEq
@@ -2020,7 +2030,7 @@ type family PlusPre k p where
     PlusPre k (PreStep mn) = PreStep (PlusLE k mn)
 
 type instance FObj (NatPlusLEF k) n = plus k n
-type instance FMap (NatPlusLEF k) NatLECat NatLECat m n p = MkNatLECat (SingNatTy (plus k m)) (SingNatTy (plus k n)) (PlusPre k (UnNatLE p))
+type instance FMap (NatPlusLEF k) NatLECat NatLECat m n p = MkNatLECat (SingNatTy (plus k m)) (SingNatTy (plus k n)) (PlusPre k (unNatLE p))
 type instance FunctorExtra (NatPlusLEF k) NatLECat NatLECat = KnownPeano k
 
 plusLESpec ::
@@ -2051,7 +2061,7 @@ plusNatLESpec ::
     forall (k :: Nat) {m :: Nat} {n :: Nat}.
     (KnownPeano k, KnownPeano m, KnownPeano n) =>
     foreach (p :: NatLECat m n) ->
-    Inspect (MkNatLECat (SingNatTy (plus k m)) (SingNatTy (plus k n)) (PlusPre k (UnNatLE p)))
+    Inspect (MkNatLECat (SingNatTy (plus k m)) (SingNatTy (plus k n)) (PlusPre k (unNatLE p)))
 plusNatLESpec (MkNatLECat _ _ p) = case peanoSpec @k of
     Reveal kv Refl -> case knownPeanoPlus @k @m of
         Dict -> case knownPeanoPlus @k @n of
@@ -2085,7 +2095,7 @@ type family MinusPre k p where
     MinusPre k (PreStep mn) = PreStep (MinusLE k mn)
 
 type instance FObj (NatMinusLEF k) n = minusNat n k
-type instance FMap (NatMinusLEF k) NatLECat NatLECat m n p = MkNatLECat (SingNatTy (minusNat m k)) (SingNatTy (minusNat n k)) (MinusPre k (UnNatLE p))
+type instance FMap (NatMinusLEF k) NatLECat NatLECat m n p = MkNatLECat (SingNatTy (minusNat m k)) (SingNatTy (minusNat n k)) (MinusPre k (unNatLE p))
 type instance FunctorExtra (NatMinusLEF k) NatLECat NatLECat = KnownPeano k
 
 minusLESuccSpec ::
@@ -2117,7 +2127,7 @@ minusNatLESpec ::
     forall (k :: Nat) {m :: Nat} {n :: Nat}.
     (KnownPeano k, KnownPeano m, KnownPeano n) =>
     foreach (p :: NatLECat m n) ->
-    Inspect (MkNatLECat (SingNatTy (minusNat m k)) (SingNatTy (minusNat n k)) (MinusPre k (UnNatLE p)))
+    Inspect (MkNatLECat (SingNatTy (minusNat m k)) (SingNatTy (minusNat n k)) (MinusPre k (unNatLE p)))
 minusNatLESpec (MkNatLECat _ _ p) = case peanoSpec @k of
     Reveal kv Refl -> case knownPeanoMinus @m @k of
         Dict -> case knownPeanoMinus @n @k of
