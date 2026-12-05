@@ -69,14 +69,10 @@ import Data.Either.Dependent (bimapEither (..), either, sumAssocIso, sumCommIso)
 import Data.Function.Dependent (const, id, (.))
 import Data.Iso.Dependent.Internal (
     prodZeroLFrom (..),
-    prodZeroLTo (..),
     prodZeroRFrom (..),
-    prodZeroRTo (..),
     sumDistribProdFrom (..),
     sumDistribProdTo (..),
-    sumZeroLFrom (..),
     sumZeroLTo (..),
-    sumZeroRFrom (..),
     sumZeroRTo (..),
  )
 import Data.Kind (Type)
@@ -287,47 +283,47 @@ isoCongVec (MkIso f g gf fg) =
         (vecCongRT f g gf)
         (vecCongRT g f fg)
 
-prodZeroLFromTo :: forall a. foreach (p :: (Void, a)) -> prodZeroLFrom (prodZeroLTo p) :~: p
+prodZeroLFromTo :: forall a. foreach (p :: (Void, a)) -> prodZeroLFrom (fst p) :~: p
 prodZeroLFromTo (v, _) = case v of {}
 
-prodZeroLToFrom :: forall a. foreach (v :: Void) -> prodZeroLTo (prodZeroLFrom @a v) :~: v
+prodZeroLToFrom :: forall a. foreach (v :: Void) -> fst (prodZeroLFrom @a v) :~: v
 prodZeroLToFrom v = case v of {}
 
 -- | Left zero of product types: @(Void, a)@ is isomorphic to 'Void'.
 prodZeroLIso :: forall a. Iso (Void, a) Void
-prodZeroLIso = MkIso prodZeroLTo prodZeroLFrom prodZeroLFromTo (prodZeroLToFrom @a)
+prodZeroLIso = MkIso fst prodZeroLFrom prodZeroLFromTo (prodZeroLToFrom @a)
 
-prodZeroRFromTo :: forall a. foreach (p :: (a, Void)) -> prodZeroRFrom (prodZeroRTo p) :~: p
+prodZeroRFromTo :: forall a. foreach (p :: (a, Void)) -> prodZeroRFrom (snd p) :~: p
 prodZeroRFromTo (_, v) = case v of {}
 
-prodZeroRToFrom :: forall a. foreach (v :: Void) -> prodZeroRTo (prodZeroRFrom @a v) :~: v
+prodZeroRToFrom :: forall a. foreach (v :: Void) -> snd (prodZeroRFrom @a v) :~: v
 prodZeroRToFrom v = case v of {}
 
 -- | Right zero of product types: @(a, Void)@ is isomorphic to 'Void'.
 prodZeroRIso :: forall a. Iso (a, Void) Void
-prodZeroRIso = MkIso prodZeroRTo prodZeroRFrom prodZeroRFromTo (prodZeroRToFrom @a)
+prodZeroRIso = MkIso snd prodZeroRFrom prodZeroRFromTo (prodZeroRToFrom @a)
 
-sumZeroLFromTo :: forall a. foreach (e :: Either Void a) -> sumZeroLFrom (sumZeroLTo e) :~: e
+sumZeroLFromTo :: forall a. foreach (e :: Either Void a) -> Right (sumZeroLTo e) :~: e
 sumZeroLFromTo (Left v) = case v of {}
 sumZeroLFromTo (Right _) = Refl
 
-sumZeroLToFrom :: forall a. foreach (x :: a) -> sumZeroLTo (sumZeroLFrom x) :~: x
+sumZeroLToFrom :: forall a. foreach (x :: a) -> sumZeroLTo (Right x) :~: x
 sumZeroLToFrom _ = Refl
 
 -- | Left identity of sum types: @Either Void a@ is isomorphic to @a@.
 sumZeroLIso :: forall a. Iso (Either Void a) a
-sumZeroLIso = MkIso sumZeroLTo sumZeroLFrom sumZeroLFromTo sumZeroLToFrom
+sumZeroLIso = MkIso sumZeroLTo Right sumZeroLFromTo sumZeroLToFrom
 
-sumZeroRFromTo :: forall a. foreach (e :: Either a Void) -> sumZeroRFrom (sumZeroRTo e) :~: e
+sumZeroRFromTo :: forall a. foreach (e :: Either a Void) -> Left (sumZeroRTo e) :~: e
 sumZeroRFromTo (Left _) = Refl
 sumZeroRFromTo (Right v) = case v of {}
 
-sumZeroRToFrom :: forall a. foreach (x :: a) -> sumZeroRTo (sumZeroRFrom x) :~: x
+sumZeroRToFrom :: forall a. foreach (x :: a) -> sumZeroRTo (Left x) :~: x
 sumZeroRToFrom _ = Refl
 
 -- | Right identity of sum types: @Either a Void@ is isomorphic to @a@.
 sumZeroRIso :: forall a. Iso (Either a Void) a
-sumZeroRIso = MkIso sumZeroRTo sumZeroRFrom sumZeroRFromTo sumZeroRToFrom
+sumZeroRIso = MkIso sumZeroRTo Left sumZeroRFromTo sumZeroRToFrom
 
 sumDistribProdRT ::
     forall a b c.
