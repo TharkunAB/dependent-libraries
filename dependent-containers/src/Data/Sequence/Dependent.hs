@@ -52,7 +52,7 @@ import Data.Nat.Dependent.Properties (plusAssoc, plusComm, plusSucc, plusZero)
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent (cong, sym, trans, (:~:) (Refl))
-import Data.Vec.Dependent (Vec (..))
+import Data.Vec.Dependent (Vec (..), toListVec)
 import Prelude (Either (..))
 
 {- Note [Size-indexed 2-3 finger trees]
@@ -837,12 +837,14 @@ mapSeq f s = mapFT (\(MkElem x) -> MkElem (f x)) s
 
 -- | Convert a sequence to a length-indexed vector 'Vec a n'.
 toVecSeq :: forall {n :: Nat} {a}. Seq n a -> Vec a n
-toVecSeq s = case viewLSeq s of
-    SeqEmptyL -> VNil
-    SeqConsL x rest -> VCons x (toVecSeq rest)
+toVecSeq s = case measure s of
+    Pair n Refl -> go n s
+  where
+    go :: forall {b}. foreach (k :: Nat) -> Seq k b -> Vec b k
+    go Zero _ = VNil
+    go (Succ k) t = case viewLSeq t of
+        SeqConsL x rest -> VCons x (go k rest)
 
 -- | Convert a sequence to an ordinary list in left-to-right order.
 toListSeq :: forall {n :: Nat} {a}. Seq n a -> [a]
-toListSeq s = case viewLSeq s of
-    SeqEmptyL -> []
-    SeqConsL x rest -> x : toListSeq rest
+toListSeq s = toListVec (toVecSeq s)
