@@ -36,6 +36,7 @@ module Data.Category.Functor.Dependent (
     haskToHaskCat,
     haskCatToHask,
     OpCat (..),
+    unOpCat (..),
     UnOpCat,
     unOpCatSpec,
     OpCatEq (..),
@@ -606,11 +607,14 @@ instance PropagatesObj (PreorderMor LE) where
 -- | Opposite category reversing morphism direction for 'GenCat'.
 data OpCat (hom :: obj -> obj -> Type) (a :: obj) (b :: obj) = MkOpCat (hom b a)
 
--- | Type-level projection of the underlying morphism inside 'OpCat'.
-type family UnOpCat (f :: OpCat hom a b) :: hom b a where
-    UnOpCat (MkOpCat f) = f
+-- | Unwrap an 'OpCat' morphism to the underlying morphism.
+unOpCat :: forall {obj} {hom :: obj -> obj -> Type} {a :: obj} {b :: obj}. OpCat hom a b -> hom b a
+unOpCat (MkOpCat f) = f
 
--- | Morphism equivalence lifted to 'OpCat' using 'UnOpCat'.
+-- | 'unOpCat' in a type. Use 'unOpCat'.
+type UnOpCat (f :: OpCat hom a b) = unOpCat f
+
+-- | Morphism equivalence lifted to 'OpCat' using 'unOpCat'.
 type OpCatEq ::
     forall {obj}.
     forall (hom :: obj -> obj -> Type) ->
@@ -620,13 +624,13 @@ type OpCatEq ::
 data OpCatEq hom a b f g where
     MkOpCatEq ::
         forall {obj} {hom :: obj -> obj -> Type} {a :: obj} {b :: obj} {f :: OpCat hom a b} {g :: OpCat hom a b}.
-        EqMor hom b a (UnOpCat f) (UnOpCat g) ->
+        EqMor hom b a (unOpCat f) (unOpCat g) ->
         OpCatEq hom a b f g
 
 type instance CatObj (OpCat hom) a = CatObj hom a
 type instance MorEq (OpCat hom) a b f g = OpCatEq hom a b f g
 type instance IdMor (OpCat hom) a = MkOpCat (IdMor hom a)
-type instance CompMor (OpCat hom) a b c g f = MkOpCat (CompMor hom c b a (UnOpCat f) (UnOpCat g))
+type instance CompMor (OpCat hom) a b c g f = MkOpCat (CompMor hom c b a (unOpCat f) (unOpCat g))
 
 -- | Unwrap an 'OpCat' morphism into the underlying morphism paired with an equality witness.
 unOpCatSpec ::
@@ -646,11 +650,7 @@ opCatCompCong ::
     EqMor (OpCat hom) a b f1 f2 ->
     EqMor (OpCat hom) a c (CompMor (OpCat hom) a b c g1 f1) (CompMor (OpCat hom) a b c g2 f2)
 opCatCompCong g1 g2 f1 f2 (MkEqMor (MkOpCatEq eqG)) (MkEqMor (MkOpCatEq eqF)) =
-    case unOpCatSpec g1 of
-        Pair g1' Refl -> case unOpCatSpec g2 of
-            Pair g2' Refl -> case unOpCatSpec f1 of
-                Pair f1' Refl -> case unOpCatSpec f2 of
-                    Pair f2' Refl -> MkEqMor (MkOpCatEq (compCong f1' f2' g1' g2' eqF eqG))
+    MkEqMor (MkOpCatEq (compCong (unOpCat f1) (unOpCat f2) (unOpCat g1) (unOpCat g2) eqF eqG))
 
 instance (GenCat hom) => GenCat (OpCat hom) where
     idSpec = case idSpec @_ @hom of
@@ -969,7 +969,7 @@ instance
 data OpF (f :: Type)
 
 type instance FObj (OpF f) a = FObj f a
-type instance FMap (OpF f) (OpCat homC) (OpCat homD) a b m = MkOpCat (FMap f homC homD b a (UnOpCat m))
+type instance FMap (OpF f) (OpCat homC) (OpCat homD) a b m = MkOpCat (FMap f homC homD b a (unOpCat m))
 type instance FunctorExtra (OpF f) (OpCat homC) (OpCat homD) = GenFunctor f homC homD
 
 opFMapCong ::
@@ -978,11 +978,9 @@ opFMapCong ::
     foreach (m1 :: OpCat homC a b) ->
     foreach (m2 :: OpCat homC a b) ->
     EqMor (OpCat homC) a b m1 m2 ->
-    EqMor (OpCat homD) (FObj f a) (FObj f b) (MkOpCat (FMap f homC homD b a (UnOpCat m1))) (MkOpCat (FMap f homC homD b a (UnOpCat m2)))
+    EqMor (OpCat homD) (FObj f a) (FObj f b) (MkOpCat (FMap f homC homD b a (unOpCat m1))) (MkOpCat (FMap f homC homD b a (unOpCat m2)))
 opFMapCong m1 m2 (MkEqMor (MkOpCatEq eqM)) =
-    case unOpCatSpec m1 of
-        Pair u1 Refl -> case unOpCatSpec m2 of
-            Pair u2 Refl -> MkEqMor (MkOpCatEq (fMapCong @_ @_ @f @homC @homD u1 u2 eqM))
+    MkEqMor (MkOpCatEq (fMapCong @_ @_ @f @homC @homD (unOpCat m1) (unOpCat m2) eqM))
 
 instance (GenFunctor f homC homD) => GenFunctor (OpF f) (OpCat homC) (OpCat homD) where
     fExtraDict = Dict

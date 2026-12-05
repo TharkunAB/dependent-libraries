@@ -97,11 +97,10 @@ import Data.Category.Functor.Dependent (
     OpCat (..),
     OpCatEq (..),
     PropagatesObj (..),
-    UnOpCat,
     compCongL,
     compCongR,
     fullFaithfulReflectsIso,
-    unOpCatSpec,
+    unOpCat (..),
     (~==),
  )
 import Data.Kind (Constraint, Type)
@@ -804,13 +803,13 @@ instance GenFunctor (SetoidExpF d) SetoidHom SetoidHom where
 data YonedaObj (homC :: objC -> objC -> Type) (c :: objC)
 
 type instance FObj (YonedaObj homC c) a = HomSetoid homC a c
-type instance FMap (YonedaObj homC c) (OpCat homC) SetoidHom a b m = SetoidPreComp (UnOpCat m)
+type instance FMap (YonedaObj homC c) (OpCat homC) SetoidHom a b m = SetoidPreComp (unOpCat m)
 type instance FunctorExtra (YonedaObj homC c) (OpCat homC) SetoidHom = (PropagatesObj homC, CatObj homC c)
 
 yonedaObjMapSpec ::
     forall {objC} (homC :: objC -> objC -> Type) (c :: objC) {a :: objC} {b :: objC}.
     foreach (m :: OpCat homC a b) ->
-    Inspect (SetoidPreComp (UnOpCat m) :: SetoidHom (HomSetoid homC a c) (HomSetoid homC b c))
+    Inspect (SetoidPreComp (unOpCat m) :: SetoidHom (HomSetoid homC a c) (HomSetoid homC b c))
 yonedaObjMapSpec (MkOpCat f) = Reveal (SetoidPreComp f) Refl
 
 yonedaObjMapCong ::
@@ -819,12 +818,9 @@ yonedaObjMapCong ::
     foreach (m1 :: OpCat homC a b) ->
     foreach (m2 :: OpCat homC a b) ->
     EqMor (OpCat homC) a b m1 m2 ->
-    EqMor SetoidHom (HomSetoid homC a c) (HomSetoid homC b c) (SetoidPreComp (UnOpCat m1)) (SetoidPreComp (UnOpCat m2))
+    EqMor SetoidHom (HomSetoid homC a c) (HomSetoid homC b c) (SetoidPreComp (unOpCat m1)) (SetoidPreComp (unOpCat m2))
 yonedaObjMapCong m1 m2 (MkEqMor (MkOpCatEq eqM)) =
-    case unOpCatSpec m1 of
-        Pair f1 Refl -> case unOpCatSpec m2 of
-            Pair f2 Refl ->
-                MkEqMor (MkSetoidHomEq (\h -> MkEqS (compCongR h f1 f2 eqM)))
+    MkEqMor (MkSetoidHomEq (\h -> MkEqS (compCongR h (unOpCat m1) (unOpCat m2) eqM)))
 
 yonedaObjMapId ::
     forall {objC} (homC :: objC -> objC -> Type) (c :: objC) (a :: objC).
@@ -841,8 +837,8 @@ yonedaObjMapComp ::
         SetoidHom
         (HomSetoid homC a c)
         (HomSetoid homC d c)
-        (SetoidPreComp (UnOpCat (CompMor (OpCat homC) a b d m2 m1)))
-        (SetoidComp (SetoidPreComp (UnOpCat m2)) (SetoidPreComp (UnOpCat m1)))
+        (SetoidPreComp (unOpCat (CompMor (OpCat homC) a b d m2 m1)))
+        (SetoidComp (SetoidPreComp (unOpCat m2)) (SetoidPreComp (unOpCat m1)))
 yonedaObjMapComp (MkOpCat f2) (MkOpCat f1) =
     MkEqMor (MkSetoidHomEq (\h -> MkEqS (eqSym (compAssocE h f1 f2))))
 
@@ -870,8 +866,8 @@ postCompNat ::
         SetoidHom
         (HomSetoid homC a c)
         (HomSetoid homC b d)
-        (SetoidComp (SetoidPostComp g) (SetoidPreComp (UnOpCat m)))
-        (SetoidComp (SetoidPreComp (UnOpCat m)) (SetoidPostComp g))
+        (SetoidComp (SetoidPostComp g) (SetoidPreComp (unOpCat m)))
+        (SetoidComp (SetoidPreComp (unOpCat m)) (SetoidPostComp g))
 postCompNat g (MkOpCat f) =
     MkEqMor (MkSetoidHomEq (\h -> MkEqS (eqSym (compAssocE g h f))))
 
@@ -1119,7 +1115,7 @@ pshNatYonedaFrom ::
     foreach (h :: homC a c) ->
     EqS
         (FObj f b)
-        (ApplySH (FMap f (OpCat homC) SetoidHom c b (MkOpCat (CompMor homC b a c h (UnOpCat k)))) x)
+        (ApplySH (FMap f (OpCat homC) SetoidHom c b (MkOpCat (CompMor homC b a c h (unOpCat k)))) x)
         (ApplySH (FMap f (OpCat homC) SetoidHom a b k) (ApplySH (FMap f (OpCat homC) SetoidHom c a (MkOpCat h)) x))
 pshNatYonedaFrom Dict Dict x (MkOpCat u) h =
     case fMapComp @_ @_ @f @(OpCat homC) @SetoidHom (MkOpCat u) (MkOpCat h) of
