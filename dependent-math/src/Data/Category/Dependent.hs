@@ -533,7 +533,7 @@ certifiedToIsFunctor :: forall f. CertifiedFunctor f -> IsFunctor f
 certifiedToIsFunctor cf@(MkCertifiedFunctor _ lawId lawComp) =
     MkIsFunctor
         (certifiedFmap cf)
-        (\ @a -> lawId @a)
+        lawId
         (\ @a @b @c @g @h -> lawComp @a @b @c @g @h)
 
 type instance FmapOp IdentityF a b h x = mapIdentityF h x
@@ -714,7 +714,7 @@ type instance NtOp IdNT f f a x = x
 
 -- | Identity natural transformation for any endofunctor @f@.
 idNatTrans :: forall f. IsNatTrans IdNT f f
-idNatTrans = MkIsNatTrans id (\ @_ @_ @_ _ -> Refl)
+idNatTrans = MkIsNatTrans id (\_ -> Refl)
 
 -- | Vertical composition tag for natural transformations @t2 :: g ~> k@ and @t1 :: f ~> g@.
 data VCompNT (t2 :: Type) (t1 :: Type) (g :: Type -> Type)
@@ -749,7 +749,7 @@ maybeToListNat (Just _) = Refl
 
 -- | Verified natural transformation 'maybeToList' from 'Maybe' to '[]'.
 maybeToListNT :: IsNatTrans MaybeToListNT Maybe []
-maybeToListNT = MkIsNatTrans maybeToList (\ @a @b @h -> maybeToListNat @a @b @h)
+maybeToListNT = MkIsNatTrans maybeToList maybeToListNat
 
 -- | Tag for the natural transformation 'listToMaybe'.
 data ListToMaybeNT
@@ -765,7 +765,7 @@ listToMaybeNat (_ : _) = Refl
 
 -- | Verified natural transformation 'listToMaybe' from '[]' to 'Maybe'.
 listToMaybeNT :: IsNatTrans ListToMaybeNT [] Maybe
-listToMaybeNT = MkIsNatTrans listToMaybe (\ @a @b @h -> listToMaybeNat @a @b @h)
+listToMaybeNT = MkIsNatTrans listToMaybe listToMaybeNat
 
 -- | Tag for the natural transformation 'reverseShunt'.
 data ReverseShuntNT
@@ -788,7 +788,7 @@ reverseShuntNat xs = mapShunt @a @b @h xs []
 
 -- | Verified natural transformation 'reverseShunt' from '[]' to '[]'.
 reverseShuntNT :: IsNatTrans ReverseShuntNT [] []
-reverseShuntNT = MkIsNatTrans reverseShunt (\ @a @b @h -> reverseShuntNat @a @b @h)
+reverseShuntNT = MkIsNatTrans reverseShunt reverseShuntNat
 
 -- | Tag for the natural transformation 'toListVec'.
 data ToListVecNT
