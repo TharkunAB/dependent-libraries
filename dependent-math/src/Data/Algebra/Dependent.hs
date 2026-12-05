@@ -69,6 +69,7 @@ module Data.Algebra.Dependent (
     -- * Generic theorems
     monoidUnitUnique,
     commSwapMiddle,
+    foldrAppend,
     foldrOpAppend,
 ) where
 
@@ -89,7 +90,7 @@ import Data.Bool.Dependent (
  )
 import Data.Function.Dependent (id (..), (.))
 import Data.Kind (Type)
-import Data.List.Dependent (size (..), (++) (..))
+import Data.List.Dependent (foldr (..), size (..), (++) (..))
 import Data.List.Dependent.Properties (appendAssoc, appendNilR, lengthAppend)
 import Data.List.NonEmpty.Dependent (NonEmpty, appendAssocNE, appendNE (..))
 import Data.Nat.Dependent (Nat (..), mul (..), plus (..))
@@ -515,6 +516,21 @@ commSwapMiddle evalOp assoc comm x y z w =
                             )
 
 -- | Folding a monoid over @xs ++ ys@ combines the folds of @xs@ and @ys@.
+foldrAppend ::
+    forall {a}.
+    foreach (op :: a -> a -> a) ->
+    foreach (e :: a) ->
+    IsMonoid op e ->
+    foreach (xs :: [a]) ->
+    foreach (ys :: [a]) ->
+    foldr op e (xs ++ ys) :~: op (foldr op e xs) (foldr op e ys)
+foldrAppend op e (MkIsMonoid _ idL _) [] ys = sym (idL (foldr op e ys))
+foldrAppend op e m@(MkIsMonoid (MkIsSemigroup assoc) _ _) (x : xs) ys =
+    trans
+        (cong (op x) (foldrAppend op e m xs ys))
+        (sym (assoc x (foldr op e xs) (foldr op e ys)))
+
+-- | 'foldrAppend' stated with 'foldrOp'.
 foldrOpAppend ::
     forall {a}.
     foreach (op :: a -> a -> a) ->
@@ -523,8 +539,4 @@ foldrOpAppend ::
     foreach (xs :: [a]) ->
     foreach (ys :: [a]) ->
     foldrOp op e (xs ++ ys) :~: op (foldrOp op e xs) (foldrOp op e ys)
-foldrOpAppend op e (MkIsMonoid _ idL _) [] ys = sym (idL (foldrOp op e ys))
-foldrOpAppend op e m@(MkIsMonoid (MkIsSemigroup assoc) _ _) (x : xs) ys =
-    trans
-        (cong (op x) (foldrOpAppend op e m xs ys))
-        (sym (assoc x (foldrOp op e xs) (foldrOp op e ys)))
+foldrOpAppend = foldrAppend
