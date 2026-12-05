@@ -58,14 +58,8 @@ sumDistribProdTo :: forall a b c. Either (a, b) c -> (Either a c, Either b c)
 sumDistribProdTo (Left (x, y)) = (Left x, Left y)
 sumDistribProdTo (Right z) = (Right z, Right z)
 
-sumDistribProdLeft :: forall a b c. a -> Either b c -> Either (a, b) c
-sumDistribProdLeft x (Left y) = Left (x, y)
-sumDistribProdLeft _ (Right z) = Right z
-
-sumDistribProdStep :: forall a b c. Either a c -> Either b c -> Either (a, b) c
-sumDistribProdStep (Left x) r = sumDistribProdLeft x r
-sumDistribProdStep (Right z) _ = Right z
-
 -- | Left inverse of 'sumDistribProdTo'.
 sumDistribProdFrom :: forall a b c. (Either a c, Either b c) -> Either (a, b) c
-sumDistribProdFrom (l, r) = sumDistribProdStep l r
+sumDistribProdFrom (Left x, Left y) = Left (x, y)
+sumDistribProdFrom (Left _, Right z) = Right z
+sumDistribProdFrom (Right z, _) = Right z
