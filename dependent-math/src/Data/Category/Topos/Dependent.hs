@@ -152,13 +152,18 @@ import Data.Category.Limits.Dependent (
     ProductMediator (..),
     Pullback (..),
     PullbackMediator (..),
+    SetoidFstTag,
+    SetoidSndTag,
     Terminal (..),
     TerminalMor (..),
     productEq,
     pullbackEq,
     pullbackPasting,
     setoidEqualizer,
+    setoidFanOp,
+    setoidFstOp,
     setoidProduct,
+    setoidSndOp,
     setoidTerminal,
  )
 import Data.Category.Yoneda.Dependent (
@@ -762,41 +767,6 @@ instance (IsSetoid a, IsSetoid b) => IsSetoid (ExpObjSetoid a b) where
     sTrans (MkEqS (MkExpElemEq eq1)) (MkEqS (MkExpElemEq eq2)) =
         MkEqS (MkExpElemEq (\y -> sTrans @b (eq1 y) (eq2 y)))
 
--- Local transparent product operations so ApplySH reduces definitionally to FstP / SndP.
-data ToposFstTag
-data ToposSndTag
-data ToposFanTag (x :: Type) (a :: Type) (b :: Type) (h1 :: SetoidHom x a) (h2 :: SetoidHom x b)
-
-type instance ApplySetoidTag ToposFstTag (ProdSetoid a b) a p = FstP p
-type instance ApplySetoidTag ToposSndTag (ProdSetoid a b) b p = SndP p
-type instance ApplySetoidTag (ToposFanTag x a b h1 h2) x (ProdSetoid a b) z = '(ApplySH h1 z, ApplySH h2 z)
-
-toposFstEval :: forall {a :: Type} {b :: Type}. foreach (p :: (a, b)) -> Inspect (FstP p)
-toposFstEval (x, _) = Reveal x Refl
-
-toposSndEval :: forall {a :: Type} {b :: Type}. foreach (p :: (a, b)) -> Inspect (SndP p)
-toposSndEval (_, y) = Reveal y Refl
-
-toposFstOp :: forall (a :: Type) (b :: Type). (IsSetoid a, IsSetoid b) => SetoidOp ToposFstTag (ProdSetoid a b) a
-toposFstOp = MkSetoidOp toposFstEval (\_ _ (MkEqS (MkProdSetoidEq ex _)) -> ex)
-
-toposSndOp :: forall (a :: Type) (b :: Type). (IsSetoid a, IsSetoid b) => SetoidOp ToposSndTag (ProdSetoid a b) b
-toposSndOp = MkSetoidOp toposSndEval (\_ _ (MkEqS (MkProdSetoidEq _ ey)) -> ey)
-
-toposFanOp ::
-    forall (x :: Type) (a :: Type) (b :: Type).
-    (IsSetoid x, IsSetoid a, IsSetoid b) =>
-    foreach (h1 :: SetoidHom x a) ->
-    foreach (h2 :: SetoidHom x b) ->
-    SetoidOp (ToposFanTag x a b h1 h2) x (ProdSetoid a b)
-toposFanOp h1 h2 =
-    MkSetoidOp
-        ( \z -> case applySHSpec h1 z of
-            Reveal x1 Refl -> case applySHSpec h2 z of
-                Reveal x2 Refl -> revealPair x1 x2
-        )
-        (\z1 z2 eqZ -> MkEqS (MkProdSetoidEq (respectsSH h1 z1 z2 eqZ) (respectsSH h2 z1 z2 eqZ)))
-
 data PairView (u :: Type) (v :: Type) (p :: (u, v)) where
     MkPairView ::
         forall {u :: Type} {v :: Type} {p :: (u, v)} (x :: u) (y :: v).
@@ -815,8 +785,8 @@ pairView (x, y) = MkPairView (Reveal x Refl) (Reveal y Refl) Refl Refl Refl
 
 mkTransparentProd ::
     forall (a :: Type) (b :: Type)
-           (fOp :: SetoidOp ToposFstTag (ProdSetoid a b) a)
-           (sOp :: SetoidOp ToposSndTag (ProdSetoid a b) b).
+           (fOp :: SetoidOp SetoidFstTag (ProdSetoid a b) a)
+           (sOp :: SetoidOp SetoidSndTag (ProdSetoid a b) b).
     (IsSetoid a, IsSetoid b) =>
     foreach (p1 :: SetoidHom (ProdSetoid a b) a) ->
     (p1 :~: SetoidBase fOp) ->
@@ -829,7 +799,7 @@ mkTransparentProd p1 Refl p2 Refl =
         (Reveal p2 Refl)
         ( \ @x h1 h2 ->
             withSetoidOp
-                (toposFanOp @x @a @b h1 h2)
+                (setoidFanOp @x @a @b h1 h2)
                 ( \u Refl ->
                     MkProductMediator
                         (Reveal u Refl)
@@ -901,8 +871,8 @@ expCurryOp h ih =
 setoidExpBeta ::
     forall {a :: Type} {b :: Type} {x :: Type} {q :: Type}
            {evOp :: SetoidOp (ExpEvalTag a b) (ProdSetoid (ExpObjSetoid a b) a) b}
-           {fOp :: SetoidOp ToposFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
-           {sOp :: SetoidOp ToposSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
+           {fOp :: SetoidOp SetoidFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
+           {sOp :: SetoidOp SetoidSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
            {h :: SetoidHom q b} {toQ :: SetoidHom (ProdSetoid x a) q} {ih :: Inspect (SetoidComp h toQ)}
            {lamOp :: SetoidOp (ExpCurryTag a b x (SetoidComp h toQ) ih) x (ExpObjSetoid a b)}.
     (IsSetoid a, IsSetoid b, IsSetoid x, IsSetoid q) =>
@@ -957,10 +927,10 @@ setoidExpBeta mq1 mq2 toQM Refl hM Refl lamProd (MkEqMor (MkSetoidHomEq eqLP1)) 
 setoidExpEta ::
     forall {a :: Type} {b :: Type} {x :: Type} {q :: Type}
            {evOp :: SetoidOp (ExpEvalTag a b) (ProdSetoid (ExpObjSetoid a b) a) b}
-           {fOp :: SetoidOp ToposFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
-           {sOp :: SetoidOp ToposSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
-           {xfOp :: SetoidOp ToposFstTag (ProdSetoid x a) x}
-           {xsOp :: SetoidOp ToposSndTag (ProdSetoid x a) a}
+           {fOp :: SetoidOp SetoidFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
+           {sOp :: SetoidOp SetoidSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
+           {xfOp :: SetoidOp SetoidFstTag (ProdSetoid x a) x}
+           {xsOp :: SetoidOp SetoidSndTag (ProdSetoid x a) a}
            {h :: SetoidHom q b} {toQ :: SetoidHom (ProdSetoid x a) q} {ih :: Inspect (SetoidComp h toQ)}
            {lamOp :: SetoidOp (ExpCurryTag a b x (SetoidComp h toQ) ih) x (ExpObjSetoid a b)}.
     (IsSetoid a, IsSetoid b, IsSetoid x, IsSetoid q) =>
@@ -1010,10 +980,10 @@ setoidExpEta mq1 mq2 toQM Refl _ Refl v vProd (MkEqMor (MkSetoidHomEq eqTo1)) (M
 
 setoidExpRunCurry ::
     forall {a :: Type} {b :: Type} {x :: Type} {q :: Type}
-           {fOp :: SetoidOp ToposFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
-           {sOp :: SetoidOp ToposSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
-           {xfOp :: SetoidOp ToposFstTag (ProdSetoid x a) x}
-           {xsOp :: SetoidOp ToposSndTag (ProdSetoid x a) a}
+           {fOp :: SetoidOp SetoidFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
+           {sOp :: SetoidOp SetoidSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
+           {xfOp :: SetoidOp SetoidFstTag (ProdSetoid x a) x}
+           {xsOp :: SetoidOp SetoidSndTag (ProdSetoid x a) a}
            {evOp :: SetoidOp (ExpEvalTag a b) (ProdSetoid (ExpObjSetoid a b) a) b}.
     (IsSetoid a, IsSetoid b, IsSetoid x, IsSetoid q) =>
     ( forall (u :: Type).
@@ -1055,8 +1025,8 @@ setoidExpRunCurry prodEAUniv mq1 mq2 toQ h h' Refl ih' eqToQ1 eqToQ2 eqRound =
 setoidExpMed ::
     forall {a :: Type} {b :: Type} {x :: Type} {q :: Type}
            {q1 :: SetoidHom q x} {q2 :: SetoidHom q a}
-           {fOp :: SetoidOp ToposFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
-           {sOp :: SetoidOp ToposSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
+           {fOp :: SetoidOp SetoidFstTag (ProdSetoid (ExpObjSetoid a b) a) (ExpObjSetoid a b)}
+           {sOp :: SetoidOp SetoidSndTag (ProdSetoid (ExpObjSetoid a b) a) a}
            {evOp :: SetoidOp (ExpEvalTag a b) (ProdSetoid (ExpObjSetoid a b) a) b}.
     (IsSetoid a, IsSetoid b) =>
     BinProduct SetoidHom (ExpObjSetoid a b) a (ProdSetoid (ExpObjSetoid a b) a) (SetoidBase fOp) (SetoidBase sOp) ->
@@ -1065,10 +1035,10 @@ setoidExpMed ::
     ExpMediator SetoidHom a b (ExpObjSetoid a b) (ProdSetoid (ExpObjSetoid a b) a) (SetoidBase fOp) (SetoidBase sOp) (SetoidBase evOp) x q q1 q2 h
 setoidExpMed (MkBinProduct _ _ prodEAUniv) prodXA@(MkBinProduct (Reveal mq1 Refl) (Reveal mq2 Refl) prodXAUniv) h =
     withSetoidOp
-        (toposFstOp @x @a)
+        (setoidFstOp @x @a)
         ( \ @xfOp sfst Refl ->
             withSetoidOp
-                (toposSndOp @x @a)
+                (setoidSndOp @x @a)
                 ( \ @xsOp ssnd Refl ->
                     case mkTransparentProd @x @a @xfOp @xsOp sfst Refl ssnd Refl of
                         MkBinProduct _ _ prodStdUniv ->
@@ -1115,10 +1085,10 @@ setoidExponential ::
     SomeExponential SetoidHom a b
 setoidExponential =
     withSetoidOp
-        (toposFstOp @(ExpObjSetoid a b) @a)
+        (setoidFstOp @(ExpObjSetoid a b) @a)
         ( \ @fOp mpi1 Refl ->
             withSetoidOp
-                (toposSndOp @(ExpObjSetoid a b) @a)
+                (setoidSndOp @(ExpObjSetoid a b) @a)
                 ( \ @sOp mpi2 Refl ->
                     let prodEA = mkTransparentProd @(ExpObjSetoid a b) @a @fOp @sOp mpi1 Refl mpi2 Refl
                      in withSetoidOp

@@ -98,6 +98,12 @@ module Data.Category.Limits.Dependent (
 
     -- * Concrete verified finite limits in SetoidHom
     setoidTerminal,
+    SetoidFstTag,
+    SetoidSndTag,
+    SetoidFanTag,
+    setoidFstOp,
+    setoidSndOp,
+    setoidFanOp,
     BinProductAt (..),
     setoidProduct,
     EqElemS (..),
