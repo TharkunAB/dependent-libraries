@@ -87,7 +87,7 @@ import Data.Decision (Dec (..), DecEq (..), Not, absurd)
 import Data.Maybe.Dependent (fmapMaybe (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Nat.Dependent.Properties (congSucc, plusSucc)
-import Data.Type.Equality.Dependent (Inspect (..), cong, cong2, sym, trans, (:~:) (Refl))
+import Data.Type.Equality.Dependent (cong, cong2, sym, trans, (:~:) (Refl))
 import Prelude (Bool (..), Eq, Maybe (..), Show)
 
 {- | Canonical positive binary natural numbers in LSB-first representation:
@@ -681,8 +681,7 @@ lookupNatEmpty ::
     forall v.
     foreach (n :: Nat) ->
     lookupNat n (MkNatMap Nothing PEmpty :: NatMap v) :~: Nothing
-lookupNatEmpty n = case Reveal (natToBin n) Refl of
-    Reveal b Refl -> lookupBinEmpty @v b
+lookupNatEmpty n = lookupBinEmpty @v (natToBin n)
 
 -- | Looking up a 'Nat' key immediately after inserting it returns the inserted value.
 lookupNatInsertSame ::
@@ -691,8 +690,7 @@ lookupNatInsertSame ::
     foreach (val :: v) ->
     foreach (m :: NatMap v) ->
     lookupNat n (insertNat n val m) :~: Just val
-lookupNatInsertSame n val m = case Reveal (natToBin n) Refl of
-    Reveal b Refl -> lookupBinInsertSame b val m
+lookupNatInsertSame n val m = lookupBinInsertSame (natToBin n) val m
 
 -- | Inserting a distinct 'Nat' key leaves lookups for @q@ unchanged.
 lookupNatInsertOther ::
@@ -703,10 +701,8 @@ lookupNatInsertOther ::
     foreach (val :: v) ->
     foreach (m :: NatMap v) ->
     lookupNat q (insertNat n val m) :~: lookupNat q m
-lookupNatInsertOther q n neq val m = case Reveal (natToBin q) Refl of
-    Reveal bq Refl -> case Reveal (natToBin n) Refl of
-        Reveal bn Refl ->
-            lookupBinInsertOther bq bn (\beq -> neq (natToBinInj q n beq)) val m
+lookupNatInsertOther q n neq val m=
+    lookupBinInsertOther (natToBin q) (natToBin n) (\beq -> neq (natToBinInj q n beq)) val m
 
 -- | Looking up a 'Nat' key immediately after deleting it returns 'Nothing'.
 lookupNatDeleteSame ::
@@ -714,8 +710,7 @@ lookupNatDeleteSame ::
     foreach (n :: Nat) ->
     foreach (m :: NatMap v) ->
     lookupNat n (deleteNat n m) :~: Nothing
-lookupNatDeleteSame n m = case Reveal (natToBin n) Refl of
-    Reveal b Refl -> lookupBinDeleteSame b m
+lookupNatDeleteSame n m = lookupBinDeleteSame (natToBin n) m
 
 -- | Deleting a distinct 'Nat' key leaves lookups for @q@ unchanged.
 lookupNatDeleteOther ::
@@ -725,10 +720,8 @@ lookupNatDeleteOther ::
     Not (q :~: n) ->
     foreach (m :: NatMap v) ->
     lookupNat q (deleteNat n m) :~: lookupNat q m
-lookupNatDeleteOther q n neq m = case Reveal (natToBin q) Refl of
-    Reveal bq Refl -> case Reveal (natToBin n) Refl of
-        Reveal bn Refl ->
-            lookupBinDeleteOther bq bn (\beq -> neq (natToBinInj q n beq)) m
+lookupNatDeleteOther q n neq m=
+    lookupBinDeleteOther (natToBin q) (natToBin n) (\beq -> neq (natToBinInj q n beq)) m
 
 -- | Adjusting a 'Nat' key applies @f@ to the stored value (if any) at that key.
 lookupNatAdjustSame ::
@@ -737,8 +730,7 @@ lookupNatAdjustSame ::
     foreach (n :: Nat) ->
     foreach (m :: NatMap v) ->
     lookupNat n (adjustNat f n m) :~: fmapMaybe f (lookupNat n m)
-lookupNatAdjustSame f n m = case Reveal (natToBin n) Refl of
-    Reveal b Refl -> lookupBinAdjustSame f b m
+lookupNatAdjustSame f n m = lookupBinAdjustSame f (natToBin n) m
 
 -- | Adjusting a 'Nat' key leaves lookups at distinct 'Nat' keys unchanged.
 lookupNatAdjustOther ::
@@ -749,10 +741,8 @@ lookupNatAdjustOther ::
     Not (q :~: n) ->
     foreach (m :: NatMap v) ->
     lookupNat q (adjustNat f n m) :~: lookupNat q m
-lookupNatAdjustOther f q n neq m = case Reveal (natToBin q) Refl of
-    Reveal bq Refl -> case Reveal (natToBin n) Refl of
-        Reveal bn Refl ->
-            lookupBinAdjustOther f bq bn (\beq -> neq (natToBinInj q n beq)) m
+lookupNatAdjustOther f q n neq m=
+    lookupBinAdjustOther f (natToBin q) (natToBin n) (\beq -> neq (natToBinInj q n beq)) m
 
 -- | Looking up a 'Nat' key in a union combines both lookups with 'unionMaybe'.
 lookupNatUnionWith ::
@@ -762,8 +752,7 @@ lookupNatUnionWith ::
     foreach (m1 :: NatMap v) ->
     foreach (m2 :: NatMap v) ->
     lookupNat n (unionWithNat f m1 m2) :~: unionMaybe f (lookupNat n m1) (lookupNat n m2)
-lookupNatUnionWith f n m1 m2 = case Reveal (natToBin n) Refl of
-    Reveal b Refl -> lookupBinUnionWith f b m1 m2
+lookupNatUnionWith f n m1 m2 = lookupBinUnionWith f (natToBin n) m1 m2
 
 -- | 'mapNatMap' commutes with 'lookupNat'.
 lookupNatMap ::
@@ -772,5 +761,4 @@ lookupNatMap ::
     foreach (n :: Nat) ->
     foreach (m :: NatMap v) ->
     lookupNat n (mapNatMap f m) :~: fmapMaybe f (lookupNat n m)
-lookupNatMap f n m = case Reveal (natToBin n) Refl of
-    Reveal b Refl -> lookupBinMap f b m
+lookupNatMap f n m = lookupBinMap f (natToBin n) m
