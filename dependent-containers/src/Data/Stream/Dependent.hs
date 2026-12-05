@@ -1,7 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
-{-# OPTIONS_GHC -fwrite-source-equations #-}
 
 {- | Lazy streams and finite observations. A producer may fail to supply a
 cell or an element. The compiler's ordinary totality verdicts apply to finite
