@@ -29,9 +29,11 @@ module Control.Monad.Lawful.Dependent (
 
     -- * Canonical base monads
     Identity (..),
-    runIdentity,
+    runIdentity (..),
     UnIdentity,
+    bindMaybe (..),
     BindMaybe,
+    bindEither (..),
     BindEither,
 ) where
 
@@ -181,12 +183,11 @@ runIdentity :: forall a. Identity a -> a
 runIdentity (MkIdentity x) = x
 
 -- | Type-level projection of 'Identity'.
-type family UnIdentity (x :: Identity a) :: a where
-    UnIdentity (MkIdentity x) = x
+type UnIdentity (x :: Identity a) = runIdentity x
 
 type instance MonadEq Identity a x y = x :~: y
 type instance PureOp Identity a x = MkIdentity x
-type instance BindOp Identity a b mx k = k (UnIdentity mx)
+type instance BindOp Identity a b mx k = k (runIdentity mx)
 
 instance LawfulMonad Identity where
     mPure = MkIdentity
@@ -201,19 +202,21 @@ instance LawfulMonad Identity where
     mRightId mx = case mx of MkIdentity _ -> Refl
     mAssoc mx = case mx of MkIdentity _ -> Refl
 
+-- | Sequentially compose a 'Maybe' computation with a continuation.
+bindMaybe :: forall a b. Maybe a -> (a -> Maybe b) -> Maybe b
+bindMaybe Nothing _ = Nothing
+bindMaybe (Just x) k = k x
+
 -- | Type-level bind for 'Maybe'.
-type family BindMaybe (a :: Type) (b :: Type) (mx :: Maybe a) (k :: a %U -> Maybe b) :: Maybe b where
-    BindMaybe _ _ Nothing _ = Nothing
-    BindMaybe _ _ (Just x) k = k x
+type BindMaybe (a :: Type) (b :: Type) (mx :: Maybe a) (k :: a %U -> Maybe b) = bindMaybe mx k
 
 type instance MonadEq Maybe a x y = x :~: y
 type instance PureOp Maybe a x = Just x
-type instance BindOp Maybe a b mx k = BindMaybe a b mx k
+type instance BindOp Maybe a b mx k = bindMaybe mx k
 
 instance LawfulMonad Maybe where
     mPure = Just
-    mBind Nothing _ = Nothing
-    mBind (Just x) k = k x
+    mBind = bindMaybe
     mRefl = Refl
     mSym = sym
     mTrans = trans
@@ -229,19 +232,21 @@ instance LawfulMonad Maybe where
         Nothing -> Refl
         Just _ -> Refl
 
+-- | Sequentially compose an @Either e@ computation with a continuation.
+bindEither :: forall e a b. Either e a -> (a -> Either e b) -> Either e b
+bindEither (Left err) _ = Left err
+bindEither (Right x) k = k x
+
 -- | Type-level bind for @Either e@.
-type family BindEither (e :: Type) (a :: Type) (b :: Type) (mx :: Either e a) (k :: a %U -> Either e b) :: Either e b where
-    BindEither _ _ _ (Left err) _ = Left err
-    BindEither _ _ _ (Right x) k = k x
+type BindEither (e :: Type) (a :: Type) (b :: Type) (mx :: Either e a) (k :: a %U -> Either e b) = bindEither mx k
 
 type instance MonadEq (Either e) a x y = x :~: y
 type instance PureOp (Either e) a x = Right x
-type instance BindOp (Either e) a b mx k = BindEither e a b mx k
+type instance BindOp (Either e) a b mx k = bindEither mx k
 
 instance LawfulMonad (Either e) where
     mPure = Right
-    mBind (Left err) _ = Left err
-    mBind (Right x) k = k x
+    mBind = bindEither
     mRefl = Refl
     mSym = sym
     mTrans = trans
