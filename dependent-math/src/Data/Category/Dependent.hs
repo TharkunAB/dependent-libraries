@@ -34,6 +34,7 @@ module Data.Category.Dependent (
     compPreorder (..),
     ThinEq (..),
     Op (..),
+    unOp (..),
     OpEq (..),
     ProdCat (..),
     UnProd1,
@@ -303,12 +304,13 @@ data OpEq hom a b f g where
         MorEq hom b a f' g' ->
         OpEq hom a b (MkOp f') (MkOp g')
 
-type family UnOp (f :: Op hom a b) :: hom b a where
-    UnOp (MkOp f) = f
+-- | Unwrap an 'Op' morphism to the underlying morphism.
+unOp :: forall {obj} {hom :: obj -> obj -> Type} {a :: obj} {b :: obj}. Op hom a b -> hom b a
+unOp (MkOp f) = f
 
 type instance MorEq (Op hom) a b f g = OpEq hom a b f g
 type instance IdMor (Op hom) a = MkOp (IdMor hom a)
-type instance CompMor (Op hom) a b c g f = MkOp (CompMor hom c b a (UnOp f) (UnOp g))
+type instance CompMor (Op hom) a b c g f = MkOp (CompMor hom c b a (unOp f) (unOp g))
 
 instance (CategoryOps hom) => CategoryOps (Op hom) where
     idCat = MkOp idCat
