@@ -667,16 +667,15 @@ confluentToChurchRosserR ::
     foreach (x :: a) ->
     Conv r x y ->
     Join r x y
-confluentToChurchRosserR target source conf x conv = case conv of
-    ConvRefl -> joinRefl
-    ConvFwd xy rest ->
-        case target x xy of
-            Reveal x1 Refl ->
-                joinStepL xy (confluentToChurchRosserR target source conf x1 rest)
-    ConvBwd yx rest ->
-        case source x yx of
-            Reveal x1 Refl ->
-                joinTransR conf x1 (MkJoin StarRefl (starSingle yx)) (confluentToChurchRosserR target source conf x1 rest)
+confluentToChurchRosserR _ _ _ _ ConvRefl = joinRefl
+confluentToChurchRosserR target source conf x (ConvFwd xy rest) =
+    case target x xy of
+        Reveal x1 Refl ->
+            joinStepL xy (confluentToChurchRosserR target source conf x1 rest)
+confluentToChurchRosserR target source conf x (ConvBwd yx rest) =
+    case source x yx of
+        Reveal x1 Refl ->
+            joinTransR conf x1 (MkJoin StarRefl (starSingle yx)) (confluentToChurchRosserR target source conf x1 rest)
 
 -- | Retained-endpoint normal-form uniqueness for convertible normal forms.
 confluentUniqueNFR ::

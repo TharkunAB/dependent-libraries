@@ -105,17 +105,10 @@ selectVecComp ::
     foreach (th2 :: Thin k m) ->
     foreach (v :: Vec a n) ->
     selectVec (compThin th1 th2) v :~: selectVec th2 (selectVec th1 v)
-selectVecComp th1 th2 v = case th1 of
-    TNil -> case th2 of
-        TNil -> case v of
-            VNil -> Refl
-    TDrop th1' -> case v of
-        VCons _ xs -> selectVecComp th1' th2 xs
-    TKeep th1' -> case th2 of
-        TDrop th2' -> case v of
-            VCons _ xs -> selectVecComp th1' th2' xs
-        TKeep th2' -> case v of
-            VCons x xs -> cong (VCons x) (selectVecComp th1' th2' xs)
+selectVecComp TNil TNil VNil = Refl
+selectVecComp (TDrop th1') th2 (VCons _ xs) = selectVecComp th1' th2 xs
+selectVecComp (TKeep th1') (TDrop th2') (VCons _ xs) = selectVecComp th1' th2' xs
+selectVecComp (TKeep th1') (TKeep th2') (VCons x xs) = cong (VCons x) (selectVecComp th1' th2' xs)
 
 -- | Looking up @i@ in a thinned vector equals looking up @thinFin th i@ in the original vector.
 lookupSelectVec ::
@@ -124,14 +117,10 @@ lookupSelectVec ::
     foreach (i :: Fin m) ->
     foreach (v :: Vec a n) ->
     lookupVec i (selectVec th v) :~: lookupVec (thinFin th i) v
-lookupSelectVec th i v = case th of
-    TNil -> absurdFinZero i
-    TDrop th' -> case v of
-        VCons _ xs -> lookupSelectVec th' i xs
-    TKeep th' -> case v of
-        VCons _ xs -> case i of
-            FZ -> Refl
-            FS i' -> lookupSelectVec th' i' xs
+lookupSelectVec TNil i _ = absurdFinZero i
+lookupSelectVec (TDrop th') i (VCons _ xs) = lookupSelectVec th' i xs
+lookupSelectVec (TKeep _) FZ (VCons _ _) = Refl
+lookupSelectVec (TKeep th') (FS i') (VCons _ xs) = lookupSelectVec th' i' xs
 
 -- | Naturality of 'selectVec' with respect to 'mapVec'.
 selectVecMap ::
@@ -223,17 +212,10 @@ selectSubComp ::
     foreach (th2 :: Thin j k) ->
     foreach (sub :: Sub t m n) ->
     selectSub (compThin th1 th2) sub :~: selectSub th2 (selectSub th1 sub)
-selectSubComp th1 th2 sub = case th1 of
-    TNil -> case th2 of
-        TNil -> case sub of
-            SNil -> Refl
-    TDrop th1' -> case sub of
-        SCons _ rest -> selectSubComp th1' th2 rest
-    TKeep th1' -> case th2 of
-        TDrop th2' -> case sub of
-            SCons _ rest -> selectSubComp th1' th2' rest
-        TKeep th2' -> case sub of
-            SCons x rest -> cong (SCons x) (selectSubComp th1' th2' rest)
+selectSubComp TNil TNil SNil = Refl
+selectSubComp (TDrop th1') th2 (SCons _ rest) = selectSubComp th1' th2 rest
+selectSubComp (TKeep th1') (TDrop th2') (SCons _ rest) = selectSubComp th1' th2' rest
+selectSubComp (TKeep th1') (TKeep th2') (SCons x rest) = cong (SCons x) (selectSubComp th1' th2' rest)
 
 -- | Looking up @i@ in a thinned substitution equals looking up @thinFin th i@ in the original substitution.
 lookupSelectSub ::
@@ -242,14 +224,10 @@ lookupSelectSub ::
     foreach (i :: Fin k) ->
     foreach (sub :: Sub t m n) ->
     lookupSub i (selectSub th sub) :~: lookupSub (thinFin th i) sub
-lookupSelectSub th i sub = case th of
-    TNil -> absurdFinZero i
-    TDrop th' -> case sub of
-        SCons _ rest -> lookupSelectSub th' i rest
-    TKeep th' -> case sub of
-        SCons _ rest -> case i of
-            FZ -> Refl
-            FS i' -> lookupSelectSub th' i' rest
+lookupSelectSub TNil i _ = absurdFinZero i
+lookupSelectSub (TDrop th') i (SCons _ rest) = lookupSelectSub th' i rest
+lookupSelectSub (TKeep _) FZ (SCons _ _) = Refl
+lookupSelectSub (TKeep th') (FS i') (SCons _ rest) = lookupSelectSub th' i' rest
 
 -- | 'mapSub' commutes with 'lookupSub'.
 lookupMapSub ::

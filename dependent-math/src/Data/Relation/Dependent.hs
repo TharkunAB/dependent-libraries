@@ -349,29 +349,28 @@ compareOrderingTrans LT EQ GT Refl Refl = Refl
 compareOrderingTrans EQ EQ EQ Refl Refl = Refl
 compareOrderingTrans GT EQ LT Refl Refl = Refl
 compareOrderingTrans GT GT GT Refl Refl = Refl
-compareOrderingTrans x y z ab bc = case (x, y, z) of
-    (LT, LT, EQ) -> case trans ab (sym bc) of {}
-    (LT, LT, GT) -> case trans ab (sym bc) of {}
-    (LT, EQ, LT) -> case trans ab (sym bc) of {}
-    (LT, EQ, EQ) -> case trans ab (sym bc) of {}
-    (LT, GT, LT) -> case trans ab (sym bc) of {}
-    (LT, GT, EQ) -> case trans ab (sym bc) of {}
-    (LT, GT, GT) -> case trans ab (sym bc) of {}
-    (EQ, LT, LT) -> case trans ab (sym bc) of {}
-    (EQ, LT, EQ) -> case trans ab (sym bc) of {}
-    (EQ, LT, GT) -> case trans ab (sym bc) of {}
-    (EQ, EQ, LT) -> case trans ab (sym bc) of {}
-    (EQ, EQ, GT) -> case trans ab (sym bc) of {}
-    (EQ, GT, LT) -> case trans ab (sym bc) of {}
-    (EQ, GT, EQ) -> case trans ab (sym bc) of {}
-    (EQ, GT, GT) -> case trans ab (sym bc) of {}
-    (GT, LT, LT) -> case trans ab (sym bc) of {}
-    (GT, LT, EQ) -> case trans ab (sym bc) of {}
-    (GT, LT, GT) -> case trans ab (sym bc) of {}
-    (GT, EQ, EQ) -> case trans ab (sym bc) of {}
-    (GT, EQ, GT) -> case trans ab (sym bc) of {}
-    (GT, GT, LT) -> case trans ab (sym bc) of {}
-    (GT, GT, EQ) -> case trans ab (sym bc) of {}
+compareOrderingTrans LT LT EQ ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans LT LT GT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans LT EQ LT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans LT EQ EQ ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans LT GT LT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans LT GT EQ ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans LT GT GT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ LT LT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ LT EQ ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ LT GT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ EQ LT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ EQ GT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ GT LT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ GT EQ ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans EQ GT GT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans GT LT LT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans GT LT EQ ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans GT LT GT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans GT EQ EQ ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans GT EQ GT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans GT GT LT ab bc = case trans ab (sym bc) of {}
+compareOrderingTrans GT GT EQ ab bc = case trans ab (sym bc) of {}
 
 -- | Total order laws for 'compareOrdering'.
 orderingIsTotalOrder :: IsTotalOrder compareOrdering

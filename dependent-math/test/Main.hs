@@ -515,9 +515,8 @@ parReflTarget x step = case step of
         Succ n -> Reveal n Refl
 
 parReflSource :: Rw.StepSource ParRefl
-parReflSource x step = case step of
-    PRRefl -> Reveal x Refl
-    PRStep -> Reveal (Succ x) Refl
+parReflSource x PRRefl = Reveal x Refl
+parReflSource x PRStep = Reveal (Succ x) Refl
 
 parReflDiamondR :: Rw.DiamondR ParRefl
 parReflDiamondR _ = parReflDiamond
