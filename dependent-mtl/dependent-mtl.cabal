@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-mtl
-version: 0.1.0.0
+version: 0.2.0.0
 synopsis: Lawful mtl-style capability classes with verified effect laws for Dependent Haskell
 description:
   Lawful mtl-style capability classes ('LawfulMonadReader', 'LawfulMonadState',

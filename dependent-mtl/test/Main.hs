@@ -1,4 +1,3 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
@@ -156,19 +155,19 @@ main = do
     -- Verify all four capability law families on StackA (Reader outer, Writer deepest)
     let compA :: StackA Nat
         compA = mPure two
-    checkEqA (mrLocalId @Nat @StackA @Nat @compA) two one nilNat
-    checkEqA (mrLocalComp @Nat @StackA @Nat @Succ @Succ @compA) two one nilNat
+    checkEqA (mrLocalId compA) two one nilNat
+    checkEqA (mrLocalComp (type Succ) (type Succ) compA) two one nilNat
     checkEqA (mrAskLocal @Nat @StackA @Succ) two one nilNat
     checkEqA (mrAskBindDrop @Nat @StackA @Nat @compA) two one nilNat
     checkEqA (msPutPut @Nat @StackA one two) two one nilNat
     checkEqA (msPutGet @Nat @StackA two) two one nilNat
     checkEqA (msGetPut @Nat @StackA) two one nilNat
-    checkEqA (msGetGet @Nat @StackA @Nat @(\a b -> PureOp StackA Nat (plus a b))) two one nilNat
-    checkEqA (meThrowBind @Bool @StackA @Nat @Nat @(PureFun StackA Nat) True) two one nilNat
-    checkEqA (meCatchPure @Bool @StackA @Nat @(\_ -> PureOp StackA Nat Zero) two) two one nilNat
-    checkEqA (meCatchThrow @Bool @StackA @Nat @(\_ -> PureOp StackA Nat one) True) two one nilNat
+    checkEqA (msGetGet (type (\a b -> PureOp StackA Nat (plus a b)))) two one nilNat
+    checkEqA (meThrowBind (type (PureFun StackA Nat)) True) two one nilNat
+    checkEqA (meCatchPure (type (\_ -> PureOp StackA Nat Zero)) two) two one nilNat
+    checkEqA (meCatchThrow (type (\_ -> PureOp StackA Nat one)) True) two one nilNat
     checkEqA
-        (meCatchAssoc @Bool @StackA @Nat @(\_ -> ErrorThrowOp Bool StackA Nat False) @(\_ -> PureOp StackA Nat three) compA)
+        (meCatchAssoc (type (\_ -> ErrorThrowOp Bool StackA Nat False)) (type (\_ -> PureOp StackA Nat three)) compA)
         two
         one
         nilNat
@@ -176,24 +175,24 @@ main = do
     checkEqA (mwTellAppend @[Nat] @StackA l1 l2) two one nilNat
     checkEqA (mwListenPure @[Nat] @StackA @Nat @two) two one nilNat
     checkEqA (mwListenTell @[Nat] @StackA l1) two one nilNat
-    checkEqA (mwPassPureId @[Nat] @StackA @Nat @two) two one nilNat
+    checkEqA (mwPassPureId @[Nat] @StackA two) two one nilNat
 
     -- Verify all four capability law families on StackB (Writer outer, Reader deepest)
     let compB :: StackB Nat
         compB = mPure two
-    checkEqB (mrLocalId @Nat @StackB @Nat @compB) two one nilNat
-    checkEqB (mrLocalComp @Nat @StackB @Nat @Succ @Succ @compB) two one nilNat
+    checkEqB (mrLocalId compB) two one nilNat
+    checkEqB (mrLocalComp (type Succ) (type Succ) compB) two one nilNat
     checkEqB (mrAskLocal @Nat @StackB @Succ) two one nilNat
     checkEqB (mrAskBindDrop @Nat @StackB @Nat @compB) two one nilNat
     checkEqB (msPutPut @Nat @StackB one two) two one nilNat
     checkEqB (msPutGet @Nat @StackB two) two one nilNat
     checkEqB (msGetPut @Nat @StackB) two one nilNat
-    checkEqB (msGetGet @Nat @StackB @Nat @(\a b -> PureOp StackB Nat (plus a b))) two one nilNat
-    checkEqB (meThrowBind @Bool @StackB @Nat @Nat @(PureFun StackB Nat) True) two one nilNat
-    checkEqB (meCatchPure @Bool @StackB @Nat @(\_ -> PureOp StackB Nat Zero) two) two one nilNat
-    checkEqB (meCatchThrow @Bool @StackB @Nat @(\_ -> PureOp StackB Nat one) True) two one nilNat
+    checkEqB (msGetGet (type (\a b -> PureOp StackB Nat (plus a b)))) two one nilNat
+    checkEqB (meThrowBind (type (PureFun StackB Nat)) True) two one nilNat
+    checkEqB (meCatchPure (type (\_ -> PureOp StackB Nat Zero)) two) two one nilNat
+    checkEqB (meCatchThrow (type (\_ -> PureOp StackB Nat one)) True) two one nilNat
     checkEqB
-        (meCatchAssoc @Bool @StackB @Nat @(\_ -> ErrorThrowOp Bool StackB Nat False) @(\_ -> PureOp StackB Nat three) compB)
+        (meCatchAssoc (type (\_ -> ErrorThrowOp Bool StackB Nat False)) (type (\_ -> PureOp StackB Nat three)) compB)
         two
         one
         nilNat
@@ -201,6 +200,6 @@ main = do
     checkEqB (mwTellAppend @[Nat] @StackB l1 l2) two one nilNat
     checkEqB (mwListenPure @[Nat] @StackB @Nat @two) two one nilNat
     checkEqB (mwListenTell @[Nat] @StackB l1) two one nilNat
-    checkEqB (mwPassPureId @[Nat] @StackB @Nat @two) two one nilNat
+    checkEqB (mwPassPureId @[Nat] @StackB two) two one nilNat
 
     putStrLn "dependent-mtl-laws: ok"
