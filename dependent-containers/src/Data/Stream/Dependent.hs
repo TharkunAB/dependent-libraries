@@ -1,4 +1,3 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
 
@@ -78,22 +77,23 @@ zipWithS :: (a -> b -> c) -> Stream a -> Stream b -> Stream c
 zipWithS f (Stream x xs) (Stream y ys) = Stream (f x y) (zipWithS f xs ys)
 
 -- | The zero-length prefix is empty.
-takeSZero :: forall {a} (xs :: Stream a). takeS Zero xs :~: '[]
-takeSZero = Refl
+takeSZero :: forall {a}. forall (xs :: Stream a) -> takeS Zero xs :~: '[]
+takeSZero _ = Refl
 
 -- | A successor-length prefix starts with the head, then takes a tail prefix.
 takeSSucc ::
-    forall {a} (n :: Nat) (xs :: Stream a).
+    forall {a}.
+    forall (n :: Nat) (xs :: Stream a) ->
     takeS (Succ n) xs :~: (headS xs ': takeS n (tailS xs))
-takeSSucc = Refl
+takeSSucc _ _ = Refl
 
 -- | The element at zero is the head.
-nthSZero :: forall {a} (xs :: Stream a). nthS Zero xs :~: headS xs
-nthSZero = Refl
+nthSZero :: forall {a}. forall (xs :: Stream a) -> nthS Zero xs :~: headS xs
+nthSZero _ = Refl
 
 -- | A successor position is the preceding position in the tail.
-nthSSucc :: forall {a} (n :: Nat) (xs :: Stream a). nthS (Succ n) xs :~: nthS n (tailS xs)
-nthSSucc = Refl
+nthSSucc :: forall {a}. forall (n :: Nat) (xs :: Stream a) -> nthS (Succ n) xs :~: nthS n (tailS xs)
+nthSSucc _ _ = Refl
 
 -- | Evidence that two streams have equal heads and related tails.
 data Bisim (xs :: Stream a) (ys :: Stream a) where
@@ -101,8 +101,8 @@ data Bisim (xs :: Stream a) (ys :: Stream a) where
         headS xs :~: headS ys -> Bisim (tailS xs) (tailS ys) -> Bisim xs ys
 
 -- | Relate a stream to itself. Each step supplies one reflexive equality.
-bisimRefl :: forall {a} (xs :: Stream a). Bisim xs xs
-bisimRefl = Bisim Refl (bisimRefl @(tailS xs))
+bisimRefl :: forall {a}. forall (xs :: Stream a) -> Bisim xs xs
+bisimRefl xs = Bisim Refl (bisimRefl (tailS xs))
 
 -- | A bisimulation supplies equality of prefixes of any finite length.
 bisimTake ::

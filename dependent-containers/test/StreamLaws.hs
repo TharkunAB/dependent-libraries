@@ -35,8 +35,8 @@ streamLaws = do
     checkEvidence :: foreach (xs :: S.Stream Int) -> IO ()
     checkEvidence xs = do
         let one = Succ Zero
-        case (S.takeSZero @xs, S.takeSSucc @Zero @xs, S.nthSZero @xs, S.nthSSucc @Zero @xs) of
+        case (S.takeSZero xs, S.takeSSucc Zero xs, S.nthSZero xs, S.nthSSucc Zero xs) of
             (Refl, Refl, Refl, Refl) -> pure ()
-        let evidence = S.bisimRefl @xs
+        let evidence = S.bisimRefl xs
         case (S.bisimTake one evidence, S.bisimNth one evidence) of
             (Refl, Refl) -> pure ()
