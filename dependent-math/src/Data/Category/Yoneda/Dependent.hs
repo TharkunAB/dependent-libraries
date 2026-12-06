@@ -75,8 +75,7 @@ module Data.Category.Yoneda.Dependent (
     yonedaReflectsIso,
 ) where
 
-import Data.Category.Dependent (CompMor, IdMor, MorEq)
-import Data.Category.Dependent.Internal (revealPair)
+import Data.Category.Dependent (CompMor, IdMor, MorEq, revealPair)
 import Data.Category.Functor.Dependent (
     CatObj,
     Dict (..),

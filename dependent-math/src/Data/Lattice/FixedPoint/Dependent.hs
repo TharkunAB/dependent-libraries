@@ -49,8 +49,7 @@ module Data.Lattice.FixedPoint.Dependent (
 
 import Data.Decision (Dec (..), Not, absurd)
 import Data.Kind (Type)
-import Data.Lattice.FixedPoint.Dependent.Internal (listSlack (..))
-import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
+import Data.Nat.Dependent (LE (..), LTNat, Nat (..), plus (..))
 import Data.Nat.Order.Dependent (
     addLe,
     addLeLt,
@@ -578,6 +577,11 @@ listDecEqLe decXY xs ys leXY = case xs of
                 Yes Refl -> case listDecEqLe decXY xs' ys' xys of
                     Yes Refl -> Yes Refl
                     No notXsYs -> No (\case Refl -> notXsYs Refl)
+
+-- | Sum an element slack measure across a list.
+listSlack :: forall a. (a -> Nat) -> [a] -> Nat
+listSlack _ [] = Zero
+listSlack f (x : xs) = plus (f x) (listSlack f xs)
 
 -- | Non-strict monotonicity of 'listSlack' under 'ListLE'.
 listSlackLe ::

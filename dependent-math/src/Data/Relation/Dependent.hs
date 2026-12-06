@@ -67,7 +67,6 @@ import Data.Nat.Dependent.Properties (
     leTrans,
  )
 import Data.Ord.Dependent (Ordering (..), flipOrdering (..))
-import Data.Relation.Dependent.Internal (compareBool (..), compareOrdering (..))
 import Data.Type.Equality.Dependent (Matchability, U, cong, sym, trans, (:~:) (Refl))
 import Prelude (Bool (..), Either (..))
 
@@ -371,6 +370,25 @@ compareOrderingTrans GT EQ EQ ab bc = case trans ab (sym bc) of {}
 compareOrderingTrans GT EQ GT ab bc = case trans ab (sym bc) of {}
 compareOrderingTrans GT GT LT ab bc = case trans ab (sym bc) of {}
 compareOrderingTrans GT GT EQ ab bc = case trans ab (sym bc) of {}
+
+-- | Total order comparator on 'Bool' with @False < True@.
+compareBool :: Bool -> Bool -> Ordering
+compareBool False False = EQ
+compareBool False True = LT
+compareBool True False = GT
+compareBool True True = EQ
+
+-- | Total order comparator on 'Ordering' with @LT < EQ < GT@.
+compareOrdering :: Ordering -> Ordering -> Ordering
+compareOrdering LT LT = EQ
+compareOrdering LT EQ = LT
+compareOrdering LT GT = LT
+compareOrdering EQ LT = GT
+compareOrdering EQ EQ = EQ
+compareOrdering EQ GT = LT
+compareOrdering GT LT = GT
+compareOrdering GT EQ = GT
+compareOrdering GT GT = EQ
 
 -- | Total order laws for 'compareOrdering'.
 orderingIsTotalOrder :: IsTotalOrder compareOrdering

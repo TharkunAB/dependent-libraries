@@ -38,13 +38,6 @@ library
     Data.Relation.Rewriting.Dependent
     Data.Relation.WellFounded.Dependent
 
-  other-modules:
-    Data.Category.Dependent.Internal
-    Data.Lattice.FixedPoint.Dependent.Internal
-    Data.List.Env.Dependent.Internal
-    Data.List.Thinning.Dependent.Internal
-    Data.Relation.Dependent.Internal
-
   hs-source-dirs: src
   default-language: GHC2024
   ghc-options:

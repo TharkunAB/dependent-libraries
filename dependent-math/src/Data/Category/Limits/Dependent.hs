@@ -136,7 +136,6 @@ import Data.Category.Adjunction.Dependent (
     adjunctionToHomAdj,
  )
 import Data.Category.Dependent (CompMor, IdMor, PreorderMor (..), ThinEq (..))
-import Data.Category.Dependent.Internal (revealPair)
 import Data.Category.Functor.Dependent (
     CatObj,
     CompF,
@@ -2331,7 +2330,7 @@ setoidFanOp h1 h2 =
     MkSetoidOp
         ( \z -> case applySHSpec h1 z of
             Reveal x1 Refl -> case applySHSpec h2 z of
-                Reveal x2 Refl -> revealPair x1 x2
+                Reveal x2 Refl -> Reveal (x1, x2) Refl
         )
         (\z1 z2 eqZ -> MkEqS (MkProdSetoidEq (respectsSH h1 z1 z2 eqZ) (respectsSH h2 z1 z2 eqZ)))
 
