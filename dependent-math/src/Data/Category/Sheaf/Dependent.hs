@@ -79,6 +79,7 @@ module Data.Category.Sheaf.Dependent (
     -- * Category of sheaves and inclusion into presheaves
     SheafObj (..),
     Sh (..),
+    unSh (..),
     UnSh,
     ShEq (..),
     SheafInclF,
@@ -921,13 +922,15 @@ data Sh (jTag :: Type) (homC :: objC -> objC -> Type) (p :: Type) (q :: Type) wh
         PSh homC p q ->
         Sh jTag homC p q
 
-{- | Unwrap a sheaf morphism to the underlying presheaf morphism.
-Kept as a closed type family because 'Sh' mentions 'PSh' (which transitively
-mentions families with local instances in this module), keeping a local term
-function out of the early source-table batch.
--}
-type family UnSh (m :: Sh jTag homC p q) :: PSh homC p q where
-    UnSh (MkSh alpha) = alpha
+-- | Unwrap a sheaf morphism to the underlying presheaf morphism.
+unSh ::
+    forall {objC} {jTag :: Type} {homC :: objC -> objC -> Type} {p :: Type} {q :: Type}.
+    Sh jTag homC p q ->
+    PSh homC p q
+unSh (MkSh alpha) = alpha
+
+-- | The type-level name of 'unSh'.
+type UnSh (m :: Sh jTag homC p q) = unSh m
 
 -- | Equivalence of sheaf morphisms inherited from @PSh homC@.
 type ShEq ::
@@ -941,13 +944,13 @@ data ShEq jTag homC p q m1 m2 where
     MkShEq ::
         forall {objC} {jTag :: Type} {homC :: objC -> objC -> Type} {p :: Type} {q :: Type}
                {m1 :: Sh jTag homC p q} {m2 :: Sh jTag homC p q}.
-        EqMor (PSh homC) p q (UnSh m1) (UnSh m2) ->
+        EqMor (PSh homC) p q (unSh m1) (unSh m2) ->
         ShEq jTag homC p q m1 m2
 
 type instance CatObj (Sh jTag homC) p = SheafObj jTag homC p
 type instance MorEq (Sh jTag homC) p q m1 m2 = ShEq jTag homC p q m1 m2
 type instance IdMor (Sh jTag homC) p = MkSh PShId
-type instance CompMor (Sh jTag homC) p q r m2 m1 = MkSh (PShComp (UnSh m2) (UnSh m1))
+type instance CompMor (Sh jTag homC) p q r m2 m1 = MkSh (PShComp (unSh m2) (unSh m1))
 
 shCompCong ::
     forall {objC} (jTag :: Type) (homC :: objC -> objC -> Type) {p :: Type} {q :: Type} {r :: Type}.
@@ -977,7 +980,7 @@ instance (PropagatesObj homC) => GenCat (Sh jTag homC) where
 data SheafInclF (jTag :: Type) (homC :: objC -> objC -> Type)
 
 type instance FObj (SheafInclF jTag homC) p = p
-type instance FMap (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) p q m = UnSh m
+type instance FMap (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) p q m = unSh m
 type instance FunctorExtra (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) = PropagatesObj homC
 
 instance (PropagatesObj homC) => GenFunctor (SheafInclF jTag homC) (Sh jTag homC) (PSh homC) where
