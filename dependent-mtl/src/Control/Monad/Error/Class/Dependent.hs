@@ -153,12 +153,10 @@ instance LawfulMonadError e (Either e) where
     meThrowBind _ _ = Refl
     meCatchPure _ _ = Refl
     meCatchThrow _ _ = Refl
-    meCatchCongR _ _ mx eq = case mx of
-        Left err -> eq err
-        Right _ -> Refl
-    meCatchAssoc _ _ mx = case mx of
-        Left _ -> Refl
-        Right _ -> Refl
+    meCatchCongR _ _ (Left err) eq = eq err
+    meCatchCongR _ _ (Right _) _ = Refl
+    meCatchAssoc _ _ (Left _) = Refl
+    meCatchAssoc _ _ (Right _) = Refl
 
 -- Base transformer instance: ExceptT e m
 
@@ -171,47 +169,45 @@ instance (LawfulMonad m) => LawfulMonadError e (ExceptT e m) where
     meThrowBind @a @b k = throwBind @e @m @a @b @k
     meCatchPure @a h = catchPure @e @m @a @h
     meCatchThrow @a h = catchThrow @e @m @a @h
-    meCatchCongR @a h1 h2 mx = case mx of
-        MkExceptT inner -> \eq ->
-            MkExceptTEq
-                ( mBindCong
-                    inner
+    meCatchCongR @a h1 h2 (MkExceptT inner) eq =
+        MkExceptTEq
+            ( mBindCong
+                inner
+                (type (CatchStep @e @m @a h1))
+                (type (CatchStep @e @m @a h2))
+                inner
+                (mRefl inner)
+                ( \res -> case res of
+                    Left err -> case eq err of MkExceptTEq eqE -> eqE
+                    Right val -> mRefl (type (PureOp m (Either e a) (Right val)))
+                )
+            )
+    meCatchAssoc @a h1 h2 (MkExceptT inner) =
+        MkExceptTEq
+            ( mTrans
+                (type (BindOp m (Either e a) (Either e a) (BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a h1)) (CatchStep @e @m @a h2)))
+                (type (BindOp m (Either e a) (Either e a) inner (BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2))))
+                (type (BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a (ErrorCatchComp @e @(ExceptT e m) @a h1 h2))))
+                ( mAssoc
                     (type (CatchStep @e @m @a h1))
                     (type (CatchStep @e @m @a h2))
                     inner
+                )
+                ( mBindCong
+                    inner
+                    (type (BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2)))
+                    (type (CatchStep @e @m @a (ErrorCatchComp @e @(ExceptT e m) @a h1 h2)))
+                    inner
                     (mRefl inner)
                     ( \res -> case res of
-                        Left err -> case eq err of MkExceptTEq eqE -> eqE
-                        Right val -> mRefl (type (PureOp m (Either e a) (Right val)))
+                        Left err ->
+                            mRefl
+                                (type (BindOp m (Either e a) (Either e a) (runExceptT (h1 err)) (CatchStep @e @m @a h2)))
+                        Right val ->
+                            mLeftId (type (Right val)) (type (CatchStep @e @m @a h2))
                     )
                 )
-    meCatchAssoc @a h1 h2 mx = case mx of
-        MkExceptT inner ->
-            MkExceptTEq
-                ( mTrans
-                    (type (BindOp m (Either e a) (Either e a) (BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a h1)) (CatchStep @e @m @a h2)))
-                    (type (BindOp m (Either e a) (Either e a) inner (BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2))))
-                    (type (BindOp m (Either e a) (Either e a) inner (CatchStep @e @m @a (ErrorCatchComp @e @(ExceptT e m) @a h1 h2))))
-                    ( mAssoc
-                        (type (CatchStep @e @m @a h1))
-                        (type (CatchStep @e @m @a h2))
-                        inner
-                    )
-                    ( mBindCong
-                        inner
-                        (type (BindComp @m @(Either e a) @(Either e a) @(Either e a) (CatchStep @e @m @a h1) (CatchStep @e @m @a h2)))
-                        (type (CatchStep @e @m @a (ErrorCatchComp @e @(ExceptT e m) @a h1 h2)))
-                        inner
-                        (mRefl inner)
-                        ( \res -> case res of
-                            Left err ->
-                                mRefl
-                                    (type (BindOp m (Either e a) (Either e a) (runExceptT (h1 err)) (CatchStep @e @m @a h2)))
-                            Right val ->
-                                mLeftId (type (Right val)) (type (CatchStep @e @m @a h2))
-                        )
-                    )
-                )
+            )
 
 -- Lifting instance: IdentityT m
 
@@ -229,30 +225,28 @@ instance (LawfulMonadError e m) => LawfulMonadError e (IdentityT m) where
         MkIdentityTEq (meCatchPure (type (IdentityStep @m @e @a h)) x)
     meCatchThrow @a h err =
         MkIdentityTEq (meCatchThrow (type (IdentityStep @m @e @a h)) err)
-    meCatchCongR @a h1 h2 mx = case mx of
-        MkIdentityT inner -> \eq ->
-            MkIdentityTEq
+    meCatchCongR @a h1 h2 (MkIdentityT inner) eq =
+        MkIdentityTEq
+            ( meCatchCongR
+                (type (IdentityStep @m @e @a h1))
+                (type (IdentityStep @m @e @a h2))
+                inner
+                (\err -> case eq err of MkIdentityTEq eqE -> eqE)
+            )
+    meCatchAssoc @a h1 h2 (MkIdentityT inner) =
+        MkIdentityTEq
+            ( mTrans
+                (type (ErrorCatchOp e m a (ErrorCatchOp e m a inner (IdentityStep @m @e @a h1)) (IdentityStep @m @e @a h2)))
+                (type (ErrorCatchOp e m a inner (ErrorCatchComp @e @m @a (IdentityStep @m @e @a h1) (IdentityStep @m @e @a h2))))
+                (type (ErrorCatchOp e m a inner (IdentityStep @m @e @a (ErrorCatchComp @e @(IdentityT m) @a h1 h2))))
+                (meCatchAssoc (type (IdentityStep @m @e @a h1)) (type (IdentityStep @m @e @a h2)) inner)
                 ( meCatchCongR
-                    (type (IdentityStep @m @e @a h1))
-                    (type (IdentityStep @m @e @a h2))
+                    (type (ErrorCatchComp @e @m @a (IdentityStep @m @e @a h1) (IdentityStep @m @e @a h2)))
+                    (type (IdentityStep @m @e @a (ErrorCatchComp @e @(IdentityT m) @a h1 h2)))
                     inner
-                    (\err -> case eq err of MkIdentityTEq eqE -> eqE)
+                    (\err -> mRefl (type (ErrorCatchOp e m a (runIdentityT (h1 err)) (IdentityStep @m @e @a h2))))
                 )
-    meCatchAssoc @a h1 h2 mx = case mx of
-        MkIdentityT inner ->
-            MkIdentityTEq
-                ( mTrans
-                    (type (ErrorCatchOp e m a (ErrorCatchOp e m a inner (IdentityStep @m @e @a h1)) (IdentityStep @m @e @a h2)))
-                    (type (ErrorCatchOp e m a inner (ErrorCatchComp @e @m @a (IdentityStep @m @e @a h1) (IdentityStep @m @e @a h2))))
-                    (type (ErrorCatchOp e m a inner (IdentityStep @m @e @a (ErrorCatchComp @e @(IdentityT m) @a h1 h2))))
-                    (meCatchAssoc (type (IdentityStep @m @e @a h1)) (type (IdentityStep @m @e @a h2)) inner)
-                    ( meCatchCongR
-                        (type (ErrorCatchComp @e @m @a (IdentityStep @m @e @a h1) (IdentityStep @m @e @a h2)))
-                        (type (IdentityStep @m @e @a (ErrorCatchComp @e @(IdentityT m) @a h1 h2)))
-                        inner
-                        (\err -> mRefl (type (ErrorCatchOp e m a (runIdentityT (h1 err)) (IdentityStep @m @e @a h2))))
-                    )
-                )
+            )
 
 -- Lifting instance: ReaderT r m
 
@@ -270,36 +264,34 @@ instance (LawfulMonadError e m) => LawfulMonadError e (ReaderT r m) where
         MkReaderTEq (\env -> meCatchPure (type (ReaderStep @r @m @e @a h env)) x)
     meCatchThrow @a h err =
         MkReaderTEq (\env -> meCatchThrow (type (ReaderStep @r @m @e @a h env)) err)
-    meCatchCongR @a h1 h2 mx = case mx of
-        MkReaderT f -> \eq ->
-            MkReaderTEq
-                ( \env ->
-                    meCatchCongR
+    meCatchCongR @a h1 h2 (MkReaderT f) eq =
+        MkReaderTEq
+            ( \env ->
+                meCatchCongR
+                    (type (ReaderStep @r @m @e @a h1 env))
+                    (type (ReaderStep @r @m @e @a h2 env))
+                    (f env)
+                    (\err -> case eq err of MkReaderTEq eqE -> eqE env)
+            )
+    meCatchAssoc @a h1 h2 (MkReaderT f) =
+        MkReaderTEq
+            ( \env ->
+                mTrans
+                    (type (ErrorCatchOp e m a (ErrorCatchOp e m a (f env) (ReaderStep @r @m @e @a h1 env)) (ReaderStep @r @m @e @a h2 env)))
+                    (type (ErrorCatchOp e m a (f env) (ErrorCatchComp @e @m @a (ReaderStep @r @m @e @a h1 env) (ReaderStep @r @m @e @a h2 env))))
+                    (type (ErrorCatchOp e m a (f env) (ReaderStep @r @m @e @a (ErrorCatchComp @e @(ReaderT r m) @a h1 h2) env)))
+                    ( meCatchAssoc
                         (type (ReaderStep @r @m @e @a h1 env))
                         (type (ReaderStep @r @m @e @a h2 env))
                         (f env)
-                        (\err -> case eq err of MkReaderTEq eqE -> eqE env)
-                )
-    meCatchAssoc @a h1 h2 mx = case mx of
-        MkReaderT f ->
-            MkReaderTEq
-                ( \env ->
-                    mTrans
-                        (type (ErrorCatchOp e m a (ErrorCatchOp e m a (f env) (ReaderStep @r @m @e @a h1 env)) (ReaderStep @r @m @e @a h2 env)))
-                        (type (ErrorCatchOp e m a (f env) (ErrorCatchComp @e @m @a (ReaderStep @r @m @e @a h1 env) (ReaderStep @r @m @e @a h2 env))))
-                        (type (ErrorCatchOp e m a (f env) (ReaderStep @r @m @e @a (ErrorCatchComp @e @(ReaderT r m) @a h1 h2) env)))
-                        ( meCatchAssoc
-                            (type (ReaderStep @r @m @e @a h1 env))
-                            (type (ReaderStep @r @m @e @a h2 env))
-                            (f env)
-                        )
-                        ( meCatchCongR
-                            (type (ErrorCatchComp @e @m @a (ReaderStep @r @m @e @a h1 env) (ReaderStep @r @m @e @a h2 env)))
-                            (type (ReaderStep @r @m @e @a (ErrorCatchComp @e @(ReaderT r m) @a h1 h2) env))
-                            (f env)
-                            (\err -> mRefl (type (ErrorCatchOp e m a (UnReaderT (h1 err) env) (ReaderStep @r @m @e @a h2 env))))
-                        )
-                )
+                    )
+                    ( meCatchCongR
+                        (type (ErrorCatchComp @e @m @a (ReaderStep @r @m @e @a h1 env) (ReaderStep @r @m @e @a h2 env)))
+                        (type (ReaderStep @r @m @e @a (ErrorCatchComp @e @(ReaderT r m) @a h1 h2) env))
+                        (f env)
+                        (\err -> mRefl (type (ErrorCatchOp e m a (UnReaderT (h1 err) env) (ReaderStep @r @m @e @a h2 env))))
+                    )
+            )
 
 -- Lifting instance: StateT s m
 
@@ -323,36 +315,34 @@ instance (LawfulMonadError e m) => LawfulMonadError e (StateT s m) where
         MkStateTEq (\st -> meCatchPure (type (StateCatchStep @s @m @e @a h st)) (x, st))
     meCatchThrow @a h err =
         MkStateTEq (\st -> meCatchThrow (type (StateCatchStep @s @m @e @a h st)) err)
-    meCatchCongR @a h1 h2 mx = case mx of
-        MkStateT f -> \eq ->
-            MkStateTEq
-                ( \st ->
-                    meCatchCongR
+    meCatchCongR @a h1 h2 (MkStateT f) eq =
+        MkStateTEq
+            ( \st ->
+                meCatchCongR
+                    (type (StateCatchStep @s @m @e @a h1 st))
+                    (type (StateCatchStep @s @m @e @a h2 st))
+                    (f st)
+                    (\err -> case eq err of MkStateTEq eqE -> eqE st)
+            )
+    meCatchAssoc @a h1 h2 (MkStateT f) =
+        MkStateTEq
+            ( \st ->
+                mTrans
+                    (type (ErrorCatchOp e m (a, s) (ErrorCatchOp e m (a, s) (f st) (StateCatchStep @s @m @e @a h1 st)) (StateCatchStep @s @m @e @a h2 st)))
+                    (type (ErrorCatchOp e m (a, s) (f st) (ErrorCatchComp @e @m @(a, s) (StateCatchStep @s @m @e @a h1 st) (StateCatchStep @s @m @e @a h2 st))))
+                    (type (ErrorCatchOp e m (a, s) (f st) (StateCatchStep @s @m @e @a (ErrorCatchComp @e @(StateT s m) @a h1 h2) st)))
+                    ( meCatchAssoc
                         (type (StateCatchStep @s @m @e @a h1 st))
                         (type (StateCatchStep @s @m @e @a h2 st))
                         (f st)
-                        (\err -> case eq err of MkStateTEq eqE -> eqE st)
-                )
-    meCatchAssoc @a h1 h2 mx = case mx of
-        MkStateT f ->
-            MkStateTEq
-                ( \st ->
-                    mTrans
-                        (type (ErrorCatchOp e m (a, s) (ErrorCatchOp e m (a, s) (f st) (StateCatchStep @s @m @e @a h1 st)) (StateCatchStep @s @m @e @a h2 st)))
-                        (type (ErrorCatchOp e m (a, s) (f st) (ErrorCatchComp @e @m @(a, s) (StateCatchStep @s @m @e @a h1 st) (StateCatchStep @s @m @e @a h2 st))))
-                        (type (ErrorCatchOp e m (a, s) (f st) (StateCatchStep @s @m @e @a (ErrorCatchComp @e @(StateT s m) @a h1 h2) st)))
-                        ( meCatchAssoc
-                            (type (StateCatchStep @s @m @e @a h1 st))
-                            (type (StateCatchStep @s @m @e @a h2 st))
-                            (f st)
-                        )
-                        ( meCatchCongR
-                            (type (ErrorCatchComp @e @m @(a, s) (StateCatchStep @s @m @e @a h1 st) (StateCatchStep @s @m @e @a h2 st)))
-                            (type (StateCatchStep @s @m @e @a (ErrorCatchComp @e @(StateT s m) @a h1 h2) st))
-                            (f st)
-                            (\err -> mRefl (type (ErrorCatchOp e m (a, s) (UnStateT (h1 err) st) (StateCatchStep @s @m @e @a h2 st))))
-                        )
-                )
+                    )
+                    ( meCatchCongR
+                        (type (ErrorCatchComp @e @m @(a, s) (StateCatchStep @s @m @e @a h1 st) (StateCatchStep @s @m @e @a h2 st)))
+                        (type (StateCatchStep @s @m @e @a (ErrorCatchComp @e @(StateT s m) @a h1 h2) st))
+                        (f st)
+                        (\err -> mRefl (type (ErrorCatchOp e m (a, s) (UnStateT (h1 err) st) (StateCatchStep @s @m @e @a h2 st))))
+                    )
+            )
 
 -- Lifting instance: WriterT w m
 
@@ -377,33 +367,31 @@ instance (LawfulMonadError e m) => LawfulMonadError e (WriterT w m) where
         MkWriterTEq (\acc -> meCatchPure (type (WriterCatchStep @w @m @e @a h acc)) (x, acc))
     meCatchThrow @a h err =
         MkWriterTEq (\acc -> meCatchThrow (type (WriterCatchStep @w @m @e @a h acc)) err)
-    meCatchCongR @a h1 h2 mx = case mx of
-        MkWriterT f -> \eq ->
-            MkWriterTEq
-                ( \acc ->
-                    meCatchCongR
+    meCatchCongR @a h1 h2 (MkWriterT f) eq =
+        MkWriterTEq
+            ( \acc ->
+                meCatchCongR
+                    (type (WriterCatchStep @w @m @e @a h1 acc))
+                    (type (WriterCatchStep @w @m @e @a h2 acc))
+                    (f acc)
+                    (\err -> case eq err of MkWriterTEq eqE -> eqE acc)
+            )
+    meCatchAssoc @a h1 h2 (MkWriterT f) =
+        MkWriterTEq
+            ( \acc ->
+                mTrans
+                    (type (ErrorCatchOp e m (a, w) (ErrorCatchOp e m (a, w) (f acc) (WriterCatchStep @w @m @e @a h1 acc)) (WriterCatchStep @w @m @e @a h2 acc)))
+                    (type (ErrorCatchOp e m (a, w) (f acc) (ErrorCatchComp @e @m @(a, w) (WriterCatchStep @w @m @e @a h1 acc) (WriterCatchStep @w @m @e @a h2 acc))))
+                    (type (ErrorCatchOp e m (a, w) (f acc) (WriterCatchStep @w @m @e @a (ErrorCatchComp @e @(WriterT w m) @a h1 h2) acc)))
+                    ( meCatchAssoc
                         (type (WriterCatchStep @w @m @e @a h1 acc))
                         (type (WriterCatchStep @w @m @e @a h2 acc))
                         (f acc)
-                        (\err -> case eq err of MkWriterTEq eqE -> eqE acc)
-                )
-    meCatchAssoc @a h1 h2 mx = case mx of
-        MkWriterT f ->
-            MkWriterTEq
-                ( \acc ->
-                    mTrans
-                        (type (ErrorCatchOp e m (a, w) (ErrorCatchOp e m (a, w) (f acc) (WriterCatchStep @w @m @e @a h1 acc)) (WriterCatchStep @w @m @e @a h2 acc)))
-                        (type (ErrorCatchOp e m (a, w) (f acc) (ErrorCatchComp @e @m @(a, w) (WriterCatchStep @w @m @e @a h1 acc) (WriterCatchStep @w @m @e @a h2 acc))))
-                        (type (ErrorCatchOp e m (a, w) (f acc) (WriterCatchStep @w @m @e @a (ErrorCatchComp @e @(WriterT w m) @a h1 h2) acc)))
-                        ( meCatchAssoc
-                            (type (WriterCatchStep @w @m @e @a h1 acc))
-                            (type (WriterCatchStep @w @m @e @a h2 acc))
-                            (f acc)
-                        )
-                        ( meCatchCongR
-                            (type (ErrorCatchComp @e @m @(a, w) (WriterCatchStep @w @m @e @a h1 acc) (WriterCatchStep @w @m @e @a h2 acc)))
-                            (type (WriterCatchStep @w @m @e @a (ErrorCatchComp @e @(WriterT w m) @a h1 h2) acc))
-                            (f acc)
-                            (\err -> mRefl (type (ErrorCatchOp e m (a, w) (UnWriterT (h1 err) acc) (WriterCatchStep @w @m @e @a h2 acc))))
-                        )
-                )
+                    )
+                    ( meCatchCongR
+                        (type (ErrorCatchComp @e @m @(a, w) (WriterCatchStep @w @m @e @a h1 acc) (WriterCatchStep @w @m @e @a h2 acc)))
+                        (type (WriterCatchStep @w @m @e @a (ErrorCatchComp @e @(WriterT w m) @a h1 h2) acc))
+                        (f acc)
+                        (\err -> mRefl (type (ErrorCatchOp e m (a, w) (UnWriterT (h1 err) acc) (WriterCatchStep @w @m @e @a h2 acc))))
+                    )
+            )
