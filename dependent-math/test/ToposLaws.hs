@@ -150,7 +150,6 @@ import Data.Category.Yoneda.Dependent (
     ApplySetoidTag,
     DiscreteSetoid,
     EqS (..),
-    FstP,
     IsSetoid (..),
     PSh (..),
     ProdSetoid,
@@ -158,44 +157,41 @@ import Data.Category.Yoneda.Dependent (
     SetoidHom (..),
     SetoidHomEq (..),
     SetoidOp (..),
-    SndP,
     YonedaObj,
     applySHSpec,
  )
+import Data.Bool.Dependent ((&&) (..))
 import Data.Decision (Void)
 import Data.Nat.Dependent (LE (..), Nat (..))
 import Data.Sigma.Dependent (Sigma (Pair))
+import Data.Tuple.Dependent (fst (..), snd (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
-import Prelude
+import Prelude hiding (fst, snd, (&&))
 
 -- ---------------------------------------------------------------------------
 -- Fixtures for Sheaf and Setoid CCC / SplitMono tests
 -- ---------------------------------------------------------------------------
 
-type family AndBool (x :: Bool) (y :: Bool) :: Bool where
-    AndBool True y = y
-    AndBool False _ = False
-
 data BoolAndTag
 
 type instance
     ApplySetoidTag BoolAndTag (ProdSetoid (DiscreteSetoid Bool) (DiscreteSetoid Bool)) (DiscreteSetoid Bool) p =
-        AndBool (FstP p) (SndP p)
+        fst p && snd p
 
-boolAndEvalAux :: foreach (x :: Bool) -> foreach (y :: Bool) -> Inspect (AndBool x y)
+boolAndEvalAux :: foreach (x :: Bool) -> foreach (y :: Bool) -> Inspect (x && y)
 boolAndEvalAux True y = Reveal y Refl
 boolAndEvalAux False _ = Reveal False Refl
 
 boolAndEval ::
     foreach (p :: (Bool, Bool)) ->
-    Inspect (AndBool (FstP p) (SndP p))
+    Inspect (fst p && snd p)
 boolAndEval (x, y) = boolAndEvalAux x y
 
 boolAndRespects ::
     foreach (p1 :: (Bool, Bool)) ->
     foreach (p2 :: (Bool, Bool)) ->
     EqS (ProdSetoid (DiscreteSetoid Bool) (DiscreteSetoid Bool)) p1 p2 ->
-    EqS (DiscreteSetoid Bool) (AndBool (FstP p1) (SndP p1)) (AndBool (FstP p2) (SndP p2))
+    EqS (DiscreteSetoid Bool) (fst p1 && snd p1) (fst p2 && snd p2)
 boolAndRespects _ _ (MkEqS (MkProdSetoidEq (MkEqS Refl) (MkEqS Refl))) =
     MkEqS Refl
 
@@ -218,11 +214,11 @@ data BoolUnitFstTag
 
 type instance
     ApplySetoidTag BoolUnitFstTag (ProdSetoid (DiscreteSetoid Bool) (DiscreteSetoid ())) (DiscreteSetoid Bool) p =
-        FstP p
+        fst p
 
 boolUnitFstEval ::
     foreach (p :: (Bool, ())) ->
-    Inspect (FstP p)
+    Inspect (fst p)
 boolUnitFstEval (b, _) = Reveal b Refl
 
 boolUnitFstOp :: SetoidOp BoolUnitFstTag (ProdSetoid (DiscreteSetoid Bool) (DiscreteSetoid ())) (DiscreteSetoid Bool)

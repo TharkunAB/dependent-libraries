@@ -163,7 +163,6 @@ import Data.Category.Yoneda.Dependent (
     ApplySetoidTag,
     DiscreteSetoid,
     EqS (..),
-    FstP,
     IsSetoid (..),
     ProdSetoid,
     ProdSetoidEq (..),
@@ -173,7 +172,6 @@ import Data.Category.Yoneda.Dependent (
     SetoidHom (..),
     SetoidHomEq (..),
     SetoidOp (..),
-    SndP,
     applySHSpec,
     respectsSH,
     setoidDomObj,
@@ -182,6 +180,7 @@ import Data.Decision (Void, absurd)
 import Data.Kind (Type)
 import Data.Nat.Dependent (LE (..), Nat (..), maxNat (..), minNat (..))
 import Data.Sigma.Dependent (Sigma (Pair))
+import Data.Tuple.Dependent (fst (..), snd (..))
 import Data.Type.Equality.Dependent (Inspect (..), cong2, (:~:) (Refl))
 import Prelude (Either (..))
 
@@ -2298,14 +2297,14 @@ data SetoidFstTag
 data SetoidSndTag
 data SetoidFanTag (x :: Type) (a :: Type) (b :: Type) (h1 :: SetoidHom x a) (h2 :: SetoidHom x b)
 
-type instance ApplySetoidTag SetoidFstTag (ProdSetoid a b) a p = FstP p
-type instance ApplySetoidTag SetoidSndTag (ProdSetoid a b) b p = SndP p
+type instance ApplySetoidTag SetoidFstTag (ProdSetoid a b) a p = fst p
+type instance ApplySetoidTag SetoidSndTag (ProdSetoid a b) b p = snd p
 type instance ApplySetoidTag (SetoidFanTag x a b h1 h2) x (ProdSetoid a b) z = '(ApplySH h1 z, ApplySH h2 z)
 
-setoidFstEval :: forall {a :: Type} {b :: Type}. foreach (p :: (a, b)) -> Inspect (FstP p)
+setoidFstEval :: forall {a :: Type} {b :: Type}. foreach (p :: (a, b)) -> Inspect (fst p)
 setoidFstEval (x, _) = Reveal x Refl
 
-setoidSndEval :: forall {a :: Type} {b :: Type}. foreach (p :: (a, b)) -> Inspect (SndP p)
+setoidSndEval :: forall {a :: Type} {b :: Type}. foreach (p :: (a, b)) -> Inspect (snd p)
 setoidSndEval (_, y) = Reveal y Refl
 
 setoidFstOp :: forall (a :: Type) (b :: Type). (IsSetoid a, IsSetoid b) => SetoidOp SetoidFstTag (ProdSetoid a b) a

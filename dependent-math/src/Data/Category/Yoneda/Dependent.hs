@@ -24,8 +24,6 @@ module Data.Category.Yoneda.Dependent (
     (~==~),
     DiscreteSetoid,
     HomSetoid,
-    FstP,
-    SndP,
     ProdSetoid,
     ProdSetoidEq (..),
     ExpSetoid,
@@ -103,6 +101,7 @@ import Data.Category.Functor.Dependent (
     (~==),
  )
 import Data.Kind (Constraint, Type)
+import Data.Tuple.Dependent (fst (..), snd (..))
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (Inspect (..), sym, trans, (:~:) (Refl))
 import Prelude ()
@@ -204,24 +203,16 @@ instance (PropagatesObj hom, CatObj hom a, CatObj hom b) => IsSetoid (HomSetoid 
     sSym (MkEqS e) = MkEqS (eqSym e)
     sTrans (MkEqS e1) (MkEqS e2) = MkEqS (eqTrans e1 e2)
 
--- | First projection of a promoted pair.
-type family FstP (p :: (a, b)) :: a where
-    FstP '(x, _) = x
-
--- | Second projection of a promoted pair.
-type family SndP (p :: (a, b)) :: b where
-    SndP '(_, y) = y
-
 -- | Product setoid of two setoids @s@ and @t@ with componentwise equivalence.
 data ProdSetoid (s :: Type) (t :: Type)
 
--- | Componentwise equivalence on pairs of setoid elements using 'FstP' and 'SndP'.
+-- | Componentwise equivalence on pairs of setoid elements using 'fst' and 'snd'.
 type ProdSetoidEq :: forall (s :: Type) -> forall (t :: Type) -> (SCarrier s, SCarrier t) -> (SCarrier s, SCarrier t) -> Type
 data ProdSetoidEq s t p1 p2 where
     MkProdSetoidEq ::
         forall {s :: Type} {t :: Type} {p1 :: (SCarrier s, SCarrier t)} {p2 :: (SCarrier s, SCarrier t)}.
-        EqS s (FstP p1) (FstP p2) ->
-        EqS t (SndP p1) (SndP p2) ->
+        EqS s (fst p1) (fst p2) ->
+        EqS t (snd p1) (snd p2) ->
         ProdSetoidEq s t p1 p2
 
 type instance SCarrier (ProdSetoid s t) = (SCarrier s, SCarrier t)
@@ -313,10 +304,10 @@ type family ApplySH h x where
     ApplySH (SetoidBase @tag @s @t _) x = ApplySetoidTag tag s t x
     ApplySH (SetoidPreComp f :: SetoidHom (HomSetoid hom b c) (HomSetoid hom a c)) g = CompMor hom a b c g f
     ApplySH (SetoidPostComp g :: SetoidHom (HomSetoid hom a c) (HomSetoid hom a d)) h = CompMor hom a c d g h
-    ApplySH (SetoidPairMap h1 h2) p = '(ApplySH h1 (FstP p), ApplySH h2 (SndP p))
+    ApplySH (SetoidPairMap h1 h2) p = '(ApplySH h1 (fst p), ApplySH h2 (snd p))
     ApplySH (SetoidExpPost h) k = SFPost h k
     ApplySH SetoidCurryUnit x = SFPairWith x
-    ApplySH SetoidCurryCounit p = ApplySF (SndP p) (FstP p)
+    ApplySH SetoidCurryCounit p = ApplySF (snd p) (fst p)
     ApplySH SetoidReaderUnit x = SFConst x
     ApplySH SetoidReaderJoin ff = SFDiag ff
 
@@ -531,7 +522,7 @@ respectsSHCurryCounit2 ::
     foreach (k1 :: SetoidFun d a) ->
     foreach (p2 :: (d, SetoidFun d a)) ->
     EqS (ProdSetoid (DiscreteSetoid d) (ExpSetoid d a)) '(e1, k1) p2 ->
-    EqS a (ApplySF k1 e1) (ApplySF (SndP p2) (FstP p2))
+    EqS a (ApplySF k1 e1) (ApplySF (snd p2) (fst p2))
 respectsSHCurryCounit2 e1 _ (_, _) (MkEqS (MkProdSetoidEq (MkEqS Refl) (MkEqS (MkSetoidFunEq eqK)))) =
     eqK e1
 
@@ -552,7 +543,7 @@ respectsSHPairMap2 ::
     foreach (y1 :: SCarrier s2) ->
     foreach (p2 :: (SCarrier s1, SCarrier s2)) ->
     EqS (ProdSetoid s1 s2) '(x1, y1) p2 ->
-    EqS (ProdSetoid t1 t2) '(ApplySH h1 x1, ApplySH h2 y1) '(ApplySH h1 (FstP p2), ApplySH h2 (SndP p2))
+    EqS (ProdSetoid t1 t2) '(ApplySH h1 x1, ApplySH h2 y1) '(ApplySH h1 (fst p2), ApplySH h2 (snd p2))
 respectsSHPairMap2 h1 h2 x1 y1 (x2, y2) (MkEqS (MkProdSetoidEq ex ey)) =
     MkEqS (MkProdSetoidEq (respectsSH h1 x1 x2 ex) (respectsSH h2 y1 y2 ey))
 

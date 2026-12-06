@@ -170,7 +170,6 @@ import Data.Category.Yoneda.Dependent (
     ApplySetoidTag,
     DiscreteSetoid,
     EqS (..),
-    FstP,
     IsSetoid (..),
     ProdSetoid,
     ProdSetoidEq (..),
@@ -180,7 +179,6 @@ import Data.Category.Yoneda.Dependent (
     SetoidHom (..),
     SetoidHomEq (..),
     SetoidOp (..),
-    SndP,
     applySHSpec,
     respectsSH,
     setoidDomObj,
@@ -189,6 +187,7 @@ import Data.Category.Yoneda.Dependent (
 import Data.Decision (Void, absurd)
 import Data.Kind (Type)
 import Data.Sigma.Dependent (Sigma (Pair))
+import Data.Tuple.Dependent (fst (..), snd (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import Prelude (Bool (..), Either (..))
 
@@ -771,8 +770,8 @@ data PairView (u :: Type) (v :: Type) (p :: (u, v)) where
         Inspect x ->
         Inspect y ->
         (p :~: '(x, y)) ->
-        (FstP p :~: x) ->
-        (SndP p :~: y) ->
+        (fst p :~: x) ->
+        (snd p :~: y) ->
         PairView u v p
 
 pairView ::
@@ -813,13 +812,13 @@ data ExpEvalTag (a :: Type) (b :: Type)
 
 type instance
     ApplySetoidTag (ExpEvalTag a b) (ProdSetoid (ExpObjSetoid a b) a) b p =
-        EvalExpElem (FstP p) (SndP p)
+        EvalExpElem (fst p) (snd p)
 
 expEvalSpec ::
     forall {a :: Type} {b :: Type}.
     (IsSetoid a, IsSetoid b) =>
     foreach (p :: (ExpElem a b, SCarrier a)) ->
-    Inspect (EvalExpElem (FstP p) (SndP p))
+    Inspect (EvalExpElem (fst p) (snd p))
 expEvalSpec (e, y) = evalExpElemSpec e y
 
 expEvalRespects ::
@@ -828,7 +827,7 @@ expEvalRespects ::
     foreach (p1 :: (ExpElem a b, SCarrier a)) ->
     foreach (p2 :: (ExpElem a b, SCarrier a)) ->
     EqS (ProdSetoid (ExpObjSetoid a b) a) p1 p2 ->
-    EqS b (EvalExpElem (FstP p1) (SndP p1)) (EvalExpElem (FstP p2) (SndP p2))
+    EqS b (EvalExpElem (fst p1) (snd p1)) (EvalExpElem (fst p2) (snd p2))
 expEvalRespects p1 p2 eqP =
     case pairView p1 of
         MkPairView _ (Reveal y1 Refl) Refl Refl Refl ->
