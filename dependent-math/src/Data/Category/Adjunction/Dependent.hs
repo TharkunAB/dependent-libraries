@@ -47,10 +47,6 @@ module Data.Category.Adjunction.Dependent (
     CurryUnitNT,
     CurryCounitNT,
     curryAdjunction,
-    SingNat (..),
-    SingNatTy,
-    singNatSpec,
-    singNatToKnown,
     NatLECat (..),
     natLEDom (..),
     natLECod (..),
@@ -1900,39 +1896,27 @@ curryAdjunction =
 -- Concrete verified adjunction 2: Peano Galois connection (minus - k) -| (plus k)
 -- ---------------------------------------------------------------------------
 
--- | Singleton Peano natural number carrying a runtime copy of @n@.
-data SingNat (n :: Nat) where
-    SZero :: SingNat Zero
-    SSucc :: SingNat n -> SingNat (Succ n)
-
--- | Compute the canonical 'SingNat' singleton for a type-level 'Nat'.
-type SingNatTy :: forall (n :: Nat) -> SingNat n
-type family SingNatTy n where
-    SingNatTy Zero = SZero
-    SingNatTy (Succ n) = SSucc (SingNatTy n)
-
--- | Runtime witness of 'SingNatTy'.
-singNatSpec :: foreach (n :: Nat) -> Inspect (SingNatTy n)
-singNatSpec Zero = Reveal SZero Refl
-singNatSpec (Succ n) = case singNatSpec n of
-    Reveal sn Refl -> Reveal (SSucc sn) Refl
-
--- | Extract a 'KnownPeano' dictionary from a 'SingNat' singleton.
-singNatToKnown :: forall {n :: Nat}. SingNat n -> Dict (KnownPeano n)
-singNatToKnown SZero = Dict
-singNatToKnown (SSucc sn) = case singNatToKnown sn of
+-- | Extract a 'KnownPeano' dictionary from a retained 'Nat'.
+natToKnownPeano :: foreach (n :: Nat) -> Dict (KnownPeano n)
+natToKnownPeano Zero = Dict
+natToKnownPeano (Succ n) = case natToKnownPeano n of
     Dict -> Dict
 
--- | Preorder category of known Peano naturals ordered by 'LE'.
-data NatLECat (m :: Nat) (n :: Nat) = MkNatLECat (SingNat m) (SingNat n) (PreorderMor LE m n)
+-- | Preorder category of Peano naturals ordered by 'LE' with retained endpoint indices.
+data NatLECat (m :: Nat) (n :: Nat) where
+    MkNatLECat ::
+        foreach (m :: Nat) ->
+        foreach (n :: Nat) ->
+        PreorderMor LE m n ->
+        NatLECat m n
 
--- | Project the domain singleton from 'NatLECat'.
-natLEDom :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> SingNat m
-natLEDom (MkNatLECat sm _ _) = sm
+-- | Project the domain natural from 'NatLECat'.
+natLEDom :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> Nat
+natLEDom (MkNatLECat m _ _) = m
 
--- | Project the codomain singleton from 'NatLECat'.
-natLECod :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> SingNat n
-natLECod (MkNatLECat _ sn _) = sn
+-- | Project the codomain natural from 'NatLECat'.
+natLECod :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> Nat
+natLECod (MkNatLECat _ n _) = n
 
 -- | Project the underlying 'PreorderMor' from 'NatLECat'.
 unNatLE :: forall {m :: Nat} {n :: Nat}. NatLECat m n -> PreorderMor LE m n
@@ -1940,7 +1924,7 @@ unNatLE (MkNatLECat _ _ p) = p
 
 -- | Compose two 'NatLECat' morphisms.
 compNatLE :: forall {m :: Nat} {n :: Nat} {p :: Nat}. NatLECat n p -> NatLECat m n -> NatLECat m p
-compNatLE (MkNatLECat _ sp g) (MkNatLECat sm _ f) = MkNatLECat sm sp (compPreorder g f)
+compNatLE (MkNatLECat _ p g) (MkNatLECat m _ f) = MkNatLECat m p (compPreorder g f)
 
 -- | The type-level name of 'natLEDom'.
 type NatLEDom (p :: NatLECat m n) = natLEDom p
@@ -1953,13 +1937,12 @@ type UnNatLE (p :: NatLECat m n) = unNatLE p
 
 type instance CatObj NatLECat n = KnownPeano n
 type instance MorEq NatLECat m n p q = ThinEq p q
-type instance IdMor NatLECat n = MkNatLECat (SingNatTy n) (SingNatTy n) PreId
+type instance IdMor NatLECat n = MkNatLECat n n PreId
 type instance CompMor NatLECat m n p g f = compNatLE g f
 
 instance GenCat NatLECat where
     idSpec @n = case peanoSpec @n of
-        Reveal nv Refl -> case singNatSpec nv of
-            Reveal sn Refl -> Reveal (MkNatLECat sn sn PreId) Refl
+        Reveal nv Refl -> Reveal (MkNatLECat nv nv PreId) Refl
     compSpec g f = Reveal (compNatLE g f) Refl
     eqRefl = MkEqMor MkThinEq
     eqSym (MkEqMor MkThinEq) = MkEqMor MkThinEq
@@ -1970,8 +1953,8 @@ instance GenCat NatLECat where
     compAssocE _ _ _ = MkEqMor MkThinEq
 
 instance PropagatesObj NatLECat where
-    domObj (MkNatLECat sm _ _) = singNatToKnown sm
-    codObj (MkNatLECat _ sn _) = singNatToKnown sn
+    domObj (MkNatLECat m _ _) = natToKnownPeano m
+    codObj (MkNatLECat _ n _) = natToKnownPeano n
 
 -- | Truncated Peano subtraction (monus): @minusNat n k = max(0, n - k)@.
 minusNat :: Nat -> Nat -> Nat
@@ -2007,14 +1990,9 @@ knownPeanoMinus = case peanoSpec @n of
         foreach (x :: Nat) ->
         foreach (y :: Nat) ->
         Dict (KnownPeano (minusNat x y))
-    go x Zero = goKnown x
+    go x Zero = natToKnownPeano x
     go Zero (Succ _) = Dict
     go (Succ x) (Succ y) = go x y
-
-    goKnown :: foreach (x :: Nat) -> Dict (KnownPeano x)
-    goKnown Zero = Dict
-    goKnown (Succ x) = case goKnown x of
-        Dict -> Dict
 
 -- | Monotone addition functor @plus k@ on 'NatLECat'.
 data NatPlusLEF (k :: Nat)
@@ -2030,7 +2008,7 @@ type family PlusPre k p where
     PlusPre k (PreStep mn) = PreStep (PlusLE k mn)
 
 type instance FObj (NatPlusLEF k) n = plus k n
-type instance FMap (NatPlusLEF k) NatLECat NatLECat m n p = MkNatLECat (SingNatTy (plus k m)) (SingNatTy (plus k n)) (PlusPre k (unNatLE p))
+type instance FMap (NatPlusLEF k) NatLECat NatLECat m n p = MkNatLECat (plus k m) (plus k n) (PlusPre k (unNatLE p))
 type instance FunctorExtra (NatPlusLEF k) NatLECat NatLECat = KnownPeano k
 
 plusLESpec ::
@@ -2061,16 +2039,14 @@ plusNatLESpec ::
     forall (k :: Nat) {m :: Nat} {n :: Nat}.
     (KnownPeano k, KnownPeano m, KnownPeano n) =>
     foreach (p :: NatLECat m n) ->
-    Inspect (MkNatLECat (SingNatTy (plus k m)) (SingNatTy (plus k n)) (PlusPre k (unNatLE p)))
+    Inspect (MkNatLECat (plus k m) (plus k n) (PlusPre k (unNatLE p)))
 plusNatLESpec (MkNatLECat _ _ p) = case peanoSpec @k of
     Reveal kv Refl -> case knownPeanoPlus @k @m of
         Dict -> case knownPeanoPlus @k @n of
             Dict -> case peanoSpec @(plus k m) of
                 Reveal kmv Refl -> case peanoSpec @(plus k n) of
-                    Reveal knv Refl -> case singNatSpec kmv of
-                        Reveal skm Refl -> case singNatSpec knv of
-                            Reveal skn Refl -> case plusPreSpec kv p of
-                                Reveal r Refl -> Reveal (MkNatLECat skm skn r) Refl
+                    Reveal knv Refl -> case plusPreSpec kv p of
+                        Reveal r Refl -> Reveal (MkNatLECat kmv knv r) Refl
 
 instance (KnownPeano k) => GenFunctor (NatPlusLEF k) NatLECat NatLECat where
     fExtraDict = Dict
@@ -2095,7 +2071,7 @@ type family MinusPre k p where
     MinusPre k (PreStep mn) = PreStep (MinusLE k mn)
 
 type instance FObj (NatMinusLEF k) n = minusNat n k
-type instance FMap (NatMinusLEF k) NatLECat NatLECat m n p = MkNatLECat (SingNatTy (minusNat m k)) (SingNatTy (minusNat n k)) (MinusPre k (unNatLE p))
+type instance FMap (NatMinusLEF k) NatLECat NatLECat m n p = MkNatLECat (minusNat m k) (minusNat n k) (MinusPre k (unNatLE p))
 type instance FunctorExtra (NatMinusLEF k) NatLECat NatLECat = KnownPeano k
 
 minusLESuccSpec ::
@@ -2127,16 +2103,14 @@ minusNatLESpec ::
     forall (k :: Nat) {m :: Nat} {n :: Nat}.
     (KnownPeano k, KnownPeano m, KnownPeano n) =>
     foreach (p :: NatLECat m n) ->
-    Inspect (MkNatLECat (SingNatTy (minusNat m k)) (SingNatTy (minusNat n k)) (MinusPre k (unNatLE p)))
+    Inspect (MkNatLECat (minusNat m k) (minusNat n k) (MinusPre k (unNatLE p)))
 minusNatLESpec (MkNatLECat _ _ p) = case peanoSpec @k of
     Reveal kv Refl -> case knownPeanoMinus @m @k of
         Dict -> case knownPeanoMinus @n @k of
             Dict -> case peanoSpec @(minusNat m k) of
                 Reveal mkv Refl -> case peanoSpec @(minusNat n k) of
-                    Reveal nkv Refl -> case singNatSpec mkv of
-                        Reveal smk Refl -> case singNatSpec nkv of
-                            Reveal snk Refl -> case minusPreSpec kv p of
-                                Reveal r Refl -> Reveal (MkNatLECat smk snk r) Refl
+                    Reveal nkv Refl -> case minusPreSpec kv p of
+                        Reveal r Refl -> Reveal (MkNatLECat mkv nkv r) Refl
 
 instance (KnownPeano k) => GenFunctor (NatMinusLEF k) NatLECat NatLECat where
     fExtraDict = Dict
@@ -2198,11 +2172,11 @@ data GaloisCounitNT (k :: Nat)
 
 type instance
     NtComp (GaloisUnitNT k) NatLECat NatLECat IdF (CompF (NatPlusLEF k) (NatMinusLEF k) NatLECat) m =
-        MkNatLECat (SingNatTy m) (SingNatTy (plus k (minusNat m k))) (PreStep (GaloisUnitLE k m))
+        MkNatLECat m (plus k (minusNat m k)) (PreStep (GaloisUnitLE k m))
 
 type instance
     NtComp (GaloisCounitNT k) NatLECat NatLECat (CompF (NatMinusLEF k) (NatPlusLEF k) NatLECat) IdF n =
-        MkNatLECat (SingNatTy (minusNat (plus k n) k)) (SingNatTy n) (PreStep (GaloisCounitLE k n))
+        MkNatLECat (minusNat (plus k n) k) n (PreStep (GaloisCounitLE k n))
 
 -- | Verified Galois connection @(minusNat - k) -| (plus k)@ on Peano naturals.
 minusPlusGalois ::
@@ -2217,10 +2191,9 @@ minusPlusGalois =
                     Reveal mv Refl -> case knownPeanoMinus @m @k of
                         Dict -> case knownPeanoPlus @k @(minusNat m k) of
                             Dict -> case peanoSpec @(plus k (minusNat m k)) of
-                                Reveal kmv Refl -> case singNatSpec mv of
-                                    Reveal sm Refl -> case singNatSpec kmv of
-                                        Reveal skm Refl -> case galoisUnitLESpec kv mv of
-                                            Reveal r Refl -> Reveal (MkNatLECat sm skm (PreStep r)) Refl
+                                Reveal kmv Refl -> case galoisUnitLESpec kv mv of
+                                    Reveal r Refl -> case Reveal (PreStep r) Refl of
+                                        Reveal pr Refl -> Reveal (MkNatLECat mv kmv pr) Refl
             )
             (\ @_ @_ _ -> MkEqMor MkThinEq)
         )
@@ -2230,10 +2203,9 @@ minusPlusGalois =
                     Reveal nv Refl -> case knownPeanoPlus @k @n of
                         Dict -> case knownPeanoMinus @(plus k n) @k of
                             Dict -> case peanoSpec @(minusNat (plus k n) k) of
-                                Reveal knv Refl -> case singNatSpec knv of
-                                    Reveal skn Refl -> case singNatSpec nv of
-                                        Reveal sn Refl -> case galoisCounitLESpec kv nv of
-                                            Reveal r Refl -> Reveal (MkNatLECat skn sn (PreStep r)) Refl
+                                Reveal knv Refl -> case galoisCounitLESpec kv nv of
+                                    Reveal r Refl -> case Reveal (PreStep r) Refl of
+                                        Reveal pr Refl -> Reveal (MkNatLECat knv nv pr) Refl
             )
             (\ @_ @_ _ -> MkEqMor MkThinEq)
         )

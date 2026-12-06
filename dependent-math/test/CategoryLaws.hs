@@ -205,7 +205,7 @@ checkAdjunctions =
                         Fun.MkIsGenCatIso (Fun.MkEqMor MkThinEq) (Fun.MkEqMor MkThinEq) -> True
         galoisHomOk =
             let gMor :: Adj.NatLECat (Succ (Succ Zero)) (Succ (Succ Zero))
-                gMor = Adj.MkNatLECat (Adj.SSucc (Adj.SSucc Adj.SZero)) (Adj.SSucc (Adj.SSucc Adj.SZero)) (PreStep (LESucc (LESucc LEZero)))
+                gMor = Adj.MkNatLECat (Succ (Succ Zero)) (Succ (Succ Zero)) (PreStep (LESucc (LESucc LEZero)))
              in case galoisHom of
                     Adj.MkHomAdjunction _ _ _ _ toFrom _ _ _ ->
                         case toFrom @(Succ (Succ Zero)) @Zero gMor of
