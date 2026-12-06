@@ -65,14 +65,13 @@ leNatBool (Succ m) (Succ n) = leNatBool m n
 {- Note [Zero-bit 4-word Leftist Heap]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Constructor 'HNode' retains the key @foreach (x :: k)@ and the right-spine rank
-of its right child @foreach (rr :: Nat)@. It binds the rank of its left child
-as the existential @forall (rl :: Nat).@ and has three zero-bit equality
-constraints:
-  - @r ~ Succ rr@ (the node's rank equals one plus its right-spine rank),
+of its right child @foreach (rr :: Nat)@, indexes the result directly by
+@Succ rr@, binds the left child rank existentially as @forall (rl :: Nat).@,
+and carries two zero-bit equality constraints:
   - @isNotGT (cmpExt cmp lo (Key x)) ~ True@ (min-heap ordering below @lo@),
   - @leNatBool rr rl ~ True@ (the leftist rank invariant @rr <= rl@).
 
-GHC unboxes all three constraints into @ZeroBitRep@ @~#@ coercions, so each
+GHC unboxes all equality evidence into @ZeroBitRep@ @~#@ coercions, so each
 heap node occupies the exact 4 payload words @(x, rr, l, r)@ of an unverified
 Okasaki leftist heap. A match on 'HNode' gives the rank @Succ rr@ in O(1).
 
@@ -85,14 +84,14 @@ and runs in O(1) time via transitivity of @isNotGT . cmpExt@.
 data LeftistHeap (cmp :: k %U -> k %U -> Ordering) (lo :: Ext k) (r :: Nat) where
     HEmpty :: LeftistHeap cmp lo Zero
     HNode ::
-        forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k} {r :: Nat}.
+        forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k}.
         foreach (x :: k) ->
         foreach (rr :: Nat) ->
         forall (rl :: Nat).
-        (r ~ Succ rr, isNotGT (cmpExt cmp lo (Key x)) ~ True, leNatBool rr rl ~ True) =>
+        (isNotGT (cmpExt cmp lo (Key x)) ~ True, leNatBool rr rl ~ True) =>
         !(LeftistHeap cmp (Key x) rl) ->
         !(LeftistHeap cmp (Key x) rr) ->
-        LeftistHeap cmp lo r
+        LeftistHeap cmp lo (Succ rr)
 
 -- | Leftist heap with an existential rank at lower bound @lo@.
 data SomeRankHeap (cmp :: k %U -> k %U -> Ordering) (lo :: Ext k) where

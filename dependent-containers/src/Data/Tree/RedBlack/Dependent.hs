@@ -79,19 +79,19 @@ data RB (cmp :: k %U -> k %U -> Ordering) (lo :: Ext k) (hi :: Ext k) (c :: Colo
     RBLeaf :: RB cmp lo hi B Zero v
     RNode ::
         foreach (k0 :: k) ->
-        (c ~ R, cmpExt cmp lo (Key k0) ~ LT, cmpExt cmp (Key k0) hi ~ LT) =>
+        (cmpExt cmp lo (Key k0) ~ LT, cmpExt cmp (Key k0) hi ~ LT) =>
         v ->
         !(RB cmp lo (Key k0) B bh v) ->
         !(RB cmp (Key k0) hi B bh v) ->
-        RB cmp lo hi c bh v
+        RB cmp lo hi R bh v
     BNode ::
         foreach (k0 :: k) ->
         forall (cl :: Color) (cr :: Color) (bh' :: Nat).
-        (c ~ B, bh ~ Succ bh', cmpExt cmp lo (Key k0) ~ LT, cmpExt cmp (Key k0) hi ~ LT) =>
+        (cmpExt cmp lo (Key k0) ~ LT, cmpExt cmp (Key k0) hi ~ LT) =>
         v ->
         !(RB cmp lo (Key k0) cl bh' v) ->
         !(RB cmp (Key k0) hi cr bh' v) ->
-        RB cmp lo hi c bh v
+        RB cmp lo hi B (Succ bh') v
 
 -- | Valid Red-Black tree of black-height @bh@ with an existential root color.
 data AnyRB (cmp :: k %U -> k %U -> Ordering) (lo :: Ext k) (hi :: Ext k) (bh :: Nat) (v :: Type) where

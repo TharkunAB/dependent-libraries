@@ -116,17 +116,21 @@ lookupAVL = \ @k @lo @hi @h @v cmp q t ->
   `PlainBST.PNode`, with zero proof words (`co`, `co1` are zero-bit coercions).
 - `AVL.ANode` uses a single heap object of 5 payload words `(k0, bal, v, l, r)`,
   with zero proof words and no wrapper indirection.
-- `RB.RNode` and `RB.BNode` (`Data.Tree.RedBlack.Dependent`) place
-  `c ~ R` / `(c ~ B, bh ~ Succ bh')` alongside both bound equalities in the
-  `(~) =>` context after `foreach (k0 :: k) ->`. GHC unboxes all 3–4 equality
-  constraints directly into zero-bit `~#` coercions, giving each Red-Black node
+- `RB.RNode` and `RB.BNode` (`Data.Tree.RedBlack.Dependent`) index their
+  result color and black-height directly (`RB cmp lo hi R bh v` and
+  `RB cmp lo hi B (Succ bh') v`) while placing both bound equalities in the
+  `(~) =>` context after `foreach (k0 :: k) ->`. GHC unboxes all equality
+  evidence directly into zero-bit `~#` coercions, giving each Red-Black node
   the exact 4 payload words `(k0, v, l, r)` of an unverified Red-Black tree
   while statically enforcing ordering, color, and uniform black-height.
-- `Heap.HNode` (`Data.Heap.Dependent`) places `(r ~ Succ rr, isNotGT (cmpExt cmp lo (Key x)) ~ True, leNatBool rr rl ~ True)`
-  in the `(~) =>` context after `foreach (x :: k) ->`. GHC unboxes all three
-  constraints into zero-bit `~#` coercions, giving each Leftist Heap node the
-  exact 4 payload words `(x, rank, l, r)` of an unverified Okasaki leftist heap
-  while statically enforcing min-heap order and the leftist rank invariant.
+- `Heap.HNode` (`Data.Heap.Dependent`) indexes its result rank directly as
+  `LeftistHeap cmp lo (Succ rr)` while placing
+  `(isNotGT (cmpExt cmp lo (Key x)) ~ True, leNatBool rr rl ~ True)` in the
+  `(~) =>` context after `foreach (x :: k) ->` and `foreach (rr :: Nat) ->`.
+  GHC unboxes all equality evidence into zero-bit `~#` coercions, giving each
+  Leftist Heap node the exact 4 payload words `(x, rank, l, r)` of an
+  unverified Okasaki leftist heap while statically enforcing min-heap order
+  and the leftist rank invariant.
 - All `forall` index parameters (`@k`, `@lo`, `@hi`, `@h`, `@hl`, `@hr`, `@c`,
   `@cl`, `@cr`, `@bh`, `@bh'`, `@r`, `@rl`, `@rr`) erase completely.
 
