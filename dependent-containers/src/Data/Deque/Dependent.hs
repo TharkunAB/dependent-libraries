@@ -8,7 +8,7 @@
 
 Every non-empty deque of length @>= 2@ ('DDeep') keeps both its @front@ and
 @rear@ vectors strictly non-empty (@Vec a (Succ f)@ and @Vec a (Succ r)@)
-together with a zero-bit length equality @(plus f r ~ m)@:
+and indexes its result directly by @Succ (Succ (plus f r))@:
 
 - 'headD' and 'lastD' are total and strictly O(1) worst-case on any
   @Deque (Succ n) a@.
@@ -50,7 +50,6 @@ import Data.List.Dependent (reverseShunt, (++))
 import Data.Nat.Dependent (Nat (..), natToInt, plus (..))
 import Data.Nat.Dependent.Properties (plusComm, plusSucc, plusZero)
 import Data.Sigma.Dependent (Sigma (Pair))
-import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 import Data.Vec.Dependent (
     Vec (..),
@@ -67,9 +66,9 @@ import Prelude (Bool (..), Eq (..), Int, Show (..), showList, showString, (.))
 'Deque n a' has three constructors:
 - 'DEmpty' for @n = 0@,
 - 'DSingle' for @n = 1@,
-- 'DDeep' for @n = Succ (Succ m)@, storing retained @f@ and @r@ with zero-bit
-  @(plus f r ~ m) =>@ and strict non-empty vectors @!(Vec a (Succ f))@ and
-  @!(Vec a (Succ r))@ (with @rear@ stored in reverse order).
+- 'DDeep' for @n = Succ (Succ (plus f r))@, retaining @f@ and @r@ with strict
+  non-empty vectors @!(Vec a (Succ f))@ and @!(Vec a (Succ r))@ (with @rear@
+  stored in reverse order).
 
 Because every 'DDeep' has at least one element at both ends, 'headD' and
 'lastD' inspect only the head of @front@ or @rear@ in O(1) worst-case time.
@@ -84,13 +83,12 @@ data Deque (n :: Nat) (a :: Type) where
     DEmpty :: Deque Zero a
     DSingle :: a -> Deque (Succ Zero) a
     DDeep ::
-        forall {n :: Nat} {a :: Type}.
+        forall {a :: Type}.
         foreach (f :: Nat) ->
         foreach (r :: Nat) ->
-        (n ~ Succ (Succ (plus f r))) =>
         !(Vec a (Succ f)) ->
         !(Vec a (Succ r)) ->
-        Deque n a
+        Deque (Succ (Succ (plus f r))) a
 
 -- | Double-ended queue paired with its existential runtime length @n :: Nat@.
 type SomeDeque a = some (n :: Nat) | Deque n a
@@ -103,11 +101,9 @@ instance (Show a) => Show (Deque n a) where
 
 data HalfNat (m :: Nat) where
     MkHalfNat ::
-        forall {m :: Nat}.
         foreach (lo :: Nat) ->
         foreach (hi :: Nat) ->
-        (plus lo hi ~ m) =>
-        HalfNat m
+        HalfNat (plus lo hi)
 
 halfSplitNat :: foreach (m :: Nat) -> HalfNat m
 halfSplitNat Zero = MkHalfNat Zero Zero

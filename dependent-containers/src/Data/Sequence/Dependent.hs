@@ -69,11 +69,10 @@ two purposes:
 @(some (m :: Nat) | m :~: n)@. A match on @Pair s Refl@ gives a retained
 'Nat' @s@ that is equal to the index @n@.
 
-The constructors relate the retained size @s@ to the result index @n@ with
-the equality @n ~ s@. GHC rejects @s@ itself as the result index of these
-constructors, because they also bind existential sizes and the result type
-has the parameter @f@. The retained fields are lazy: a @foreach@ field
-cannot have a strictness annotation.
+The constructors 'Node2', 'Node3', and 'Deep' index the result directly by
+their retained size @s@ while relating @s@ to the existential child sizes via
+@s ~ plus ...@. The retained fields are lazy: a @foreach@ field cannot have a
+strictness annotation.
 -}
 
 congPlusL :: forall (a :: Nat) -> forall {b :: Nat} {c :: Nat}. b :~: c -> plus a b :~: plus a c
@@ -111,22 +110,22 @@ instance Measured (Elem a) where
 -- | Internal 2-3 node that retains its total leaf count.
 data Node (f :: Nat -> Type) (n :: Nat) where
     Node2 ::
-        forall {f :: Nat -> Type} {n :: Nat}.
+        forall {f :: Nat -> Type}.
         foreach (s :: Nat) ->
         forall (a :: Nat) (b :: Nat).
-        (n ~ s, s ~ plus a b) =>
+        (s ~ plus a b) =>
         !(f a) ->
         !(f b) ->
-        Node f n
+        Node f s
     Node3 ::
-        forall {f :: Nat -> Type} {n :: Nat}.
+        forall {f :: Nat -> Type}.
         foreach (s :: Nat) ->
         forall (a :: Nat) (b :: Nat) (c :: Nat).
-        (n ~ s, s ~ plus a (plus b c)) =>
+        (s ~ plus a (plus b c)) =>
         !(f a) ->
         !(f b) ->
         !(f c) ->
-        Node f n
+        Node f s
 
 node2 ::
     forall {f :: Nat -> Type} {a :: Nat} {b :: Nat}.
@@ -184,14 +183,14 @@ data FingerTree (f :: Nat -> Type) (n :: Nat) where
     Empty :: FingerTree f Zero
     Single :: forall {f :: Nat -> Type} {n :: Nat}. !(f n) -> FingerTree f n
     Deep ::
-        forall {f :: Nat -> Type} {n :: Nat}.
+        forall {f :: Nat -> Type}.
         foreach (s :: Nat) ->
         forall (l :: Nat) (m :: Nat) (r :: Nat).
-        (n ~ s, s ~ plus l (plus m r)) =>
+        (s ~ plus l (plus m r)) =>
         !(Digit f l) ->
         !(FingerTree (Node f) m) ->
         !(Digit f r) ->
-        FingerTree f n
+        FingerTree f s
 
 deep ::
     forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {r :: Nat}.

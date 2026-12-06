@@ -5,9 +5,9 @@
 
 {- | Length-indexed purely functional Okasaki banker's queues ('Queue').
 
-Every @Queue n a@ maintains two length-indexed vectors @front :: Vec a f@
-and @rear :: Vec a r@ (stored reversed) together with a zero-bit length
-equality @(plus r f ~ n)@ and the banker's balance invariant @LE r f@.
+Every @Queue n a@ stores two length-indexed vectors @front :: Vec a f@ and
+@rear :: Vec a r@ (stored reversed), indexes its result directly by
+@plus r f@, and carries the banker's balance invariant @LE r f@.
 Because @r <= f@ always holds:
 
 - Any non-empty queue @Queue (Succ n) a@ is statically guaranteed to have a
@@ -48,7 +48,6 @@ import Data.List.Dependent (reverseShunt, (++))
 import Data.Nat.Dependent (LE (..), Nat (..), natToInt, plus (..))
 import Data.Nat.Dependent.Properties (decLE, plusComm, plusSucc)
 import Data.Sigma.Dependent (Sigma (Pair))
-import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 import Data.Vec.Dependent (
     Vec (..),
@@ -62,9 +61,9 @@ import Prelude (Bool (..), Eq (..), Int, Show (..), showList, showString, (.))
 
 {- Note [Length-indexed banker's queue invariant]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Constructor 'MkQueue' retains the front and rear lengths @f@ and @r@, stores
-a zero-bit equality coercion @(plus r f ~ n) =>@, and carries the strict
-balance witness @!(LE r f)@ alongside strict front and rear vectors.
+Constructor 'MkQueue' retains the front and rear lengths @f@ and @r@, indexes
+the result directly by @plus r f@, and carries the strict balance witness
+@!(LE r f)@ alongside strict front and rear vectors.
 
 1. Non-empty head safety: for @Queue (Succ m) a@, if @front@ were @VNil@ then
    @f ~ Zero@, forcing @LE r Zero@ to be @LEZero@ (@r ~ Zero@) and yielding
@@ -80,14 +79,13 @@ balance witness @!(LE r f)@ alongside strict front and rear vectors.
 -- | Purely functional FIFO queue of statically tracked length @n :: Nat@.
 data Queue (n :: Nat) (a :: Type) where
     MkQueue ::
-        forall {n :: Nat} {a :: Type}.
+        forall {a :: Type}.
         foreach (f :: Nat) ->
         foreach (r :: Nat) ->
-        (plus r f ~ n) =>
         !(LE r f) ->
         !(Vec a f) ->
         !(Vec a r) ->
-        Queue n a
+        Queue (plus r f) a
 
 -- | Queue paired with its existential runtime length @n :: Nat@.
 type SomeQueue a = some (n :: Nat) | Queue n a
