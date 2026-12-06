@@ -52,7 +52,7 @@ import Data.Nat.Dependent.Properties (plusAssoc, plusComm, plusSucc, plusZero)
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent (cong, sym, trans, (:~:) (Refl))
-import Data.Vec.Dependent (Vec (..), toListVec)
+import Data.Vec.Dependent (Vec (..))
 import Prelude (Either (..))
 
 {- Note [Size-indexed 2-3 finger trees]
@@ -845,6 +845,37 @@ toVecSeq s = case measure s of
     go (Succ k) t = case viewLSeq t of
         SeqConsL x rest -> VCons x (go k rest)
 
+foldrNode ::
+    forall {f :: Nat -> Type} {n :: Nat} {b}.
+    (forall {k :: Nat}. f k -> b -> b) ->
+    b ->
+    Node f n ->
+    b
+foldrNode h z (Node2 _ a b) = h a (h b z)
+foldrNode h z (Node3 _ a b c) = h a (h b (h c z))
+
+foldrDigit ::
+    forall {f :: Nat -> Type} {n :: Nat} {b}.
+    (forall {k :: Nat}. f k -> b -> b) ->
+    b ->
+    Digit f n ->
+    b
+foldrDigit h z (One a) = h a z
+foldrDigit h z (Two a b) = h a (h b z)
+foldrDigit h z (Three a b c) = h a (h b (h c z))
+foldrDigit h z (Four a b c d) = h a (h b (h c (h d z)))
+
+foldrFT ::
+    forall {f :: Nat -> Type} {n :: Nat} {b}.
+    (forall {k :: Nat}. f k -> b -> b) ->
+    b ->
+    FingerTree f n ->
+    b
+foldrFT _ z Empty = z
+foldrFT h z (Single x) = h x z
+foldrFT h z (Deep _ pr m sf) =
+    foldrDigit h (foldrFT (\nd acc -> foldrNode h acc nd) (foldrDigit h z sf) m) pr
+
 -- | Convert a sequence to an ordinary list in left-to-right order.
 toListSeq :: forall {n :: Nat} {a}. Seq n a -> [a]
-toListSeq s = toListVec (toVecSeq s)
+toListSeq = foldrFT (\(MkElem x) acc -> x : acc) []
