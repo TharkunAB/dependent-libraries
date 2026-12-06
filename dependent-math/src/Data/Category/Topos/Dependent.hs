@@ -213,7 +213,6 @@ applying uniqueness of the classifying morphism of @true@.
 -- Internal composition helpers
 -- ---------------------------------------------------------------------------
 
-{-# NOINLINE withSetoidOp #-}
 withSetoidOp ::
     forall {tag :: Type} {s :: Type} {t :: Type} {r :: Type}.
     SetoidOp tag s t ->
