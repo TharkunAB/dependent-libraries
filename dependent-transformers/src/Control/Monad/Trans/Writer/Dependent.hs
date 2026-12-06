@@ -239,31 +239,29 @@ instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
                         (type (WriterStep @w @m @a @b g))
                         (fn acc)
                         (eq acc)
-                        ( \p -> case p of
-                            (x, acc') -> case fg x of
-                                MkWriterTEq eqK -> eqK acc'
+                        ( \(x, acc') -> case fg x of
+                            MkWriterTEq eqK -> eqK acc'
                         )
                 )
     mLeftId @a @b x k =
         MkWriterTEq (\acc -> mLeftId (type '(x, acc)) (type (WriterStep @w @m @a @b k)))
-    mRightId @a mx = case mx of
-        MkWriterT fn ->
-            MkWriterTEq
-                ( \acc ->
-                    mTrans
-                        (type (BindOp m (a, w) (a, w) (fn acc) (WriterStep @w @m @a @a (PureFun (WriterT w m) a))))
-                        (type (BindOp m (a, w) (a, w) (fn acc) (PureFun m (a, w))))
+    mRightId @a (MkWriterT fn) =
+        MkWriterTEq
+            ( \acc ->
+                mTrans
+                    (type (BindOp m (a, w) (a, w) (fn acc) (WriterStep @w @m @a @a (PureFun (WriterT w m) a))))
+                    (type (BindOp m (a, w) (a, w) (fn acc) (PureFun m (a, w))))
+                    (type (fn acc))
+                    ( mBindCong
                         (type (fn acc))
-                        ( mBindCong
-                            (type (fn acc))
-                            (type (WriterStep @w @m @a @a (PureFun (WriterT w m) a)))
-                            (type (PureFun m (a, w)))
-                            (fn acc)
-                            (mRefl (type (fn acc)))
-                            (\p -> case p of (x, acc') -> mRefl (type (PureOp m (a, w) '(x, acc'))))
-                        )
-                        (mRightId @m @(a, w) (fn acc))
-                )
+                        (type (WriterStep @w @m @a @a (PureFun (WriterT w m) a)))
+                        (type (PureFun m (a, w)))
+                        (fn acc)
+                        (mRefl (type (fn acc)))
+                        (\(x, acc') -> mRefl (type (PureOp m (a, w) '(x, acc'))))
+                    )
+                    (mRightId @m @(a, w) (fn acc))
+            )
     mAssoc @a @b @c f g mx = case mx of
         MkWriterT fn ->
             MkWriterTEq
@@ -279,10 +277,9 @@ instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
                             (type (WriterStep @w @m @a @c (BindComp @(WriterT w m) @a @b @c f g)))
                             (fn acc)
                             (mRefl (type (fn acc)))
-                            ( \p -> case p of
-                                (x, acc') ->
-                                    mRefl
-                                        (type (BindOp m (b, w) (c, w) (UnWriterT (f x) acc') (WriterStep @w @m @b @c g)))
+                            ( \(x, acc') ->
+                                mRefl
+                                    (type (BindOp m (b, w) (c, w) (UnWriterT (f x) acc') (WriterStep @w @m @b @c g)))
                             )
                         )
                 )

@@ -138,31 +138,29 @@ instance (LawfulMonad m) => LawfulMonad (StateT s m) where
                         (type (StateStep @s @m @a @b g))
                         (fn st)
                         (eq st)
-                        ( \p -> case p of
-                            (x, st') -> case fg x of
-                                MkStateTEq eqK -> eqK st'
+                        ( \(x, st') -> case fg x of
+                            MkStateTEq eqK -> eqK st'
                         )
                 )
     mLeftId @a @b x k =
         MkStateTEq (\st -> mLeftId (type '(x, st)) (type (StateStep @s @m @a @b k)))
-    mRightId @a mx = case mx of
-        MkStateT fn ->
-            MkStateTEq
-                ( \st ->
-                    mTrans
-                        (type (BindOp m (a, s) (a, s) (fn st) (StateStep @s @m @a @a (PureFun (StateT s m) a))))
-                        (type (BindOp m (a, s) (a, s) (fn st) (PureFun m (a, s))))
+    mRightId @a (MkStateT fn) =
+        MkStateTEq
+            ( \st ->
+                mTrans
+                    (type (BindOp m (a, s) (a, s) (fn st) (StateStep @s @m @a @a (PureFun (StateT s m) a))))
+                    (type (BindOp m (a, s) (a, s) (fn st) (PureFun m (a, s))))
+                    (type (fn st))
+                    ( mBindCong
                         (type (fn st))
-                        ( mBindCong
-                            (type (fn st))
-                            (type (StateStep @s @m @a @a (PureFun (StateT s m) a)))
-                            (type (PureFun m (a, s)))
-                            (fn st)
-                            (mRefl (type (fn st)))
-                            (\p -> case p of (x, st') -> mRefl (type (PureOp m (a, s) '(x, st'))))
-                        )
-                        (mRightId @m @(a, s) (fn st))
-                )
+                        (type (StateStep @s @m @a @a (PureFun (StateT s m) a)))
+                        (type (PureFun m (a, s)))
+                        (fn st)
+                        (mRefl (type (fn st)))
+                        (\(x, st') -> mRefl (type (PureOp m (a, s) '(x, st'))))
+                    )
+                    (mRightId @m @(a, s) (fn st))
+            )
     mAssoc @a @b @c f g mx = case mx of
         MkStateT fn ->
             MkStateTEq
@@ -178,10 +176,9 @@ instance (LawfulMonad m) => LawfulMonad (StateT s m) where
                             (type (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g)))
                             (fn st)
                             (mRefl (type (fn st)))
-                            ( \p -> case p of
-                                (x, st') ->
-                                    mRefl
-                                        (type (BindOp m (b, s) (c, s) (UnStateT (f x) st') (StateStep @s @m @b @c g)))
+                            ( \(x, st') ->
+                                mRefl
+                                    (type (BindOp m (b, s) (c, s) (UnStateT (f x) st') (StateStep @s @m @b @c g)))
                             )
                         )
                 )

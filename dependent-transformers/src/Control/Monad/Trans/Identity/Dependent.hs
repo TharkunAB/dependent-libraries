@@ -83,23 +83,22 @@ instance (LawfulMonad m) => LawfulMonad (IdentityT m) where
                 )
     mLeftId @a @b x k =
         MkIdentityTEq (mLeftId x (type (IdentityStep @m @a @b k)))
-    mRightId @a mx = case mx of
-        MkIdentityT inner ->
-            MkIdentityTEq
-                ( mTrans
-                    (type (BindOp m a a inner (IdentityStep @m @a @a (PureFun (IdentityT m) a))))
-                    (type (BindOp m a a inner (PureFun m a)))
+    mRightId @a (MkIdentityT inner) =
+        MkIdentityTEq
+            ( mTrans
+                (type (BindOp m a a inner (IdentityStep @m @a @a (PureFun (IdentityT m) a))))
+                (type (BindOp m a a inner (PureFun m a)))
+                inner
+                ( mBindCong
                     inner
-                    ( mBindCong
-                        inner
-                        (type (IdentityStep @m @a @a (PureFun (IdentityT m) a)))
-                        (type (PureFun m a))
-                        inner
-                        (mRefl inner)
-                        (\x -> mRefl (type (PureOp m a x)))
-                    )
-                    (mRightId @m @a inner)
+                    (type (IdentityStep @m @a @a (PureFun (IdentityT m) a)))
+                    (type (PureFun m a))
+                    inner
+                    (mRefl inner)
+                    (\x -> mRefl (type (PureOp m a x)))
                 )
+                (mRightId @m @a inner)
+            )
     mAssoc @a @b @c f g mx = case mx of
         MkIdentityT inner ->
             MkIdentityTEq

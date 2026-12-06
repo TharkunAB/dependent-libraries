@@ -105,24 +105,23 @@ instance (LawfulMonad m) => LawfulMonad (ReaderT r m) where
                 )
     mLeftId @a @b x k =
         MkReaderTEq (\env -> mLeftId x (type (ReaderStep @r @m @a @b k env)))
-    mRightId @a mx = case mx of
-        MkReaderT fn ->
-            MkReaderTEq
-                ( \env ->
-                    mTrans
-                        (type (BindOp m a a (fn env) (ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env)))
-                        (type (BindOp m a a (fn env) (PureFun m a)))
+    mRightId @a (MkReaderT fn) =
+        MkReaderTEq
+            ( \env ->
+                mTrans
+                    (type (BindOp m a a (fn env) (ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env)))
+                    (type (BindOp m a a (fn env) (PureFun m a)))
+                    (type (fn env))
+                    ( mBindCong
                         (type (fn env))
-                        ( mBindCong
-                            (type (fn env))
-                            (type (ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env))
-                            (type (PureFun m a))
-                            (fn env)
-                            (mRefl (type (fn env)))
-                            (\x -> mRefl (type (PureOp m a x)))
-                        )
-                        (mRightId @m @a (fn env))
-                )
+                        (type (ReaderStep @r @m @a @a (PureFun (ReaderT r m) a) env))
+                        (type (PureFun m a))
+                        (fn env)
+                        (mRefl (type (fn env)))
+                        (\x -> mRefl (type (PureOp m a x)))
+                    )
+                    (mRightId @m @a (fn env))
+            )
     mAssoc @a @b @c f g mx = case mx of
         MkReaderT fn ->
             MkReaderTEq

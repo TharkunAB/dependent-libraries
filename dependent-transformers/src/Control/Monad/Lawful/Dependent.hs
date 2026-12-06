@@ -206,7 +206,7 @@ instance LawfulMonad Identity where
     mBindCong _ _ _ mx = case mx of
         MkIdentity x -> \Refl fg -> fg x
     mLeftId _ _ = Refl
-    mRightId mx = case mx of MkIdentity _ -> Refl
+    mRightId (MkIdentity _) = Refl
     mAssoc _ _ mx = case mx of MkIdentity _ -> Refl
 
 -- | Sequentially compose a 'Maybe' computation with a continuation.
@@ -232,9 +232,8 @@ instance LawfulMonad Maybe where
         Nothing -> \Refl _ -> Refl
         Just x -> \Refl fg -> fg x
     mLeftId _ _ = Refl
-    mRightId mx = case mx of
-        Nothing -> Refl
-        Just _ -> Refl
+    mRightId Nothing = Refl
+    mRightId (Just _) = Refl
     mAssoc _ _ mx = case mx of
         Nothing -> Refl
         Just _ -> Refl
@@ -262,9 +261,8 @@ instance LawfulMonad (Either e) where
         Left _ -> \Refl _ -> Refl
         Right x -> \Refl fg -> fg x
     mLeftId _ _ = Refl
-    mRightId mx = case mx of
-        Left _ -> Refl
-        Right _ -> Refl
+    mRightId (Left _) = Refl
+    mRightId (Right _) = Refl
     mAssoc _ _ mx = case mx of
         Left _ -> Refl
         Right _ -> Refl
