@@ -141,20 +141,19 @@ instance (LawfulMonad m) => LawfulMonad (ExceptT e m) where
     mBindCongL @a @b mx my k (MkExceptTEq eq) =
         MkExceptTEq
             (mBindCongL (type (runExceptT mx)) (type (runExceptT my)) (type (ExceptStep @e @m @a @b k)) eq)
-    mBindCong @a @b my f g mx = case mx of
-        MkExceptT inner -> \(MkExceptTEq eq) fg ->
-            MkExceptTEq
-                ( mBindCong
-                    (type (runExceptT my))
-                    (type (ExceptStep @e @m @a @b f))
-                    (type (ExceptStep @e @m @a @b g))
-                    inner
-                    eq
-                    ( \res -> case res of
-                        Left err -> mRefl (type (PureOp m (Either e b) (Left err)))
-                        Right val -> case fg val of MkExceptTEq eqK -> eqK
-                    )
+    mBindCong @a @b my f g (MkExceptT inner) (MkExceptTEq eq) fg =
+        MkExceptTEq
+            ( mBindCong
+                (type (runExceptT my))
+                (type (ExceptStep @e @m @a @b f))
+                (type (ExceptStep @e @m @a @b g))
+                inner
+                eq
+                ( \res -> case res of
+                    Left err -> mRefl (type (PureOp m (Either e b) (Left err)))
+                    Right val -> case fg val of MkExceptTEq eqK -> eqK
                 )
+            )
     mLeftId @a @b x k =
         MkExceptTEq (mLeftId (type (Right x)) (type (ExceptStep @e @m @a @b k)))
     mRightId @a (MkExceptT inner) =
@@ -176,33 +175,32 @@ instance (LawfulMonad m) => LawfulMonad (ExceptT e m) where
                 )
                 (mRightId @m @(Either e a) inner)
             )
-    mAssoc @a @b @c f g mx = case mx of
-        MkExceptT inner ->
-            MkExceptTEq
-                ( mTrans
-                    (type (BindOp m (Either e b) (Either e c) (BindOp m (Either e a) (Either e b) inner (ExceptStep @e @m @a @b f)) (ExceptStep @e @m @b @c g)))
-                    (type (BindOp m (Either e a) (Either e c) inner (BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g))))
-                    (type (BindOp m (Either e a) (Either e c) inner (ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g))))
-                    ( mAssoc
-                        (type (ExceptStep @e @m @a @b f))
-                        (type (ExceptStep @e @m @b @c g))
-                        inner
-                    )
-                    ( mBindCong
-                        inner
-                        (type (BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g)))
-                        (type (ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g)))
-                        inner
-                        (mRefl inner)
-                        ( \res -> case res of
-                            Left err ->
-                                mLeftId (type (Left err)) (type (ExceptStep @e @m @b @c g))
-                            Right val ->
-                                mRefl
-                                    (type (BindOp m (Either e b) (Either e c) (runExceptT (f val)) (ExceptStep @e @m @b @c g)))
-                        )
+    mAssoc @a @b @c f g (MkExceptT inner) =
+        MkExceptTEq
+            ( mTrans
+                (type (BindOp m (Either e b) (Either e c) (BindOp m (Either e a) (Either e b) inner (ExceptStep @e @m @a @b f)) (ExceptStep @e @m @b @c g)))
+                (type (BindOp m (Either e a) (Either e c) inner (BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g))))
+                (type (BindOp m (Either e a) (Either e c) inner (ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g))))
+                ( mAssoc
+                    (type (ExceptStep @e @m @a @b f))
+                    (type (ExceptStep @e @m @b @c g))
+                    inner
+                )
+                ( mBindCong
+                    inner
+                    (type (BindComp @m @(Either e a) @(Either e b) @(Either e c) (ExceptStep @e @m @a @b f) (ExceptStep @e @m @b @c g)))
+                    (type (ExceptStep @e @m @a @c (BindComp @(ExceptT e m) @a @b @c f g)))
+                    inner
+                    (mRefl inner)
+                    ( \res -> case res of
+                        Left err ->
+                            mLeftId (type (Left err)) (type (ExceptStep @e @m @b @c g))
+                        Right val ->
+                            mRefl
+                                (type (BindOp m (Either e b) (Either e c) (runExceptT (f val)) (ExceptStep @e @m @b @c g)))
                     )
                 )
+            )
 
 instance LawfulMonadTrans (ExceptT e) where
     tLift mx = MkExceptT (mBind mx (\x -> mPure (Right x)))

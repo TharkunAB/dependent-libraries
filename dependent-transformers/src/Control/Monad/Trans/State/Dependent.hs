@@ -128,20 +128,19 @@ instance (LawfulMonad m) => LawfulMonad (StateT s m) where
     mBindCongL @a @b mx my k (MkStateTEq eq) =
         MkStateTEq
             (\st -> mBindCongL (type (UnStateT mx st)) (type (UnStateT my st)) (type (StateStep @s @m @a @b k)) (eq st))
-    mBindCong @a @b my f g mx = case mx of
-        MkStateT fn -> \(MkStateTEq eq) fg ->
-            MkStateTEq
-                ( \st ->
-                    mBindCong
-                        (type (UnStateT my st))
-                        (type (StateStep @s @m @a @b f))
-                        (type (StateStep @s @m @a @b g))
-                        (fn st)
-                        (eq st)
-                        ( \(x, st') -> case fg x of
-                            MkStateTEq eqK -> eqK st'
-                        )
-                )
+    mBindCong @a @b my f g (MkStateT fn) (MkStateTEq eq) fg =
+        MkStateTEq
+            ( \st ->
+                mBindCong
+                    (type (UnStateT my st))
+                    (type (StateStep @s @m @a @b f))
+                    (type (StateStep @s @m @a @b g))
+                    (fn st)
+                    (eq st)
+                    ( \(x, st') -> case fg x of
+                        MkStateTEq eqK -> eqK st'
+                    )
+            )
     mLeftId @a @b x k =
         MkStateTEq (\st -> mLeftId (type '(x, st)) (type (StateStep @s @m @a @b k)))
     mRightId @a (MkStateT fn) =
@@ -161,27 +160,26 @@ instance (LawfulMonad m) => LawfulMonad (StateT s m) where
                     )
                     (mRightId @m @(a, s) (fn st))
             )
-    mAssoc @a @b @c f g mx = case mx of
-        MkStateT fn ->
-            MkStateTEq
-                ( \st ->
-                    mTrans
-                        (type (BindOp m (b, s) (c, s) (BindOp m (a, s) (b, s) (fn st) (StateStep @s @m @a @b f)) (StateStep @s @m @b @c g)))
-                        (type (BindOp m (a, s) (c, s) (fn st) (BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g))))
-                        (type (BindOp m (a, s) (c, s) (fn st) (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g))))
-                        (mAssoc (type (StateStep @s @m @a @b f)) (type (StateStep @s @m @b @c g)) (fn st))
-                        ( mBindCong
-                            (type (fn st))
-                            (type (BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g)))
-                            (type (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g)))
-                            (fn st)
-                            (mRefl (type (fn st)))
-                            ( \(x, st') ->
-                                mRefl
-                                    (type (BindOp m (b, s) (c, s) (UnStateT (f x) st') (StateStep @s @m @b @c g)))
-                            )
+    mAssoc @a @b @c f g (MkStateT fn) =
+        MkStateTEq
+            ( \st ->
+                mTrans
+                    (type (BindOp m (b, s) (c, s) (BindOp m (a, s) (b, s) (fn st) (StateStep @s @m @a @b f)) (StateStep @s @m @b @c g)))
+                    (type (BindOp m (a, s) (c, s) (fn st) (BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g))))
+                    (type (BindOp m (a, s) (c, s) (fn st) (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g))))
+                    (mAssoc (type (StateStep @s @m @a @b f)) (type (StateStep @s @m @b @c g)) (fn st))
+                    ( mBindCong
+                        (type (fn st))
+                        (type (BindComp @m @(a, s) @(b, s) @(c, s) (StateStep @s @m @a @b f) (StateStep @s @m @b @c g)))
+                        (type (StateStep @s @m @a @c (BindComp @(StateT s m) @a @b @c f g)))
+                        (fn st)
+                        (mRefl (type (fn st)))
+                        ( \(x, st') ->
+                            mRefl
+                                (type (BindOp m (b, s) (c, s) (UnStateT (f x) st') (StateStep @s @m @b @c g)))
                         )
-                )
+                    )
+            )
 
 instance LawfulMonadTrans (StateT s) where
     tLift mx = MkStateT (\st -> mBind mx (\x -> mPure (x, st)))

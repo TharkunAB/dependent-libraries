@@ -203,11 +203,10 @@ instance LawfulMonad Identity where
     mSym _ _ = sym
     mTrans _ _ _ = trans
     mBindCongL _ _ _ Refl = Refl
-    mBindCong _ _ _ mx = case mx of
-        MkIdentity x -> \Refl fg -> fg x
+    mBindCong _ _ _ (MkIdentity x) Refl fg = fg x
     mLeftId _ _ = Refl
     mRightId (MkIdentity _) = Refl
-    mAssoc _ _ mx = case mx of MkIdentity _ -> Refl
+    mAssoc _ _ (MkIdentity _) = Refl
 
 -- | Sequentially compose a 'Maybe' computation with a continuation.
 bindMaybe :: forall a b. Maybe a -> (a -> Maybe b) -> Maybe b
@@ -228,15 +227,13 @@ instance LawfulMonad Maybe where
     mSym _ _ = sym
     mTrans _ _ _ = trans
     mBindCongL _ _ _ Refl = Refl
-    mBindCong _ _ _ mx = case mx of
-        Nothing -> \Refl _ -> Refl
-        Just x -> \Refl fg -> fg x
+    mBindCong _ _ _ Nothing Refl _ = Refl
+    mBindCong _ _ _ (Just x) Refl fg = fg x
     mLeftId _ _ = Refl
     mRightId Nothing = Refl
     mRightId (Just _) = Refl
-    mAssoc _ _ mx = case mx of
-        Nothing -> Refl
-        Just _ -> Refl
+    mAssoc _ _ Nothing = Refl
+    mAssoc _ _ (Just _) = Refl
 
 -- | Sequentially compose an @Either e@ computation with a continuation.
 bindEither :: forall e a b. Either e a -> (a -> Either e b) -> Either e b
@@ -257,12 +254,10 @@ instance LawfulMonad (Either e) where
     mSym _ _ = sym
     mTrans _ _ _ = trans
     mBindCongL _ _ _ Refl = Refl
-    mBindCong _ _ _ mx = case mx of
-        Left _ -> \Refl _ -> Refl
-        Right x -> \Refl fg -> fg x
+    mBindCong _ _ _ (Left _) Refl _ = Refl
+    mBindCong _ _ _ (Right x) Refl fg = fg x
     mLeftId _ _ = Refl
     mRightId (Left _) = Refl
     mRightId (Right _) = Refl
-    mAssoc _ _ mx = case mx of
-        Left _ -> Refl
-        Right _ -> Refl
+    mAssoc _ _ (Left _) = Refl
+    mAssoc _ _ (Right _) = Refl

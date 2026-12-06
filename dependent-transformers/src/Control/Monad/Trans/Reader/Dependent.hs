@@ -91,18 +91,17 @@ instance (LawfulMonad m) => LawfulMonad (ReaderT r m) where
     mBindCongL @a @b mx my k (MkReaderTEq eq) =
         MkReaderTEq
             (\env -> mBindCongL (type (UnReaderT mx env)) (type (UnReaderT my env)) (type (ReaderStep @r @m @a @b k env)) (eq env))
-    mBindCong @a @b my f g mx = case mx of
-        MkReaderT fn -> \(MkReaderTEq eq) fg ->
-            MkReaderTEq
-                ( \env ->
-                    mBindCong
-                        (type (UnReaderT my env))
-                        (type (ReaderStep @r @m @a @b f env))
-                        (type (ReaderStep @r @m @a @b g env))
-                        (fn env)
-                        (eq env)
-                        (\x -> case fg x of MkReaderTEq eqK -> eqK env)
-                )
+    mBindCong @a @b my f g (MkReaderT fn) (MkReaderTEq eq) fg =
+        MkReaderTEq
+            ( \env ->
+                mBindCong
+                    (type (UnReaderT my env))
+                    (type (ReaderStep @r @m @a @b f env))
+                    (type (ReaderStep @r @m @a @b g env))
+                    (fn env)
+                    (eq env)
+                    (\x -> case fg x of MkReaderTEq eqK -> eqK env)
+            )
     mLeftId @a @b x k =
         MkReaderTEq (\env -> mLeftId x (type (ReaderStep @r @m @a @b k env)))
     mRightId @a (MkReaderT fn) =
@@ -122,24 +121,23 @@ instance (LawfulMonad m) => LawfulMonad (ReaderT r m) where
                     )
                     (mRightId @m @a (fn env))
             )
-    mAssoc @a @b @c f g mx = case mx of
-        MkReaderT fn ->
-            MkReaderTEq
-                ( \env ->
-                    mTrans
-                        (type (BindOp m b c (BindOp m a b (fn env) (ReaderStep @r @m @a @b f env)) (ReaderStep @r @m @b @c g env)))
-                        (type (BindOp m a c (fn env) (BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env))))
-                        (type (BindOp m a c (fn env) (ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env)))
-                        (mAssoc (type (ReaderStep @r @m @a @b f env)) (type (ReaderStep @r @m @b @c g env)) (fn env))
-                        ( mBindCong
-                            (type (fn env))
-                            (type (BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env)))
-                            (type (ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env))
-                            (fn env)
-                            (mRefl (type (fn env)))
-                            (\x -> mRefl (type (BindOp m b c (UnReaderT (f x) env) (ReaderStep @r @m @b @c g env))))
-                        )
-                )
+    mAssoc @a @b @c f g (MkReaderT fn) =
+        MkReaderTEq
+            ( \env ->
+                mTrans
+                    (type (BindOp m b c (BindOp m a b (fn env) (ReaderStep @r @m @a @b f env)) (ReaderStep @r @m @b @c g env)))
+                    (type (BindOp m a c (fn env) (BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env))))
+                    (type (BindOp m a c (fn env) (ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env)))
+                    (mAssoc (type (ReaderStep @r @m @a @b f env)) (type (ReaderStep @r @m @b @c g env)) (fn env))
+                    ( mBindCong
+                        (type (fn env))
+                        (type (BindComp @m @a @b @c (ReaderStep @r @m @a @b f env) (ReaderStep @r @m @b @c g env)))
+                        (type (ReaderStep @r @m @a @c (BindComp @(ReaderT r m) @a @b @c f g) env))
+                        (fn env)
+                        (mRefl (type (fn env)))
+                        (\x -> mRefl (type (BindOp m b c (UnReaderT (f x) env) (ReaderStep @r @m @b @c g env))))
+                    )
+            )
 
 instance LawfulMonadTrans (ReaderT r) where
     tLift mx = MkReaderT (\_ -> mx)
