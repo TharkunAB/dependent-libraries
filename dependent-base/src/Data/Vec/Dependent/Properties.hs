@@ -2,10 +2,6 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ExplicitNamespaces #-}
--- Required at -O1 and -O2: GHC rejects the final-Core checked equation for
--- 'appendVec' when rewrite rules are enabled (GHC-83605). No rule mentions
--- 'appendVec'.
-{-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 
 {- | Congruence, indexing, splitting, and concatenation laws for length-indexed
 vectors.

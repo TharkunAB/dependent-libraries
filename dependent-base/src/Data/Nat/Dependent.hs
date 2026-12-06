@@ -2,9 +2,6 @@
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
--- Keep -fno-cse at -O1 and -O2 so CSE does not merge 'compareNat' with
--- derived 'Ord' 'compare' and drop its source-equation table.
-{-# OPTIONS_GHC -fno-cse #-}
 
 -- | Peano natural numbers ('Nat'), total arithmetic, and order relations.
 module Data.Nat.Dependent (
