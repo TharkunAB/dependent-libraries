@@ -764,9 +764,6 @@ instance (IsSetoid a, IsSetoid b) => IsSetoid (ExpObjSetoid a b) where
     sTrans (MkEqS (MkExpElemEq eq1)) (MkEqS (MkExpElemEq eq2)) =
         MkEqS (MkExpElemEq (\y -> sTrans @b (eq1 y) (eq2 y)))
 
-sndSpec :: forall {u :: Type} {v :: Type}. foreach (p :: (u, v)) -> Inspect (snd p)
-sndSpec (_, y) = Reveal y Refl
-
 mkTransparentProd ::
     forall (a :: Type) (b :: Type)
            (fOp :: SetoidOp SetoidFstTag (ProdSetoid a b) a)
@@ -891,8 +888,8 @@ setoidExpBeta mq1 mq2 toQM Refl hM Refl lamProd (MkEqMor (MkSetoidHomEq eqLP1)) 
         ( MkSetoidHomEq
             ( \w ->
                 case applySHSpec lamProd w of
-                    Reveal pW Refl -> case sndSpec pW of
-                        Reveal yW Refl ->
+                    Reveal pW Refl -> case pW of
+                        (_, yW) ->
                             case applySHSpec mq1 w of
                                 Reveal xW Refl -> case applySHSpec mq2 w of
                                     Reveal aW Refl ->
@@ -935,8 +932,8 @@ setoidExpEta mq1 mq2 toQM Refl _ Refl v vProd (MkEqMor (MkSetoidHomEq eqTo1)) (M
                         ( \y ->
                             case applySHSpec toQM (z, y) of
                                 Reveal w Refl -> case applySHSpec vProd w of
-                                    Reveal pW Refl -> case sndSpec pW of
-                                        Reveal yW Refl ->
+                                    Reveal pW Refl -> case pW of
+                                        (_, yW) ->
                                             case applySHSpec mq1 w of
                                                 Reveal xW Refl -> case applySHSpec mq2 w of
                                                     Reveal aW Refl -> case applySHSpec v xW of
