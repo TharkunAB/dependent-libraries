@@ -2145,15 +2145,12 @@ plusLESpec Zero mn = Reveal mn Refl
 plusLESpec (Succ k) mn = case plusLESpec k mn of
     Reveal r Refl -> Reveal (LESucc r) Refl
 
-revealPreId :: forall (x :: Nat). Inspect (PreId :: PreorderMor LE x x)
-revealPreId = Reveal PreId Refl
-
 plusPreSpec ::
     forall (k :: Nat) {m :: Nat} {n :: Nat}.
     (KnownPeano k) =>
     foreach (p :: PreorderMor LE m n) ->
     Inspect (PlusPre k p)
-plusPreSpec PreId = revealPreId
+plusPreSpec PreId = Reveal PreId Refl
 plusPreSpec (PreStep mn) = case peanoSpec @k of
     Reveal kv Refl -> case plusLESpec kv mn of
         Reveal r Refl -> Reveal (PreStep r) Refl

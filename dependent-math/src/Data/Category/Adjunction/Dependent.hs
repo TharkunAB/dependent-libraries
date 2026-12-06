@@ -2020,18 +2020,12 @@ plusLESpec Zero mn = Reveal mn Refl
 plusLESpec (Succ k) mn = case plusLESpec k mn of
     Reveal r Refl -> Reveal (LESucc r) Refl
 
-revealPreId :: forall {r :: Nat -> Nat -> Type} {x :: Nat}. Inspect (PreId :: PreorderMor r x x)
-revealPreId = Reveal PreId Refl
-
-revealLEZero :: forall {n :: Nat}. Inspect (LEZero :: LE Zero n)
-revealLEZero = Reveal LEZero Refl
-
 plusPreSpec ::
     forall {m :: Nat} {n :: Nat}.
     foreach (k :: Nat) ->
     foreach (p :: PreorderMor LE m n) ->
     Inspect (PlusPre k p)
-plusPreSpec _ PreId = revealPreId
+plusPreSpec _ PreId = Reveal PreId Refl
 plusPreSpec k (PreStep mn) = case plusLESpec k mn of
     Reveal r Refl -> Reveal (PreStep r) Refl
 
@@ -2079,7 +2073,7 @@ minusLESuccSpec ::
     foreach (k :: Nat) ->
     foreach (mn :: LE m n) ->
     Inspect (MinusLE (Succ k) mn)
-minusLESuccSpec _ LEZero = revealLEZero
+minusLESuccSpec _ LEZero = Reveal LEZero Refl
 minusLESuccSpec k (LESucc mn) = minusLESpec k mn
 
 minusLESpec ::
@@ -2095,7 +2089,7 @@ minusPreSpec ::
     foreach (k :: Nat) ->
     foreach (p :: PreorderMor LE m n) ->
     Inspect (MinusPre k p)
-minusPreSpec _ PreId = revealPreId
+minusPreSpec _ PreId = Reveal PreId Refl
 minusPreSpec k (PreStep mn) = case minusLESpec k mn of
     Reveal r Refl -> Reveal (PreStep r) Refl
 
@@ -2192,8 +2186,7 @@ minusPlusGalois =
                         Dict -> case knownPeanoPlus @k @(minusNat m k) of
                             Dict -> case peanoSpec @(plus k (minusNat m k)) of
                                 Reveal kmv Refl -> case galoisUnitLESpec kv mv of
-                                    Reveal r Refl -> case Reveal (PreStep r) Refl of
-                                        Reveal pr Refl -> Reveal (MkNatLECat mv kmv pr) Refl
+                                    Reveal r Refl -> Reveal (MkNatLECat mv kmv (PreStep r)) Refl
             )
             (\ @_ @_ _ -> MkEqMor MkThinEq)
         )
@@ -2204,8 +2197,7 @@ minusPlusGalois =
                         Dict -> case knownPeanoMinus @(plus k n) @k of
                             Dict -> case peanoSpec @(minusNat (plus k n) k) of
                                 Reveal knv Refl -> case galoisCounitLESpec kv nv of
-                                    Reveal r Refl -> case Reveal (PreStep r) Refl of
-                                        Reveal pr Refl -> Reveal (MkNatLECat knv nv pr) Refl
+                                    Reveal r Refl -> Reveal (MkNatLECat knv nv (PreStep r)) Refl
             )
             (\ @_ @_ _ -> MkEqMor MkThinEq)
         )

@@ -73,7 +73,7 @@ module Data.Category.Yoneda.Dependent (
     yonedaReflectsIso,
 ) where
 
-import Data.Category.Dependent (CompMor, IdMor, MorEq, revealPair)
+import Data.Category.Dependent (CompMor, IdMor, MorEq)
 import Data.Category.Functor.Dependent (
     CatObj,
     Dict (..),
@@ -432,13 +432,6 @@ setoidDomObj d SetoidReaderJoin =
         Dict -> case sExtraDict @t of
             Dict -> Dict
 
-revealSFPost ::
-    forall {d :: Type} {a :: Type} {b :: Type}.
-    foreach (h :: SetoidHom a b) ->
-    foreach (k :: SetoidFun d a) ->
-    Inspect (SFPost h k)
-revealSFPost h k = Reveal (SFPost h k) Refl
-
 -- | Runtime evaluation of a 'SetoidFun' element paired with its 'Inspect' witness.
 applySFSpec ::
     forall {d :: Type} {a :: Type}.
@@ -447,7 +440,7 @@ applySFSpec ::
     foreach (e :: d) ->
     Inspect (ApplySF k e)
 applySFSpec (SFHom h) e = applySHSpec h e
-applySFSpec (SFPairWith x) e = revealPair e x
+applySFSpec (SFPairWith x) e = Reveal (e, x) Refl
 applySFSpec (SFConst x) _ = Reveal x Refl
 applySFSpec (SFPost h k) e =
     case setoidDomObj (Dict :: Dict (IsSetoid a)) h of
@@ -476,15 +469,6 @@ applySHCurryCounit ::
     Inspect (ApplySH (SetoidCurryCounit :: SetoidHom (ProdSetoid (DiscreteSetoid d) (ExpSetoid d a)) a) p)
 applySHCurryCounit (e, k) = applySFSpec k e
 
-revealSFPairWith :: forall {d :: Type} {a :: Type}. foreach (x :: SCarrier a) -> Inspect (SFPairWith x :: SetoidFun d (ProdSetoid (DiscreteSetoid d) a))
-revealSFPairWith x = Reveal (SFPairWith x) Refl
-
-revealSFConst :: forall {d :: Type} {a :: Type}. foreach (x :: SCarrier a) -> Inspect (SFConst x :: SetoidFun d a)
-revealSFConst x = Reveal (SFConst x) Refl
-
-revealSFDiag :: forall {d :: Type} {a :: Type}. foreach (ff :: SetoidFun d (ExpSetoid d a)) -> Inspect (SFDiag ff)
-revealSFDiag ff = Reveal (SFDiag ff) Refl
-
 -- | Runtime evaluation of a 'SetoidHom' paired with its 'Inspect' witness.
 applySHSpec ::
     forall {s :: Type} {t :: Type}.
@@ -510,11 +494,11 @@ applySHSpec (SetoidPairMap h1 h2) p =
     case sExtraDict @s of
         Dict -> case sExtraDict @t of
             Dict -> applySHPairMap h1 h2 p
-applySHSpec (SetoidExpPost h) k = revealSFPost h k
-applySHSpec SetoidCurryUnit x = revealSFPairWith x
+applySHSpec (SetoidExpPost h) k = Reveal (SFPost h k) Refl
+applySHSpec SetoidCurryUnit x = Reveal (SFPairWith x) Refl
 applySHSpec SetoidCurryCounit p = applySHCurryCounit p
-applySHSpec SetoidReaderUnit x = revealSFConst x
-applySHSpec SetoidReaderJoin ff = revealSFDiag ff
+applySHSpec SetoidReaderUnit x = Reveal (SFConst x) Refl
+applySHSpec SetoidReaderJoin ff = Reveal (SFDiag ff) Refl
 
 respectsSHCurryCounit ::
     forall {d :: Type} {a :: Type}.
