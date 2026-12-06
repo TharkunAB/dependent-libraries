@@ -330,17 +330,14 @@ decAll2 ::
     foreach (xs :: [a]) ->
     foreach (ys :: [b]) ->
     Dec (All2 r xs ys)
-decAll2 decR xs ys = case xs of
-    [] -> case ys of
-        [] -> Yes ANil2
-        _ : _ -> No (\case {})
-    x : xs' -> case ys of
-        [] -> No (\case {})
-        y : ys' -> case decR x y of
-            No notRxy -> No (\case ACons2 rxy _ -> notRxy rxy)
-            Yes rxy -> case decAll2 decR xs' ys' of
-                Yes rest -> Yes (ACons2 rxy rest)
-                No notRest -> No (\case ACons2 _ rest -> notRest rest)
+decAll2 _ [] [] = Yes ANil2
+decAll2 _ [] (_ : _) = No (\case {})
+decAll2 _ (_ : _) [] = No (\case {})
+decAll2 decR (x : xs') (y : ys') = case decR x y of
+    No notRxy -> No (\case ACons2 rxy _ -> notRxy rxy)
+    Yes rxy -> case decAll2 decR xs' ys' of
+        Yes rest -> Yes (ACons2 rxy rest)
+        No notRest -> No (\case ACons2 _ rest -> notRest rest)
 
 -- | Evidence that @xs@ is a prefix of @ys@.
 data Prefix (xs :: [a]) (ys :: [a]) where
