@@ -764,21 +764,8 @@ instance (IsSetoid a, IsSetoid b) => IsSetoid (ExpObjSetoid a b) where
     sTrans (MkEqS (MkExpElemEq eq1)) (MkEqS (MkExpElemEq eq2)) =
         MkEqS (MkExpElemEq (\y -> sTrans @b (eq1 y) (eq2 y)))
 
-data PairView (u :: Type) (v :: Type) (p :: (u, v)) where
-    MkPairView ::
-        forall {u :: Type} {v :: Type} {p :: (u, v)} (x :: u) (y :: v).
-        Inspect x ->
-        Inspect y ->
-        (p :~: '(x, y)) ->
-        (fst p :~: x) ->
-        (snd p :~: y) ->
-        PairView u v p
-
-pairView ::
-    forall {u :: Type} {v :: Type}.
-    foreach (p :: (u, v)) ->
-    PairView u v p
-pairView (x, y) = MkPairView (Reveal x Refl) (Reveal y Refl) Refl Refl Refl
+sndSpec :: forall {u :: Type} {v :: Type}. foreach (p :: (u, v)) -> Inspect (snd p)
+sndSpec (_, y) = Reveal y Refl
 
 mkTransparentProd ::
     forall (a :: Type) (b :: Type)
@@ -828,14 +815,10 @@ expEvalRespects ::
     foreach (p2 :: (ExpElem a b, SCarrier a)) ->
     EqS (ProdSetoid (ExpObjSetoid a b) a) p1 p2 ->
     EqS b (EvalExpElem (fst p1) (snd p1)) (EvalExpElem (fst p2) (snd p2))
-expEvalRespects p1 p2 eqP =
-    case pairView p1 of
-        MkPairView _ (Reveal y1 Refl) Refl Refl Refl ->
-            case pairView p2 of
-                MkPairView (Reveal e2 Refl) (Reveal y2 Refl) Refl Refl Refl ->
-                    case eqP of
-                        MkEqS (MkProdSetoidEq (MkEqS (MkExpElemEq eqE)) eqY) ->
-                            eqE y1 ~==~ evalExpElemRespectsArg e2 y1 y2 eqY
+expEvalRespects (_, y1) (e2, y2) eqP =
+    case eqP of
+        MkEqS (MkProdSetoidEq (MkEqS (MkExpElemEq eqE)) eqY) ->
+            eqE y1 ~==~ evalExpElemRespectsArg e2 y1 y2 eqY
 
 expEvalOp ::
     forall (a :: Type) (b :: Type).
@@ -897,21 +880,19 @@ setoidExpBetaAt ::
     EqS q (ApplySH toQM '(xW, aW)) w ->
     EqS b (ApplySH hM (ApplySH toQM '(xW, yW))) (ApplySH hM w)
 setoidExpBetaAt toQM hM xW yW aW w eqYA eqRound =
-    case Reveal (xW, aW) Refl of
-        Reveal xaW Refl -> case Reveal (xW, yW) Refl of
-            Reveal xyW Refl -> case applySHSpec toQM xaW of
-                Reveal toQXA Refl -> case applySHSpec toQM xyW of
-                    Reveal toQXY Refl ->
-                        respectsSH hM toQXY toQXA (respectsSH toQM xyW xaW (MkEqS (MkProdSetoidEq (sRefl @x) eqYA)))
-                            ~==~ respectsSH hM toQXA w eqRound
+    case applySHSpec toQM (xW, aW) of
+        Reveal toQXA Refl -> case applySHSpec toQM (xW, yW) of
+            Reveal toQXY Refl ->
+                respectsSH hM toQXY toQXA (respectsSH toQM (xW, yW) (xW, aW) (MkEqS (MkProdSetoidEq (sRefl @x) eqYA)))
+                    ~==~ respectsSH hM toQXA w eqRound
 
 setoidExpBeta mq1 mq2 toQM Refl hM Refl lamProd (MkEqMor (MkSetoidHomEq eqLP1)) (MkEqMor (MkSetoidHomEq eqLP2)) eqRound =
     MkEqMor
         ( MkSetoidHomEq
             ( \w ->
                 case applySHSpec lamProd w of
-                    Reveal pW Refl -> case pairView pW of
-                        MkPairView _ (Reveal yW Refl) Refl Refl Refl ->
+                    Reveal pW Refl -> case sndSpec pW of
+                        Reveal yW Refl ->
                             case applySHSpec mq1 w of
                                 Reveal xW Refl -> case applySHSpec mq2 w of
                                     Reveal aW Refl ->
@@ -952,24 +933,23 @@ setoidExpEta mq1 mq2 toQM Refl _ Refl v vProd (MkEqMor (MkSetoidHomEq eqTo1)) (M
                 MkEqS
                     ( MkExpElemEq
                         ( \y ->
-                            case Reveal (z, y) Refl of
-                                Reveal zy Refl -> case applySHSpec toQM zy of
-                                    Reveal w Refl -> case applySHSpec vProd w of
-                                        Reveal pW Refl -> case pairView pW of
-                                            MkPairView _ (Reveal yW Refl) Refl Refl Refl ->
-                                                case applySHSpec mq1 w of
-                                                    Reveal xW Refl -> case applySHSpec mq2 w of
-                                                        Reveal aW Refl -> case applySHSpec v xW of
-                                                            Reveal vXW Refl ->
-                                                                case respectsSH v z xW (sSym @x (eqTo1 zy)) of
-                                                                    MkEqS (MkExpElemEq eqVzVx) ->
-                                                                        case eqVP1 w of
-                                                                            MkEqS (MkExpElemEq eqEwVx) ->
-                                                                                eqVzVx y
-                                                                                    ~==~ evalExpElemRespectsArg vXW y aW (sSym @a (eqTo2 zy))
-                                                                                    ~==~ evalExpElemRespectsArg vXW aW yW (sSym @a (eqVP2 w))
-                                                                                    ~==~ sSym @b (eqEwVx yW)
-                                                                                    ~==~ eqVEv w
+                            case applySHSpec toQM (z, y) of
+                                Reveal w Refl -> case applySHSpec vProd w of
+                                    Reveal pW Refl -> case sndSpec pW of
+                                        Reveal yW Refl ->
+                                            case applySHSpec mq1 w of
+                                                Reveal xW Refl -> case applySHSpec mq2 w of
+                                                    Reveal aW Refl -> case applySHSpec v xW of
+                                                        Reveal vXW Refl ->
+                                                            case respectsSH v z xW (sSym @x (eqTo1 (z, y))) of
+                                                                MkEqS (MkExpElemEq eqVzVx) ->
+                                                                    case eqVP1 w of
+                                                                        MkEqS (MkExpElemEq eqEwVx) ->
+                                                                            eqVzVx y
+                                                                                ~==~ evalExpElemRespectsArg vXW y aW (sSym @a (eqTo2 (z, y)))
+                                                                                ~==~ evalExpElemRespectsArg vXW aW yW (sSym @a (eqVP2 w))
+                                                                                ~==~ sSym @b (eqEwVx yW)
+                                                                                ~==~ eqVEv w
                         )
                     )
             )
@@ -1063,12 +1043,10 @@ setoidExpMed (MkBinProduct _ _ prodEAUniv) prodXA@(MkBinProduct (Reveal mq1 Refl
                                                                                     eqRound w =
                                                                                         case applySHSpec mq1 w of
                                                                                             Reveal xW Refl -> case applySHSpec mq2 w of
-                                                                                                Reveal aW Refl -> case Reveal (xW, aW) Refl of
-                                                                                                    Reveal xaW Refl -> case applySHSpec fromQ w of
-                                                                                                        Reveal fPair Refl -> case pairView fPair of
-                                                                                                            MkPairView _ _ Refl Refl Refl ->
-                                                                                                                respectsSH toQ xaW fPair (MkEqS (MkProdSetoidEq (sSym @x (eqFQ1 w)) (sSym @a (eqFQ2 w))))
-                                                                                                                    ~==~ eqTF w
+                                                                                                Reveal aW Refl -> case applySHSpec fromQ w of
+                                                                                                    Reveal fPair Refl ->
+                                                                                                        respectsSH toQ (xW, aW) fPair (MkEqS (MkProdSetoidEq (sSym @x (eqFQ1 w)) (sSym @a (eqFQ2 w))))
+                                                                                                            ~==~ eqTF w
                                                                                  in case compSpec @_ @SetoidHom h toQ of
                                                                                         Reveal h' Refl ->
                                                                                             setoidExpRunCurry prodEAUniv mq1 mq2 toQ h h' Refl (Reveal h' Refl) eqToQ1 eqToQ2 eqRound

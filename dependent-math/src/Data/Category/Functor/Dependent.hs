@@ -365,12 +365,6 @@ type family EvalHask f x where
     EvalHask HaskAbsurd v = absurd v
     EvalHask HaskDupPair '(e, x) = '(e, '(e, x))
 
-revealNothing :: forall b. Inspect (Nothing :: Maybe b)
-revealNothing = Reveal Nothing Refl
-
-revealNil :: forall b. Inspect ('[] :: [b])
-revealNil = Reveal [] Refl
-
 -- | Runtime evaluation of a 'HaskCat' morphism paired with its 'EvalHask' proof.
 evalHaskSpec ::
     forall {a} {b}.
@@ -388,7 +382,7 @@ evalHaskSpec (HaskMapMaybe m) = goMaybe m
         foreach (m1 :: HaskCat a1 b1) ->
         foreach (mx :: Maybe a1) ->
         Inspect (EvalHask (HaskMapMaybe m1) mx)
-    goMaybe _ Nothing = revealNothing
+    goMaybe _ Nothing = Reveal Nothing Refl
     goMaybe m1 (Just x) = case evalHaskSpec m1 x of
         Reveal y Refl -> Reveal (Just y) Refl
 evalHaskSpec (HaskMapList m) = goList m
@@ -398,7 +392,7 @@ evalHaskSpec (HaskMapList m) = goList m
         foreach (m1 :: HaskCat a1 b1) ->
         foreach (xs :: [a1]) ->
         Inspect (EvalHask (HaskMapList m1) xs)
-    goList _ [] = revealNil
+    goList _ [] = Reveal [] Refl
     goList m1 (x : xs) = case evalHaskSpec m1 x of
         Reveal y Refl -> case goList m1 xs of
             Reveal ys Refl -> Reveal (y : ys) Refl
@@ -428,7 +422,7 @@ evalHaskSpec HaskJust = goJust
 evalHaskSpec HaskJoinMaybe = goJoin
   where
     goJoin :: forall {a1}. foreach (mmx :: Maybe (Maybe a1)) -> Inspect (EvalHask HaskJoinMaybe mmx)
-    goJoin Nothing = revealNothing
+    goJoin Nothing = Reveal Nothing Refl
     goJoin (Just mx) = Reveal mx Refl
 evalHaskSpec HaskSingleton = goSing
   where

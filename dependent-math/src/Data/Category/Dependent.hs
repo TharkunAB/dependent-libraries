@@ -577,9 +577,8 @@ data CertifiedFunctor (f :: Type -> Type) where
 -- | Run the certified functor mapper, discarding its 'Inspect' proof witness.
 certifiedFmap :: forall f a b. CertifiedFunctor f -> (a -> b) -> f a -> f b
 certifiedFmap (MkCertifiedFunctor eval _ _) h x =
-    let mh = MkHask h
-     in case eval mh x of
-            Reveal y Refl -> y
+    case eval (MkHask h) x of
+        Reveal y Refl -> y
 
 -- | Downgrade a 'CertifiedFunctor' into an 'IsFunctor' bundle.
 certifiedToIsFunctor :: forall f. CertifiedFunctor f -> IsFunctor f
