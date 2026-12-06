@@ -578,16 +578,13 @@ checkSubRank ::
     foreach (verts :: Sub Fin k n) ->
     foreach (adjs :: Vec [Fin n] k) ->
     Maybe (SubRankOrdered n ranks k verts adjs)
-checkSubRank ranks verts adjs = case verts of
-    SNil -> case adjs of
-        VNil -> Just SRONil
-    SCons u us -> case adjs of
-        VCons vs adjs' ->
-            case checkNeighborsRank ranks u vs of
-                Nothing -> Nothing
-                Just p -> case checkSubRank ranks us adjs' of
-                    Nothing -> Nothing
-                    Just rest -> Just (SROCons p rest)
+checkSubRank _ SNil VNil = Just SRONil
+checkSubRank ranks (SCons u us) (VCons vs adjs') =
+    case checkNeighborsRank ranks u vs of
+        Nothing -> Nothing
+        Just p -> case checkSubRank ranks us adjs' of
+            Nothing -> Nothing
+            Just rest -> Just (SROCons p rest)
 
 assignOrderRanks :: foreach (n :: Nat) -> [Fin n] -> Vec Nat n
 assignOrderRanks n = go Zero (replicateVec @Nat n Zero)

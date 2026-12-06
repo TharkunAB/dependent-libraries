@@ -29,7 +29,7 @@ module Data.List.Sorted.Dependent (
 
 import Data.Decision (Dec (..), Void)
 import Data.Ord.Dependent (Ordering (..))
-import Data.Relation.Dependent (IsTotalOrder (..), NotGT (..), OrdW (..))
+import Data.Relation.Dependent (IsTotalOrder (..), NotGT (..))
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Prelude ()
@@ -72,19 +72,18 @@ insertBySorted ::
     foreach (xs :: [a]) ->
     Sorted cmp xs ->
     Sorted cmp (insertBy cmp x xs)
-insertBySorted cmp flipGT x xs s = case xs of
-    [] -> case s of SNil -> SOne
-    y : ys -> case cmp x y of
-        LT -> SCons IsLT s
-        EQ -> SCons IsEQ s
-        GT -> case flipGT x y Refl of
-            Refl -> case ys of
-                [] -> SCons IsLT SOne
-                z : _ -> case s of
-                    SCons yz rest -> case cmp x z of
-                        GT -> SCons yz (insertBySorted cmp flipGT x ys rest)
-                        LT -> SCons IsLT (insertBySorted cmp flipGT x ys rest)
-                        EQ -> SCons IsLT (insertBySorted cmp flipGT x ys rest)
+insertBySorted _ _ _ [] SNil = SOne
+insertBySorted cmp flipGT x (y : ys) s = case cmp x y of
+    LT -> SCons IsLT s
+    EQ -> SCons IsEQ s
+    GT -> case flipGT x y Refl of
+        Refl -> case ys of
+            [] -> SCons IsLT SOne
+            z : _ -> case s of
+                SCons yz rest -> case cmp x z of
+                    GT -> SCons yz (insertBySorted cmp flipGT x ys rest)
+                    LT -> SCons IsLT (insertBySorted cmp flipGT x ys rest)
+                    EQ -> SCons IsLT (insertBySorted cmp flipGT x ys rest)
 
 -- | 'insertSort' always returns a list sorted by @cmp@.
 insertSortSorted ::
@@ -93,16 +92,14 @@ insertSortSorted ::
     IsTotalOrder cmp ->
     foreach (xs :: [a]) ->
     Sorted cmp (insertSort cmp xs)
-insertSortSorted cmp ord xs = case xs of
-    [] -> SNil
-    x : rest -> case ord of
-        MkIsTotalOrder _ _ fl _ ->
-            insertBySorted
-                cmp
-                fl
-                x
-                (insertSort cmp rest)
-                (insertSortSorted cmp ord rest)
+insertSortSorted _ _ [] = SNil
+insertSortSorted cmp ord@(MkIsTotalOrder _ _ fl _) (x : rest) =
+    insertBySorted
+        cmp
+        fl
+        x
+        (insertSort cmp rest)
+        (insertSortSorted cmp ord rest)
 
 -- | Insert a runtime element into a bundled 'SortedList' while preserving sortedness.
 insertSortedList ::
@@ -112,20 +109,8 @@ insertSortedList ::
     foreach (x :: a) ->
     SortedList cmp ->
     SortedList cmp
-insertSortedList cmp ord x (Pair xs s) = case ord of
-    MkIsTotalOrder _ _ fl _ ->
-        Pair (insertBy cmp x xs) (insertBySorted cmp fl x xs s)
-
-cmpOrdW ::
-    forall {a}.
-    foreach (cmp :: a -> a -> Ordering) ->
-    foreach (x :: a) ->
-    foreach (y :: a) ->
-    OrdW (cmp x y)
-cmpOrdW cmp x y = case cmp x y of
-    LT -> LTW
-    EQ -> EQW
-    GT -> GTW
+insertSortedList cmp (MkIsTotalOrder _ _ fl _) x (Pair xs s) =
+    Pair (insertBy cmp x xs) (insertBySorted cmp fl x xs s)
 
 notGtAbsurd :: NotGT GT -> Void
 notGtAbsurd x = case x of {}
@@ -136,17 +121,16 @@ decSorted ::
     foreach (cmp :: a -> a -> Ordering) ->
     foreach (xs :: [a]) ->
     Dec (Sorted cmp xs)
-decSorted cmp xs = case xs of
-    [] -> Yes SNil
-    _ : [] -> Yes SOne
-    x : y : ys -> case cmpOrdW cmp x y of
-        GTW -> No (\case SCons notGt _ -> notGtAbsurd notGt)
-        LTW -> case decSorted cmp (y : ys) of
-            Yes rest -> Yes (SCons IsLT rest)
-            No notRest -> No (\case SCons _ rest -> notRest rest)
-        EQW -> case decSorted cmp (y : ys) of
-            Yes rest -> Yes (SCons IsEQ rest)
-            No notRest -> No (\case SCons _ rest -> notRest rest)
+decSorted _ [] = Yes SNil
+decSorted _ (_ : []) = Yes SOne
+decSorted cmp (x : y : ys) = case cmp x y of
+    GT -> No (\case SCons notGt _ -> notGtAbsurd notGt)
+    LT -> case decSorted cmp (y : ys) of
+        Yes rest -> Yes (SCons IsLT rest)
+        No notRest -> No (\case SCons _ rest -> notRest rest)
+    EQ -> case decSorted cmp (y : ys) of
+        Yes rest -> Yes (SCons IsEQ rest)
+        No notRest -> No (\case SCons _ rest -> notRest rest)
 
 -- | Inductive witness that two lists are permutations of each other.
 data Perm (xs :: [a]) (ys :: [a]) where
@@ -174,12 +158,11 @@ insertByPerm ::
     foreach (x :: a) ->
     foreach (xs :: [a]) ->
     Perm (x : xs) (insertBy cmp x xs)
-insertByPerm cmp x xs = case xs of
-    [] -> PermSkip PermNil
-    y : ys -> case cmp x y of
-        LT -> permRefl (x : y : ys)
-        EQ -> permRefl (x : y : ys)
-        GT -> PermTrans PermSwap (PermSkip (insertByPerm cmp x ys))
+insertByPerm _ _ [] = PermSkip PermNil
+insertByPerm cmp x (y : ys) = case cmp x y of
+    LT -> permRefl (x : y : ys)
+    EQ -> permRefl (x : y : ys)
+    GT -> PermTrans PermSwap (PermSkip (insertByPerm cmp x ys))
 
 -- | 'insertSort' always returns a permutation of its input list.
 insertSortPerm ::
@@ -187,9 +170,8 @@ insertSortPerm ::
     foreach (cmp :: a -> a -> Ordering) ->
     foreach (xs :: [a]) ->
     Perm xs (insertSort cmp xs)
-insertSortPerm cmp xs = case xs of
-    [] -> PermNil
-    x : rest ->
-        PermTrans
-            (PermSkip (insertSortPerm cmp rest))
-            (insertByPerm cmp x (insertSort cmp rest))
+insertSortPerm _ [] = PermNil
+insertSortPerm cmp (x : rest) =
+    PermTrans
+        (PermSkip (insertSortPerm cmp rest))
+        (insertByPerm cmp x (insertSort cmp rest))

@@ -203,19 +203,17 @@ mergeLeftist ::
     LeftistHeap cmp lo r1 ->
     LeftistHeap cmp lo r2 ->
     SomeRankHeap cmp lo
-mergeLeftist cmp ord _ h1 h2 = case h1 of
-    HEmpty -> MkSomeRankHeap h2
-    HNode x rk1 l1 r1 -> case h2 of
-        HEmpty -> MkSomeRankHeap h1
-        HNode y rk2 l2 r2 -> case cmp x y of
-            LT -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
-                MkSomeRankHeap merged -> makeT x l1 merged
-            EQ -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
-                MkSomeRankHeap merged -> makeT x l1 merged
-            GT -> case ord of
-                MkIsTotalOrder _ _ fl _ -> case fl x y (Refl :: cmp x y :~: GT) of
-                    Refl -> case mergeLeftist cmp ord (Key y) (HNode x rk1 l1 r1) r2 of
-                        MkSomeRankHeap merged -> makeT y l2 merged
+mergeLeftist _ _ _ HEmpty h2 = MkSomeRankHeap h2
+mergeLeftist _ _ _ h1 HEmpty = MkSomeRankHeap h1
+mergeLeftist cmp ord _ (HNode x rk1 l1 r1) (HNode y rk2 l2 r2) = case cmp x y of
+    LT -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
+        MkSomeRankHeap merged -> makeT x l1 merged
+    EQ -> case mergeLeftist cmp ord (Key x) r1 (HNode y rk2 l2 r2) of
+        MkSomeRankHeap merged -> makeT x l1 merged
+    GT -> case ord of
+        MkIsTotalOrder _ _ fl _ -> case fl x y (Refl :: cmp x y :~: GT) of
+            Refl -> case mergeLeftist cmp ord (Key y) (HNode x rk1 l1 r1) r2 of
+                MkSomeRankHeap merged -> makeT y l2 merged
 
 -- | Count the elements stored in a 'LeftistHeap'.
 sizeLeftist ::
@@ -354,14 +352,13 @@ drainSorted ::
     foreach (lo :: Ext k) ->
     LeftistHeap cmp lo r ->
     BoundedSorted cmp lo
-drainSorted cmp ord _ h = case h of
-    HEmpty -> BSNil
-    HNode x _ l r ->
-        case mergeLeftist cmp ord (Key x) l r of
-            MkSomeRankHeap rest -> case drainSorted cmp ord (Key x) rest of
-                BSNil -> BSCons x [] SOne
-                BSCons y ys s ->
-                    BSCons x (y : ys) (SCons (leExtToNotGT cmp x y Refl) s)
+drainSorted _ _ _ HEmpty = BSNil
+drainSorted cmp ord _ (HNode x _ l r) =
+    case mergeLeftist cmp ord (Key x) l r of
+        MkSomeRankHeap rest -> case drainSorted cmp ord (Key x) rest of
+            BSNil -> BSCons x [] SOne
+            BSCons y ys s ->
+                BSCons x (y : ys) (SCons (leExtToNotGT cmp x y Refl) s)
 
 {- | Intrinsically verified O(n log n) heap sort: inserts all elements into a
 'LeftistHeap' and drains them with a machine-checked 'Sorted' proof.
