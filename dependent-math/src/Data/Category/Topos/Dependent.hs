@@ -94,7 +94,7 @@ module Data.Category.Topos.Dependent (
 
     -- * Concrete Heyting algebras and setoid truth values
     BoolForm (..),
-    BVal (..),
+    Holds,
     bDecide,
     BoolHeyting,
     BoolLE (..),
@@ -1622,44 +1622,36 @@ data BoolForm
     | -- | Boolean implication.
       BImp BoolForm BoolForm
 
--- | Constructive truth evidence for a 'BoolForm'.
-data BVal (b :: BoolForm) where
-    -- | Truth witness for @BLit True@.
-    VTrue :: BVal ('BLit 'True)
-    -- | Truth witness for conjunction.
-    VAnd :: forall {x :: BoolForm} {y :: BoolForm}. BVal x -> BVal y -> BVal ('BAnd x y)
-    -- | Left truth witness for disjunction.
-    VOrL :: forall {x :: BoolForm} {y :: BoolForm}. BVal x -> BVal ('BOr x y)
-    -- | Right truth witness for disjunction.
-    VOrR :: forall {x :: BoolForm} {y :: BoolForm}. BVal y -> BVal ('BOr x y)
-    -- | Truth witness for implication.
-    VImp :: forall {x :: BoolForm} {y :: BoolForm}. (BVal x -> BVal y) -> BVal ('BImp x y)
-
-bFalseElim :: forall {r :: Type}. BVal ('BLit 'False) -> r
-bFalseElim v = case v of {}
+-- | Constructive truth evidence for a 'BoolForm' defined by large elimination.
+type family Holds (b :: BoolForm) :: Type where
+    Holds ('BLit 'True) = ()
+    Holds ('BLit 'False) = Void
+    Holds ('BAnd x y) = (Holds x, Holds y)
+    Holds ('BOr x y) = Either (Holds x) (Holds y)
+    Holds ('BImp x y) = Holds x -> Holds y
 
 -- | Constructive decision procedure for any 'BoolForm'.
-bDecide :: foreach (b :: BoolForm) -> Either (BVal b) (BVal b -> Void)
-bDecide (BLit True) = Left VTrue
-bDecide (BLit False) = Right bFalseElim
+bDecide :: foreach (b :: BoolForm) -> Either (Holds b) (Holds b -> Void)
+bDecide (BLit True) = Left ()
+bDecide (BLit False) = Right (\v -> v)
 bDecide (BAnd x y) =
     case bDecide x of
         Left vx -> case bDecide y of
-            Left vy -> Left (VAnd vx vy)
-            Right ny -> Right (\(VAnd _ vy) -> ny vy)
-        Right nx -> Right (\(VAnd vx _) -> nx vx)
+            Left vy -> Left (vx, vy)
+            Right ny -> Right (\(_, vy) -> ny vy)
+        Right nx -> Right (\(vx, _) -> nx vx)
 bDecide (BOr x y) =
     case bDecide x of
-        Left vx -> Left (VOrL vx)
+        Left vx -> Left (Left vx)
         Right nx -> case bDecide y of
-            Left vy -> Left (VOrR vy)
-            Right ny -> Right (\v -> case v of VOrL vx -> nx vx; VOrR vy -> ny vy)
+            Left vy -> Left (Right vy)
+            Right ny -> Right (\v -> case v of Left vx -> nx vx; Right vy -> ny vy)
 bDecide (BImp x y) =
     case bDecide y of
-        Left vy -> Left (VImp (\_ -> vy))
+        Left vy -> Left (\_ -> vy)
         Right ny -> case bDecide x of
-            Left vx -> Right (\(VImp f) -> ny (f vx))
-            Right nx -> Left (VImp (\vx -> absurd (nx vx)))
+            Left vx -> Right (\f -> ny (f vx))
+            Right nx -> Left (\vx -> absurd (nx vx))
 
 -- | Tag for the Boolean (hence Heyting) algebra on 'BoolForm'.
 data BoolHeyting
@@ -1672,8 +1664,8 @@ type instance HImp BoolHeyting x y = 'BImp x y
 
 -- | Boolean entailment order on 'BoolForm'.
 data BoolLE (x :: BoolForm) (y :: BoolForm) where
-    -- | Construct entailment @x <= y@ as a truth-preserving map @BVal x -> BVal y@.
-    MkBoolLE :: forall {x :: BoolForm} {y :: BoolForm}. (BVal x -> BVal y) -> BoolLE x y
+    -- | Construct entailment @x <= y@ as a truth-preserving map @Holds x -> Holds y@.
+    MkBoolLE :: forall {x :: BoolForm} {y :: BoolForm}. (Holds x -> Holds y) -> BoolLE x y
 
 -- | Heyting (and Boolean) algebra structure on 'BoolForm'.
 boolHeytingAlgebra :: HeytingAlgebra BoolHeyting BoolForm BoolLE
@@ -1681,18 +1673,18 @@ boolHeytingAlgebra =
     MkHeytingAlgebra
         (MkBoolLE (\v -> v))
         (\(MkBoolLE f) (MkBoolLE g) -> MkBoolLE (\v -> g (f v)))
-        (MkBoolLE (\_ -> VTrue))
-        (MkBoolLE bFalseElim)
-        (MkBoolLE (\(VAnd vx _) -> vx))
-        (MkBoolLE (\(VAnd _ vy) -> vy))
-        (\(MkBoolLE f) (MkBoolLE g) -> MkBoolLE (\vz -> VAnd (f vz) (g vz)))
-        (MkBoolLE VOrL)
-        (MkBoolLE VOrR)
+        (MkBoolLE (\_ -> ()))
+        (MkBoolLE absurd)
+        (MkBoolLE (\(vx, _) -> vx))
+        (MkBoolLE (\(_, vy) -> vy))
+        (\(MkBoolLE f) (MkBoolLE g) -> MkBoolLE (\vz -> (f vz, g vz)))
+        (MkBoolLE Left)
+        (MkBoolLE Right)
         ( \(MkBoolLE f) (MkBoolLE g) ->
-            MkBoolLE (\v -> case v of VOrL vx -> f vx; VOrR vy -> g vy)
+            MkBoolLE (\v -> case v of Left vx -> f vx; Right vy -> g vy)
         )
-        (\(MkBoolLE f) -> MkBoolLE (\vx -> VImp (\vy -> f (VAnd vx vy))))
-        (\(MkBoolLE f) -> MkBoolLE (\(VAnd vx vy) -> case f vx of VImp g -> g vy))
+        (\(MkBoolLE f) -> MkBoolLE (\vx vy -> f (vx, vy)))
+        (\(MkBoolLE f) -> MkBoolLE (\(vx, vy) -> f vx vy))
 
 -- | Law of excluded middle in the Boolean algebra 'BoolForm': @top <= b \/ ~b@.
 boolExcludedMiddle ::
@@ -1700,8 +1692,8 @@ boolExcludedMiddle ::
     BoolLE (HTop BoolHeyting) (HJoin BoolHeyting b (HNeg BoolHeyting b))
 boolExcludedMiddle b =
     case bDecide b of
-        Left vb -> MkBoolLE (\_ -> VOrL vb)
-        Right nb -> MkBoolLE (\_ -> VOrR (VImp (\vb -> absurd (nb vb))))
+        Left vb -> MkBoolLE (\_ -> Left vb)
+        Right nb -> MkBoolLE (\_ -> Right nb)
 
 -- | Double-negation elimination in the Boolean algebra 'BoolForm': @~~b <= b@.
 boolDoubleNegElim ::
@@ -1710,7 +1702,7 @@ boolDoubleNegElim ::
 boolDoubleNegElim b =
     case bDecide b of
         Left vb -> MkBoolLE (\_ -> vb)
-        Right nb -> MkBoolLE (\(VImp nn) -> bFalseElim (nn (VImp (\vb -> absurd (nb vb)))))
+        Right nb -> MkBoolLE (\nn -> absurd (nn nb))
 
 -- ---------------------------------------------------------------------------
 -- Constructive proposition setoid PropSetoid
