@@ -124,10 +124,7 @@ type instance MappendOp [a] xs ys = xs ++ ys
 
 instance LawfulMonoid [a] where
     wMempty = []
-    wMemptyW =
-        let nil :: [a]
-            nil = []
-         in Pair nil Refl
+    wMemptyW = Pair [] Refl
     wMappend = (++)
     wIdL _ = Refl
     wIdR = appendNilR
