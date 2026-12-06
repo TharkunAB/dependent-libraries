@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-array
-version: 0.1.0.0
+version: 0.1.1.0
 synopsis: Length-indexed immutable and linear mutable arrays for Dependent Haskell
 description:
   Type-level length-indexed arrays combining @-XDependentTypes@ (total
