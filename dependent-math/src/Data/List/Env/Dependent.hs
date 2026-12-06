@@ -179,13 +179,9 @@ selectVecMap ::
     foreach (th :: Thin m n) ->
     foreach (v :: Vec a n) ->
     selectVec th (mapVec f v) :~: mapVec f (selectVec th v)
-selectVecMap f th v = case th of
-    TNil -> case v of
-        VNil -> Refl
-    TDrop th' -> case v of
-        VCons _ xs -> selectVecMap f th' xs
-    TKeep th' -> case v of
-        VCons _ xs -> cong2 VCons Refl (selectVecMap f th' xs)
+selectVecMap _ TNil VNil = Refl
+selectVecMap f (TDrop th') (VCons _ xs) = selectVecMap f th' xs
+selectVecMap f (TKeep th') (VCons _ xs) = cong2 VCons Refl (selectVecMap f th' xs)
 
 -- | Build a substitution @Sub t m n@ by tabulating @f :: Fin m -> t n@.
 tabulateSub ::
@@ -286,11 +282,8 @@ lookupMapSub ::
     foreach (i :: Fin m) ->
     foreach (sub :: Sub t m n) ->
     lookupSub i (mapSub f sub) :~: f (lookupSub i sub)
-lookupMapSub f i sub = case sub of
-    SNil -> absurdFinZero i
-    SCons _ rest -> case i of
-        FZ -> Refl
-        FS i' -> lookupMapSub f i' rest
+lookupMapSub _ FZ (SCons _ _) = Refl
+lookupMapSub f (FS i') (SCons _ rest) = lookupMapSub f i' rest
 
 -- | Naturality of 'selectSub' with respect to 'mapSub'.
 mapSubSelect ::
@@ -299,13 +292,9 @@ mapSubSelect ::
     foreach (th :: Thin j m) ->
     foreach (sub :: Sub t m n) ->
     selectSub th (mapSub f sub) :~: mapSub f (selectSub th sub)
-mapSubSelect f th sub = case th of
-    TNil -> case sub of
-        SNil -> Refl
-    TDrop th' -> case sub of
-        SCons _ rest -> mapSubSelect f th' rest
-    TKeep th' -> case sub of
-        SCons _ rest -> cong2 SCons Refl (mapSubSelect f th' rest)
+mapSubSelect _ TNil SNil = Refl
+mapSubSelect f (TDrop th') (SCons _ rest) = mapSubSelect f th' rest
+mapSubSelect f (TKeep th') (SCons _ rest) = cong2 SCons Refl (mapSubSelect f th' rest)
 
 -- | Runtime identity variable substitution on scope @n@.
 idFinSub :: foreach (n :: Nat) -> Sub Fin n n
@@ -402,14 +391,11 @@ idFinSubR ::
     foreach (m :: Nat) ->
     foreach (sub :: Sub Fin m n) ->
     compFinSub sub (renToSub (IdThin m)) :~: sub
-idFinSubR m sub = case m of
-    Zero -> case sub of
-        SNil -> Refl
-    Succ m' -> case sub of
-        SCons x rest ->
-            case idThinReveal m' of
-                Reveal th Refl ->
-                    cong (SCons x) (trans (compFinSubShiftR x rest (renToSub th)) (idFinSubR m' rest))
+idFinSubR Zero SNil = Refl
+idFinSubR (Succ m') (SCons x rest) =
+    case idThinReveal m' of
+        Reveal th Refl ->
+            cong (SCons x) (trans (compFinSubShiftR x rest (renToSub th)) (idFinSubR m' rest))
 
 -- | Associativity law for variable-substitution composition.
 compFinSubAssoc ::

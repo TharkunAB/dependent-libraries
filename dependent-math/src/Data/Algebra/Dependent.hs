@@ -315,11 +315,10 @@ monoidHomComp ::
     MonoidHom op2 e2 op3 e3 g ->
     MonoidHom op1 e1 op2 e2 f ->
     MonoidHom op1 e1 op3 e3 (g . f)
-monoidHomComp g f hG hF = case (hG, hF) of
-    (MkMonoidHom gUnit gOp, MkMonoidHom fUnit fOp) ->
-        MkMonoidHom
-            (trans (cong g fUnit) gUnit)
-            (\x y -> trans (cong g (fOp x y)) (gOp (f x) (f y)))
+monoidHomComp g f (MkMonoidHom gUnit gOp) (MkMonoidHom fUnit fOp) =
+    MkMonoidHom
+        (trans (cong g fUnit) gUnit)
+        (\x y -> trans (cong g (fOp x y)) (gOp (f x) (f y)))
 
 -- | List length 'size' is a monoid homomorphism from @([a], ++, [])@ to @(Nat, plus, Zero)@.
 sizeMonoidHom :: forall a. MonoidHom ((++) @a) '[] plus Zero (size @a)

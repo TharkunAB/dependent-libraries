@@ -603,15 +603,14 @@ diamondToStripR ::
     StepTarget r ->
     DiamondR r ->
     StripR r
-diamondToStripR target diam x xy xz = case xz of
-    StarRefl -> MkStripJoin StarRefl xy
-    StarStep xz1 rest ->
-        case diam x xy xz1 of
-            MkJoin1 yw z1w ->
-                case target x xz1 of
-                    Reveal z1 Refl ->
-                        case diamondToStripR target diam z1 z1w rest of
-                            MkStripJoin wu zw -> MkStripJoin (StarStep yw wu) zw
+diamondToStripR _ _ _ xy StarRefl = MkStripJoin StarRefl xy
+diamondToStripR target diam x xy (StarStep xz1 rest) =
+    case diam x xy xz1 of
+        MkJoin1 yw z1w ->
+            case target x xz1 of
+                Reveal z1 Refl ->
+                    case diamondToStripR target diam z1 z1w rest of
+                        MkStripJoin wu zw -> MkStripJoin (StarStep yw wu) zw
 
 -- | Retained-endpoint confluence from 'StripR' and a target-recovery callback.
 stripToConfluentR ::
@@ -619,15 +618,14 @@ stripToConfluentR ::
     StepTarget r ->
     StripR r ->
     ConfluentR r
-stripToConfluentR target strip x xy xz = case xy of
-    StarRefl -> MkJoin xz StarRefl
-    StarStep xy1 restY ->
-        case strip x xy1 xz of
-            MkStripJoin y1w zw ->
-                case target x xy1 of
-                    Reveal y1 Refl ->
-                        case stripToConfluentR target strip y1 restY y1w of
-                            MkJoin yu wu -> MkJoin yu (StarStep zw wu)
+stripToConfluentR _ _ _ StarRefl xz = MkJoin xz StarRefl
+stripToConfluentR target strip x (StarStep xy1 restY) xz =
+    case strip x xy1 xz of
+        MkStripJoin y1w zw ->
+            case target x xy1 of
+                Reveal y1 Refl ->
+                    case stripToConfluentR target strip y1 restY y1w of
+                        MkJoin yu wu -> MkJoin yu (StarStep zw wu)
 
 -- | Retained-endpoint diamond implies retained-endpoint confluence.
 diamondToConfluentR ::

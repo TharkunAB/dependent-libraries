@@ -543,10 +543,8 @@ parTarget x ParStay = Reveal x Refl
 parTarget _ ParToZero = Reveal Zero Refl
 
 parReflTarget :: Rw.StepTarget ParRefl
-parReflTarget x step = case step of
-    PRRefl -> Reveal x Refl
-    PRStep -> case x of
-        Succ n -> Reveal n Refl
+parReflTarget x PRRefl = Reveal x Refl
+parReflTarget (Succ n) PRStep = Reveal n Refl
 
 parReflSource :: Rw.StepSource ParRefl
 parReflSource x PRRefl = Reveal x Refl

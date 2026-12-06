@@ -564,18 +564,13 @@ listDecEqLe ::
     foreach (ys :: [a]) ->
     ListLE le xs ys ->
     Dec (xs :~: ys)
-listDecEqLe decXY xs ys leXY = case xs of
-    [] -> case ys of
-        [] -> Yes Refl
-        _ : _ -> case leXY of {}
-    x : xs' -> case ys of
-        [] -> case leXY of {}
-        y : ys' -> case leXY of
-            ListLECons xy xys -> case decXY x y xy of
-                No notXY -> No (\case Refl -> notXY Refl)
-                Yes Refl -> case listDecEqLe decXY xs' ys' xys of
-                    Yes Refl -> Yes Refl
-                    No notXsYs -> No (\case Refl -> notXsYs Refl)
+listDecEqLe _ [] [] ListLENil = Yes Refl
+listDecEqLe decXY (x : xs') (y : ys') (ListLECons xy xys) =
+    case decXY x y xy of
+        No notXY -> No (\case Refl -> notXY Refl)
+        Yes Refl -> case listDecEqLe decXY xs' ys' xys of
+            Yes Refl -> Yes Refl
+            No notXsYs -> No (\case Refl -> notXsYs Refl)
 
 -- | Sum an element slack measure across a list.
 listSlack :: forall a. (a -> Nat) -> [a] -> Nat
@@ -592,16 +587,11 @@ listSlackLe ::
     foreach (ys :: [a]) ->
     ListLE le xs ys ->
     LE (listSlack f ys) (listSlack f xs)
-listSlackLe f evalF elemLe xs ys leXY = case xs of
-    [] -> case ys of
-        [] -> LEZero
-        _ : _ -> case leXY of {}
-    x : xs' -> case ys of
-        [] -> case leXY of {}
-        y : ys' -> case leXY of
-            ListLECons xy xys -> case evalF x of
-                Reveal fx Refl ->
-                    addLe fx (elemLe x y xy) (listSlackLe f evalF elemLe xs' ys' xys)
+listSlackLe _ _ _ [] [] ListLENil = LEZero
+listSlackLe f evalF elemLe (x : xs') (y : ys') (ListLECons xy xys) =
+    case evalF x of
+        Reveal fx Refl ->
+            addLe fx (elemLe x y xy) (listSlackLe f evalF elemLe xs' ys' xys)
 
 -- | Lift a strictly decreasing element slack measure to 'listSlack' on 'ListLE'.
 listSlackStrict ::
@@ -616,22 +606,17 @@ listSlackStrict ::
     ListLE le xs ys ->
     Not (xs :~: ys) ->
     LTNat (listSlack f ys) (listSlack f xs)
-listSlackStrict f evalF decXY elemLe elemLt xs ys leXY neq = case xs of
-    [] -> case ys of
-        [] -> absurd (neq Refl)
-        _ : _ -> case leXY of {}
-    x : xs' -> case ys of
-        [] -> case leXY of {}
-        y : ys' -> case leXY of
-            ListLECons xy xys -> case evalF x of
-                Reveal fx Refl -> case decXY x y xy of
-                    No notXY ->
-                        addLtLe
-                            fx
-                            (elemLt x y xy notXY)
-                            (listSlackLe f evalF elemLe xs' ys' xys)
-                    Yes Refl ->
-                        addLeLt
-                            fx
-                            (leRefl fx)
-                            (listSlackStrict f evalF decXY elemLe elemLt xs' ys' xys (\xsEq -> neq (cong (x :) xsEq)))
+listSlackStrict _ _ _ _ _ [] [] ListLENil neq = absurd (neq Refl)
+listSlackStrict f evalF decXY elemLe elemLt (x : xs') (y : ys') (ListLECons xy xys) neq =
+    case evalF x of
+        Reveal fx Refl -> case decXY x y xy of
+            No notXY ->
+                addLtLe
+                    fx
+                    (elemLt x y xy notXY)
+                    (listSlackLe f evalF elemLe xs' ys' xys)
+            Yes Refl ->
+                addLeLt
+                    fx
+                    (leRefl fx)
+                    (listSlackStrict f evalF decXY elemLe elemLt xs' ys' xys (\xsEq -> neq (cong (x :) xsEq)))

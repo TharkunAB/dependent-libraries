@@ -262,16 +262,15 @@ vecCongRT ::
     (foreach (x :: a) -> g (f x) :~: x) ->
     foreach (xs :: Vec a n) ->
     mapVec g (mapVec f xs) :~: xs
-vecCongRT f g gf xs = case xs of
-    VNil -> Refl
-    VCons x rest -> cong2 VCons (gf x) (vecCongRT f g gf rest)
+vecCongRT _ _ _ VNil = Refl
+vecCongRT f g gf (VCons x rest) = cong2 VCons (gf x) (vecCongRT f g gf rest)
 
 -- | Lift an isomorphism across length-indexed vectors @Vec a n@.
 isoCongVec :: forall a b (n :: Nat). Iso a b -> Iso (Vec a n) (Vec b n)
 isoCongVec (MkIso f g gf fg) =
     MkIso
-        (\xs -> mapVec f xs)
-        (\ys -> mapVec g ys)
+        (mapVec f)
+        (mapVec g)
         (vecCongRT f g gf)
         (vecCongRT g f fg)
 
