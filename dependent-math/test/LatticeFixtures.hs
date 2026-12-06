@@ -9,6 +9,9 @@ module LatticeFixtures (
     boolSlackDown (..),
     stepFlagsUp (..),
     stepFlagsDown (..),
+    Flags2 (..),
+    flags2ToList (..),
+    stepFlags2 (..),
 ) where
 
 import Data.Bool.Dependent (Bool (..), (&&) (..), (||) (..))
@@ -45,3 +48,12 @@ stepFlagsDown :: [Bool] -> [Bool]
 stepFlagsDown [] = []
 stepFlagsDown (_ : []) = False : []
 stepFlagsDown (x : y : rest) = False : (x && y) : rest
+
+data Flags2 = MkFlags2 Bool Bool
+    deriving (Eq, Show)
+
+flags2ToList :: Flags2 -> [Bool]
+flags2ToList (MkFlags2 x y) = x : y : []
+
+stepFlags2 :: Flags2 -> Flags2
+stepFlags2 (MkFlags2 x y) = MkFlags2 True (x || y)

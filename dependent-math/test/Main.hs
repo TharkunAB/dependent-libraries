@@ -30,10 +30,13 @@ import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import Data.Vec.Dependent (Vec (..))
 import LatticeFixtures (
+    Flags2 (..),
     Tier (..),
     boolSlackDown (..),
     boolSlackUp (..),
+    flags2ToList (..),
     slackTier (..),
+    stepFlags2 (..),
     stepFlagsUp (..),
     stepTier (..),
  )
@@ -320,6 +323,22 @@ boolBotFromLe BLFF = BLFF
 boolBotFromLe BLFT = BLFT
 boolBotFromLe BLTT = BLFT
 
+data Flags2LE (x :: Flags2) (y :: Flags2) where
+    MkFlags2LE ::
+        forall {a :: Bool} {b :: Bool} {c :: Bool} {d :: Bool}.
+        Lfp.ListLE BoolLE [a, b] [c, d] ->
+        Flags2LE (MkFlags2 a b) (MkFlags2 c d)
+
+flags2ToListInjective ::
+    forall {x :: Flags2} {y :: Flags2}.
+    foreach (a :: Flags2) ->
+    foreach (b :: Flags2) ->
+    a :~: x ->
+    b :~: y ->
+    flags2ToList x :~: flags2ToList y ->
+    x :~: y
+flags2ToListInjective (MkFlags2 _ _) (MkFlags2 _ _) Refl Refl Refl = Refl
+
 checkFixedPoint :: Bool
 checkFixedPoint =
     let tierSys :: Lfp.FiniteHeightSystem Tier TierLE stepTier slackTier
@@ -335,29 +354,45 @@ checkFixedPoint =
                 tierSlackStrict
         tierOk = case Lfp.lfpLoop tierSys (Succ (Succ Zero)) Low (LESucc (LESucc LEZero)) tierBotFromPre of
             Pair fp _ -> fp == High
-        upSys :: Lfp.FiniteHeightSystem [Bool] (Lfp.ListLE BoolLE) stepFlagsUp (Lfp.listSlack boolSlackUp)
+        upSys :: Lfp.FiniteHeightSystem Flags2 Flags2LE stepFlags2 (\x -> Lfp.listSlack boolSlackUp (flags2ToList x))
         upSys =
             Lfp.MkFiniteHeightSystem
-                (Lfp.listLERefl boolLERefl)
-                (Lfp.listLETrans boolLETrans)
-                (\xs -> Reveal (stepFlagsUp xs) Refl)
-                (\xs -> Reveal (Lfp.listSlack boolSlackUp xs) Refl)
-                flagsUpInfl
-                flagsUpMono
-                (Lfp.listDecEqLe boolDecEqLe)
-                (Lfp.listSlackStrict boolSlackUp (\b -> Reveal (boolSlackUp b) Refl) boolDecEqLe boolSlackUpLe boolSlackUpLt)
+                (\(MkFlags2 a b) -> MkFlags2LE (Lfp.listLERefl boolLERefl [a, b]))
+                (\(MkFlags2LE xy) (MkFlags2LE yz) -> MkFlags2LE (Lfp.listLETrans boolLETrans xy yz))
+                (\x -> Reveal (stepFlags2 x) Refl)
+                (\x -> Reveal (Lfp.listSlack boolSlackUp (flags2ToList x)) Refl)
+                (\(MkFlags2 a b) -> MkFlags2LE (flagsUpInfl [a, b]))
+                (\(MkFlags2LE xy) -> MkFlags2LE (flagsUpMono xy))
+                ( \x y (MkFlags2LE xy) -> case x of
+                    MkFlags2 a b -> case y of
+                        MkFlags2 c d -> case Lfp.listDecEqLe boolDecEqLe [a, b] [c, d] xy of
+                            Yes eq -> Yes (flags2ToListInjective x y Refl Refl eq)
+                            No neq -> No (\case Refl -> neq Refl)
+                )
+                ( \x y (MkFlags2LE xy) neq -> case x of
+                    MkFlags2 a b -> case y of
+                        MkFlags2 c d ->
+                            Lfp.listSlackStrict
+                                boolSlackUp
+                                (\u -> Reveal (boolSlackUp u) Refl)
+                                boolDecEqLe
+                                boolSlackUpLe
+                                boolSlackUpLt
+                                [a, b]
+                                [c, d]
+                                xy
+                                (\eq -> neq (flags2ToListInjective x y Refl Refl eq))
+                )
         upOk =
             case Lfp.lfpLoop
                 upSys
                 (Succ (Succ Zero))
-                [False, False]
+                (MkFlags2 False False)
                 (LESucc (LESucc LEZero))
-                ( \qPre -> case qPre of
-                    Lfp.ListLECons b0 (Lfp.ListLECons b1 Lfp.ListLENil) ->
-                        Lfp.ListLECons (boolBotFromLe b0) (Lfp.ListLECons (boolBotFromLe b1) Lfp.ListLENil)
-                    _ -> error "shape"
+                ( \(MkFlags2LE (Lfp.ListLECons b0 (Lfp.ListLECons b1 Lfp.ListLENil))) ->
+                    MkFlags2LE (Lfp.ListLECons (boolBotFromLe b0) (Lfp.ListLECons (boolBotFromLe b1) Lfp.ListLENil))
                 ) of
-                Pair fp _ -> fp == [True, True]
+                Pair fp _ -> fp == MkFlags2 True True
         boolUpSys :: Lfp.FiniteHeightSystem Bool BoolLeTop (\_ -> True) boolSlackUp
         boolUpSys =
             Lfp.MkFiniteHeightSystem
@@ -413,7 +448,7 @@ checkFixedPoint =
         gfpOk = case Lfp.greatestPostfixedPoint boolDownSys True BBT of
             Pair fp _ -> not fp
         -- Invariant-guarded LFP over fixed-length 2-element Bool lists (only states of length 2 satisfy inv)
-        invSys :: Lfp.InvFiniteHeightSystem [Bool] (\xs -> Thin.Len xs (Succ (Succ Zero))) (\q -> Lfp.ListLE BoolLE (stepFlagsUp q) q) (Lfp.ListLE BoolLE) stepFlagsUp (Lfp.listSlack boolSlackUp)
+        invSys :: Lfp.InvFiniteHeightSystem [Bool] (\xs -> Thin.Len xs (Succ (Succ Zero))) (\q -> (Thin.Len q (Succ (Succ Zero)), Lfp.ListLE BoolLE (stepFlagsUp q) q)) (Lfp.ListLE BoolLE) stepFlagsUp (Lfp.listSlack boolSlackUp)
         invSys =
             Lfp.MkInvFiniteHeightSystem
                 (\xs -> Reveal (stepFlagsUp xs) Refl)
@@ -422,7 +457,7 @@ checkFixedPoint =
                     Thin.LenCons (Thin.LenCons Thin.LenNil) -> Thin.LenCons (Thin.LenCons Thin.LenNil)
                 )
                 (\xs _ -> flagsUpInfl xs)
-                (\_ _ qPre xLeQ -> Lfp.listLETrans boolLETrans (flagsUpMono xLeQ) qPre)
+                (\_ _ (_, qPre) xLeQ -> Lfp.listLETrans boolLETrans (flagsUpMono xLeQ) qPre)
                 (\x y _ _ -> Lfp.listDecEqLe boolDecEqLe x y)
                 (\x y _ _ -> Lfp.listSlackStrict boolSlackUp (\b -> Reveal (boolSlackUp b) Refl) boolDecEqLe boolSlackUpLe boolSlackUpLt x y)
         invLfpOk =
@@ -430,10 +465,10 @@ checkFixedPoint =
                 invSys
                 [False, False]
                 (Thin.LenCons (Thin.LenCons Thin.LenNil))
-                ( \qPre -> case qPre of
-                    Lfp.ListLECons b0 (Lfp.ListLECons b1 Lfp.ListLENil) ->
-                        Lfp.ListLECons (boolBotFromLe b0) (Lfp.ListLECons (boolBotFromLe b1) Lfp.ListLENil)
-                    _ -> error "shape"
+                ( \(len2, qPre) -> case len2 of
+                    Thin.LenCons (Thin.LenCons Thin.LenNil) -> case qPre of
+                        Lfp.ListLECons b0 (Lfp.ListLECons b1 Lfp.ListLENil) ->
+                            Lfp.ListLECons (boolBotFromLe b0) (Lfp.ListLECons (boolBotFromLe b1) Lfp.ListLENil)
                 ) of
                 Pair fp (Lfp.MkIsInvLeastPrefixedPoint _ Refl _) -> fp == [True, True]
         invDualSys :: Lfp.InvDualFiniteHeightSystem Bool (\_ -> ()) (\q -> BoolLeBot q False) BoolLeBot (\_ -> False) boolSlackDown
