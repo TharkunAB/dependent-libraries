@@ -35,7 +35,7 @@ library
   build-depends:
     base >=4.23 && <5,
     dependent-base >=0.1 && <0.2,
-    dependent-math >=0.1 && <0.2,
+    dependent-math >=0.2 && <0.3,
     dependent-transformers >=0.2 && <0.3,
 
 test-suite dependent-mtl-laws
@@ -47,6 +47,6 @@ test-suite dependent-mtl-laws
   build-depends:
     base >=4.23 && <5,
     dependent-base >=0.1 && <0.2,
-    dependent-math >=0.1 && <0.2,
+    dependent-math >=0.2 && <0.3,
     dependent-mtl,
     dependent-transformers >=0.2 && <0.3,

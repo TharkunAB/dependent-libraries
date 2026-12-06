@@ -51,7 +51,7 @@ library
     base >=4.23 && <5,
     dependent-base >=0.1 && <0.2,
     dependent-linear >=0.1 && <0.2,
-    dependent-math >=0.1 && <0.2,
+    dependent-math >=0.2 && <0.3,
 
 test-suite dependent-array-laws
   type: exitcode-stdio-1.0
@@ -64,4 +64,4 @@ test-suite dependent-array-laws
     dependent-array,
     dependent-base >=0.1 && <0.2,
     dependent-linear >=0.1 && <0.2,
-    dependent-math >=0.1 && <0.2,
+    dependent-math >=0.2 && <0.3,
