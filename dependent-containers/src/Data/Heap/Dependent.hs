@@ -188,11 +188,10 @@ weakenLeftist ::
     (isNotGT (cmpExt cmp lo1 lo2) ~ True) =>
     LeftistHeap cmp lo2 r ->
     LeftistHeap cmp lo1 r
-weakenLeftist cmp ord lo1 lo2 h = case h of
-    HEmpty -> HEmpty
-    HNode x rk l r ->
-        case leExtTrans cmp ord lo1 lo2 (Key x) Refl Refl of
-            Refl -> HNode x rk l r
+weakenLeftist _ _ _ _ HEmpty = HEmpty
+weakenLeftist cmp ord lo1 lo2 (HNode x rk l r) =
+    case leExtTrans cmp ord lo1 lo2 (Key x) Refl Refl of
+        Refl -> HNode x rk l r
 
 -- | Merge two leftist heaps sharing lower bound @lo@ in O(log n) time.
 mergeLeftist ::
