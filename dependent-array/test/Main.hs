@@ -18,7 +18,6 @@ import Data.Array.Dependent (
     indexArray,
     indexArrayAt,
     indexArrayIx,
-    indexArraySpec,
     indexFromVec,
     indexMapArray,
     indexUpdateArrayOther,
@@ -199,13 +198,13 @@ main = do
     let arrIdx1 :: Fin N4
         arrIdx1 = FS FZ
     case fromVecArrayCertified (Succ (Succ (Succ (Succ Zero)))) v0 of
-        Pair arrF specF -> case indexArraySpec specF arrIdx1 of
+        Pair arrF specF -> case specF arrIdx1 of
             Refl -> assertBool "fromVecArrayCertified" (indexArray arrIdx1 arrF == 2)
     case replicateArrayCertified (Succ (Succ (Succ (Succ Zero)))) (7 :: Int) of
-        Pair arrR specR -> case indexArraySpec specR arrIdx1 of
+        Pair arrR specR -> case specR arrIdx1 of
             Refl -> assertBool "replicateArrayCertified" (indexArray arrIdx1 arrR == 7)
     case tabulateArrayCertified (Succ (Succ (Succ (Succ Zero)))) finToNat (\i -> Reveal (finToNat i) Refl) of
-        Pair arrT specT -> case indexArraySpec specT arrIdx1 of
+        Pair arrT specT -> case specT arrIdx1 of
             Refl -> assertBool "tabulateArrayCertified" (indexArray arrIdx1 arrT == Succ Zero)
 
     -- Linear thaw + modifyIx + size + freeze

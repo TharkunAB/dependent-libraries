@@ -44,9 +44,7 @@ module Data.Array.Dependent (
     splitAtArray,
 
     -- * Audited equational specification laws
-    ArrayIndexSpec (..),
     CertifiedArray,
-    indexArraySpec,
     indexFromVec,
     indexMapArray,
     indexZipWithArray,
@@ -354,19 +352,6 @@ indexUpdateArrayOther i j neq _ arr =
             Yes Refl -> absurd (neq Refl)
             No _ -> unsafeCoerce (Refl :: a :~: a)
 
--- | Proof witness that every element @indexArray i arr@ equals @spec i@.
-type ArrayIndexSpec ::
-    forall {ms :: Matchability}.
-    forall (n :: Nat) (a :: Type) ->
-    (Fin n %ms -> a) ->
-    Array n a ->
-    Type
-data ArrayIndexSpec n a spec arr where
-    MkArrayIndexSpec ::
-        forall {ms :: Matchability} {n :: Nat} {a} {spec :: Fin n %ms -> a} {arr :: Array n a}.
-        (foreach (i :: Fin n) -> indexArray i arr :~: spec i) ->
-        ArrayIndexSpec n a spec arr
-
 -- | An immutable array paired with its equational elementwise specification.
 type CertifiedArray ::
     forall {ms :: Matchability}.
@@ -374,15 +359,7 @@ type CertifiedArray ::
     (Fin n %ms -> a) ->
     Type
 type CertifiedArray n a spec =
-    some (arr :: Array n a) | ArrayIndexSpec n a spec arr
-
--- | Eliminate an 'ArrayIndexSpec' witness at a concrete index @i@.
-indexArraySpec ::
-    forall {ms :: Matchability} {n :: Nat} {a} {spec :: Fin n %ms -> a} {arr :: Array n a}.
-    ArrayIndexSpec n a spec arr ->
-    foreach (i :: Fin n) ->
-    indexArray i arr :~: spec i
-indexArraySpec (MkArrayIndexSpec proof) i = proof i
+    some (arr :: Array n a) | (foreach (i :: Fin n) -> indexArray i arr :~: spec i)
 
 {- | Convert a 'Vec a n' to an 'Array n a' paired with its audited equational
 indexing law @indexArray i arr :~: lookupVec i v@.
@@ -400,7 +377,7 @@ fromVecArrayCertified n v =
                 arr ->
                     Pair
                         arr
-                        (MkArrayIndexSpec (\i -> case forceFin i of () -> unsafeCoerce (Refl :: a :~: a)))
+                        (\i -> case forceFin i of () -> unsafeCoerce (Refl :: a :~: a))
 
 {- | Build a constant array of length @n@ paired with its audited equational
 indexing law @indexArray i arr :~: x@.
@@ -418,7 +395,7 @@ replicateArrayCertified n x =
                 arr ->
                     Pair
                         arr
-                        (MkArrayIndexSpec (\i -> case forceFin i of () -> unsafeCoerce (Refl :: a :~: a)))
+                        (\i -> case forceFin i of () -> unsafeCoerce (Refl :: a :~: a))
 
 {- | Build a tabulated array of length @n@ from an indexed evaluator for
 @f :: Fin n %mf -> a@, paired with its audited equational indexing law
@@ -438,4 +415,4 @@ tabulateArrayCertified n _ evalF =
                 arr ->
                     Pair
                         arr
-                        (MkArrayIndexSpec (\i -> case forceFin i of () -> unsafeCoerce (Refl :: a :~: a)))
+                        (\i -> case forceFin i of () -> unsafeCoerce (Refl :: a :~: a))
