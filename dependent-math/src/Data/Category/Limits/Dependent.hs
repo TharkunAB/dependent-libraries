@@ -190,9 +190,11 @@ Every universal property in this module packages its mediating morphism in a
 dedicated GADT ('InitialMor', 'TerminalMor', 'ProductMediator',
 'EqualizerMediator', 'PullbackMediator', 'ConeMediator', and their duals) that
 quantifies the mediating morphism @u@ existentially alongside an @Inspect u@
-witness, the commutation equations, and the uniqueness proof. This avoids
-inline @some@ existentials inside poly-kinded GADTs while preserving full
-constructive witnesses for runtime computation and equational reasoning.
+witness, the commutation equations, and the uniqueness proof. Each dedicated
+GADT keeps the mediating morphism, its 'Inspect' witness, the commutation
+equations, and the uniqueness proof as distinct named constructor fields while
+preserving full constructive witnesses for runtime computation and equational
+reasoning.
 -}
 
 -- ---------------------------------------------------------------------------

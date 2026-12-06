@@ -660,7 +660,7 @@ vecFunctor =
     MkIsFunctor
         mapFlipVec
         (\(MkFlipVec xs) -> cong MkFlipVec (mapVecId xs))
-        (\ @a @b @c @g @h v -> case v of MkFlipVec xs -> cong MkFlipVec (mapVecCompFun @a @b @c @n @g @h xs))
+        (\ @a @b @c @g @h (MkFlipVec xs) -> cong MkFlipVec (mapVecCompFun @a @b @c @n @g @h xs))
 
 type instance FmapOp ((,) e) a b h x = secondPair h x
 
@@ -728,7 +728,7 @@ certifiedVecFunctor =
     MkCertifiedFunctor
         (\(MkHask h) x -> Reveal (mapFlipVec h x) Refl)
         (\(MkFlipVec xs) -> cong MkFlipVec (mapVecId xs))
-        (\ @a @b @c @g @h v -> case v of MkFlipVec xs -> cong MkFlipVec (mapVecCompFun @a @b @c @n @g @h xs))
+        (\ @a @b @c @g @h (MkFlipVec xs) -> cong MkFlipVec (mapVecCompFun @a @b @c @n @g @h xs))
 
 -- | Certified functor bundle for @((,) e)@ tying runtime mapping to 'FmapOp'.
 certifiedPairFunctor :: forall e. CertifiedFunctor ((,) e)
@@ -859,4 +859,4 @@ toListVecNT :: forall (n :: Nat). IsNatTrans ToListVecNT (FlipVec n) []
 toListVecNT =
     MkIsNatTrans
         toListFlipVec
-        (\ @a @b @h v -> case v of MkFlipVec xs -> toListVecNat @n @a @b @h xs)
+        (\ @a @b @h (MkFlipVec xs) -> toListVecNat @n @a @b @h xs)

@@ -534,12 +534,8 @@ respectsSHPairMap ::
     foreach (p2 :: (SCarrier s1, SCarrier s2)) ->
     EqS (ProdSetoid s1 s2) p1 p2 ->
     EqS (ProdSetoid t1 t2) (ApplySH (SetoidPairMap h1 h2) p1) (ApplySH (SetoidPairMap h1 h2) p2)
-respectsSHPairMap h1 h2 p1 p2 eq =
-    case p1 of
-        (x1, y1) -> case p2 of
-            (x2, y2) -> case eq of
-                MkEqS (MkProdSetoidEq ex ey) ->
-                    MkEqS (MkProdSetoidEq (respectsSH h1 x1 x2 ex) (respectsSH h2 y1 y2 ey))
+respectsSHPairMap h1 h2 (x1, y1) (x2, y2) (MkEqS (MkProdSetoidEq ex ey)) =
+    MkEqS (MkProdSetoidEq (respectsSH h1 x1 x2 ex) (respectsSH h2 y1 y2 ey))
 
 respectsSHExpPost ::
     forall {d :: Type} {a :: Type} {b :: Type}.
