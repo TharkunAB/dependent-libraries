@@ -602,6 +602,23 @@ parReflSource x PRStep = Reveal (Succ x) Refl
 parReflDiamondR :: Rw.DiamondR ParRefl
 parReflDiamondR _ = parReflDiamond
 
+parReflDiamondRR :: Rw.DiamondRR ParRefl
+parReflDiamondRR x PRRefl xz = case parReflTarget x xz of
+    Reveal z Refl -> Rw.MkJoin1R z xz PRRefl
+parReflDiamondRR x xy PRRefl = case parReflTarget x xy of
+    Reveal y Refl -> Rw.MkJoin1R y PRRefl xy
+parReflDiamondRR (Succ n) PRStep PRStep = Rw.MkJoin1R n PRRefl PRRefl
+
+decStepLocalConfluent :: Rw.LocalConfluent DecStep
+decStepLocalConfluent DecByOne DecByOne = Rw.joinRefl
+
+decStepFlipWf :: Wf.WellFounded (Rw.Flip DecStep)
+decStepFlipWf x = go x (Wf.wfNat x)
+  where
+    go :: foreach (m :: Nat) -> Wf.Acc LTNat m -> Wf.Acc (Rw.Flip DecStep) m
+    go Zero _ = Wf.Acc (\case Rw.MkFlip step -> case step of {})
+    go (Succ m) (Wf.Acc prev) = Wf.Acc (\(Rw.MkFlip DecByOne) -> go m (prev (NatOrd.leRefl (Succ m))))
+
 data PairStep (p :: (Nat, Nat)) (q :: (Nat, Nat)) where
     PairStepL :: DecStep a a' -> PairStep '(a, b) '(a', b)
     PairStepR :: DecStep b b' -> PairStep '(a, b) '(a, b')
@@ -672,7 +689,26 @@ checkRewriting =
                 && (case Rw.joinAll2 PRRefl (All.ACons2 parJoin (All.ACons2 Rw.joinRefl All.ANil2)) of Rw.MkJoin _ _ -> True)
                 && (case Rw.starAll2With ListStepH ListStepT (All.ACons2 twoToZero (All.ACons2 Rw.StarRefl All.ANil2)) of Rw.StarStep _ _ -> True)
                 && (case Rw.joinAll2With ListStepH ListStepT (All.ACons2 decJoin (All.ACons2 Rw.joinRefl All.ANil2)) of Rw.MkJoin _ _ -> True)
-     in detOk && crOk && jtOk && simOk && nfUniqueOk && retOk && congOk && case confDec twoToZero (Rw.starSingle DecByOne) of Rw.MkJoin _ _ -> True
+        confParRR :: Rw.ConfluentRR ParRefl
+        confParRR = Rw.diamondToConfluentRR parReflDiamondRR
+        sr20 :: Rw.StarR ParRefl (Succ (Succ Zero)) Zero
+        sr20 = Rw.StarRStep (Succ Zero) PRStep (Rw.StarRStep Zero PRStep Rw.StarRRefl)
+        sr21 :: Rw.StarR ParRefl (Succ (Succ Zero)) (Succ Zero)
+        sr21 = Rw.StarRStep (Succ Zero) PRStep Rw.StarRRefl
+        newmanConf :: Rw.ConfluentR DecStep
+        newmanConf = Rw.newman decStepFlipWf decStepLocalConfluent
+        semiDec :: Rw.SemiCommutes DecStep DecStep
+        semiDec DecByOne DecByOne = Rw.MkSemiCommJoin Rw.StarRefl Rw.OptZero
+        u6Ok =
+            (case Rw.starREnd (Succ (Succ Zero)) sr20 of Reveal z Refl -> z == Zero)
+                && (case Rw.starRToStar (Rw.starRMap (\s -> s) (Rw.starRTrans sr21 (Rw.StarRStep Zero PRStep Rw.StarRRefl))) of Rw.StarStep _ _ -> True)
+                && (case confParRR (Succ (Succ Zero)) sr20 sr21 of Rw.MkJoinR _ _ _ -> True)
+                && ( case Rw.joinTransRR confParRR (Succ Zero) (Rw.MkJoinR Zero sr20 (Rw.StarRStep Zero PRStep Rw.StarRRefl)) (Rw.MkJoinR Zero (Rw.StarRStep Zero PRStep Rw.StarRRefl) Rw.StarRRefl) of
+                        Rw.MkJoinR _ _ _ -> True
+                   )
+                && (case newmanConf (Succ (Succ Zero)) twoToZero (Rw.starSingle DecByOne) of Rw.MkJoin _ _ -> True)
+                && (case Rw.semiCommuteStar semiDec twoToZero (Rw.starSingle DecByOne) of Rw.MkCommJoin _ _ -> True)
+     in detOk && crOk && jtOk && simOk && nfUniqueOk && retOk && congOk && u6Ok && case confDec twoToZero (Rw.starSingle DecByOne) of Rw.MkJoin _ _ -> True
 
 checkThinning :: Bool
 checkThinning =
@@ -685,9 +721,9 @@ checkThinning =
         ins :: Thin.Insert '[Zero, Succ (Succ Zero)] (Succ Zero) (Succ Zero) '[Zero, Succ Zero, Succ (Succ Zero)]
         ins = Thin.InsertThere Thin.InsertHere
         lk0 :: Thin.Lookup '[Zero, Succ (Succ Zero)] Zero Zero
-        lk0 = Thin.LookupHere
+        lk0 = Thin.LHere
         lk1 :: Thin.Lookup '[Zero, Succ (Succ Zero)] (Succ Zero) (Succ (Succ Zero))
-        lk1 = Thin.LookupThere Thin.LookupHere
+        lk1 = Thin.LThere Thin.LHere
         lkIns :: Thin.Lookup '[Zero, Succ Zero, Succ (Succ Zero)] (Succ Zero) (Succ Zero)
         lkIns = Thin.insertLookupHere ins
         lkShifted :: Thin.Lookup '[Zero, Succ Zero, Succ (Succ Zero)] (Succ (Succ Zero)) (Succ (Succ Zero))
@@ -704,7 +740,7 @@ checkThinning =
                         Refl -> case Thin.lookupLtLen lkIns (Thin.insertLen ins (Thin.lengthToLen xs)) of
                             LESucc _ -> True
         uniqOk =
-            (case Thin.lookupUnique lk0 Thin.LookupHere of Refl -> True)
+            (case Thin.lookupUnique lk0 Thin.LHere of Refl -> True)
                 && (case Thin.lookupUnique lkThicked lk1 of Refl -> True)
         shiftOk =
             (case Thin.shiftVarLt two one (LESucc (LESucc LEZero)) of Refl -> True)
@@ -753,7 +789,26 @@ checkThinning =
                 && (case Thin.thinFinComp th1 th2 (FZ :: Fin (Succ Zero)) of Refl -> True)
                 && (case Thin.thinFinCoface f1 (FS FZ :: Fin (Succ (Succ Zero))) of Refl -> True)
                 && (case Thin.thinFin (Thin.cofaceThin two f1) (FS FZ :: Fin (Succ (Succ Zero))) of FS (FS FZ) -> True; _ -> False)
-     in decOk && lenOk && uniqOk && shiftOk && finOk && thinOk
+        neq02 :: NatOrd.Neq Zero (Succ (Succ Zero))
+        neq02 = NatOrd.NeqLt NatOrd.ltZeroSucc
+        neq13 :: NatOrd.Neq (Succ Zero) (Succ (Succ (Succ Zero)))
+        neq13 = NatOrd.neqSucc neq02
+        u3Ok =
+            (case NatOrd.neqDec zero two of Just _ -> True; Nothing -> False)
+                && (case NatOrd.neqDec one one of Nothing -> True; Just _ -> False)
+                && (case NatOrd.invNeqSucc neq13 of NatOrd.NeqLt _ -> True; _ -> False)
+                && (case Thin.neqShift one neq02 of NatOrd.NeqLt _ -> True; _ -> False)
+                && (case Thin.neqShifted one two of NatOrd.NeqLt _ -> True; _ -> False)
+                && (case Thin.neqThick neq02 of Thin.Thicked Refl -> True)
+                && (case Thin.thickNeq two one (LESucc LEZero :: NatOrd.LTNat Zero (Succ (Succ Zero))) (NatOrd.NeqLt NatOrd.ltZeroSucc) of Thin.TNJust _ -> True; _ -> False)
+                && (case Thin.thickNeq two two (LESucc LEZero :: NatOrd.LTNat Zero (Succ (Succ Zero))) neq02 of Thin.TNNothing -> True; _ -> False)
+                && (case Thin.adjacentShiftVar neq02 of Refl -> True)
+                && (case Thin.neqThickShiftSucc zero two neq02 of Refl -> True)
+                && (case Thin.neqShiftBelow zero one three LEZero neq13 of NatOrd.NeqLt _ -> True; _ -> False)
+                && (case Thin.neqThickBelow zero one three two LEZero (NatOrd.neqSucc (NatOrd.neqSucc (NatOrd.NeqLt NatOrd.ltZeroSucc))) Refl of NatOrd.NeqLt _ -> True; _ -> False)
+                && (case Thin.shiftVarBound one three two (LESucc (LESucc (LESucc LEZero))) of LESucc _ -> True)
+                && (case Thin.thickBound one two two (LESucc LEZero) (LESucc (LESucc (LESucc LEZero))) Refl of LESucc _ -> True)
+     in decOk && lenOk && uniqOk && shiftOk && finOk && thinOk && u3Ok
 
 checkLatticeOrder :: Bool
 checkLatticeOrder =
@@ -828,6 +883,30 @@ checkLatticeOrder =
                         (LESucc (LESucc LEZero)) of
                         LESucc (LESucc (LESucc LEZero)) -> True
                         _ -> False
+                   )
+                && ( case LatOrd.natPreorderedSemiring of
+                        LatOrd.MkPreorderedSemiringBundle _ _ _ _ (LatOrd.MkIsPreorderedSemiring r _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ addM mulM) ->
+                            case (r n2, addM n1 n2 n2 n3 (LESucc LEZero) (LESucc (LESucc LEZero)), mulM n1 n2 n2 n3 (LESucc LEZero) (LESucc (LESucc LEZero))) of
+                                (LESucc (LESucc LEZero), LESucc _, LESucc _) -> True
+                                _ -> False
+                   )
+                && ( let o1 = NatOrd.FinNat n1
+                         o2 = NatOrd.FinNat n2
+                         oInf = NatOrd.Infty
+                         le12 = NatOrd.NatInfLEFin (LESucc LEZero)
+                         lt12 = NatOrd.NatInfLTFin (LESucc (LESucc LEZero))
+                      in NatOrd.plusNatInf o1 oInf == NatOrd.Infty
+                            && NatOrd.maxNatInf o1 o2 == o2
+                            && (case NatOrd.natInfLERefl oInf of NatOrd.NatInfLEInfty -> True; _ -> False)
+                            && (case NatOrd.natInfLETrans le12 NatOrd.NatInfLEInfty of NatOrd.NatInfLEInfty -> True)
+                            && (case NatOrd.natInfLEAntisym (NatOrd.natInfLERefl o1) (NatOrd.natInfLERefl o1) of Refl -> True)
+                            && (case NatOrd.natInfLTToLE lt12 of NatOrd.NatInfLEFin _ -> True)
+                            && (case NatOrd.natInfLTLETrans lt12 NatOrd.NatInfLEInfty of NatOrd.NatInfLTInfty -> True)
+                            && (case NatOrd.natInfLELTTrans (LESucc LEZero) lt12 of NatOrd.NatInfLTFin _ -> True)
+                            && (case NatOrd.natInfLTTrans NatOrd.ltZeroSucc lt12 of NatOrd.NatInfLTFin _ -> True)
+                            && (case NatOrd.natInfMaxLub o1 o2 le12 (NatOrd.natInfLERefl o2) of NatOrd.NatInfLEFin _ -> True; _ -> False)
+                            && (case NatOrd.natInfMaxLtLub n1 n2 NatOrd.NatInfLTInfty NatOrd.NatInfLTInfty of NatOrd.NatInfLTInfty -> True)
+                            && (case NatOrd.natInfPlusMono o2 le12 (NatOrd.natInfLERefl o1) of NatOrd.NatInfLEFin _ -> True; _ -> False)
                    )
      in boolOk && natOk
 

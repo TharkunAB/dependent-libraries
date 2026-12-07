@@ -52,6 +52,20 @@ module Data.List.Thinning.Dependent (
     thickGtE,
     thickShiftVar,
     shiftVarThick,
+    Thicked (..),
+    ThickNeq (..),
+    neqShift,
+    neqShifted,
+    neqThick,
+    thickNeqZero,
+    thickNeqSucc,
+    thickNeq,
+    adjacentShiftVar,
+    neqThickShiftSucc,
+    neqShiftBelow,
+    neqThickBelow,
+    shiftVarBound,
+    thickBound,
 
     -- * Bounded Fin shifting and constructive thickening
     maybeFS (..),
@@ -80,43 +94,27 @@ module Data.List.Thinning.Dependent (
     thinFinCoface,
 ) where
 
-import Data.Decision (Dec (..), Not)
+import Data.Decision (Dec (..), Not, absurd)
 import Data.Fin.Dependent (Fin (..), absurdFinZero, finToNat (..))
 import Data.List.Dependent (size (..))
+import Data.List.Dependent.All (Lookup (..), lookupUnique)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Nat.Dependent.Properties (congSucc, succInjective)
-import Data.Nat.Order.Dependent (leRefl, leSuccR, ltZeroSucc)
-import Data.Type.Equality.Dependent (cong, (:~:) (Refl))
+import Data.Nat.Order.Dependent (Neq (..), invNeqSucc, leRefl, leSuccR, ltZeroSucc, neqIrrefl, neqSucc)
+import Data.Type.Equality.Dependent (Inspect (..), cong, inspect, (:~:) (Refl))
 import Prelude (Maybe (..))
-
--- | Proof that element @x@ occurs at zero-based index @i@ in list @xs@.
-data Lookup (xs :: [a]) (i :: Nat) (x :: a) where
-    LookupHere :: forall {a} {x :: a} {xs :: [a]}. Lookup (x : xs) Zero x
-    LookupThere ::
-        forall {a} {y :: a} {xs :: [a]} {i :: Nat} {x :: a}.
-        Lookup xs i x ->
-        Lookup (y : xs) (Succ i) x
 
 -- | Existential witness that some element exists at index @i@ in list @xs@.
 data LookupAt (xs :: [a]) (i :: Nat) where
     MkLookupAt :: forall {a} {xs :: [a]} {i :: Nat} {x :: a}. Lookup xs i x -> LookupAt xs i
 
--- | List lookup at a given index determines the element uniquely.
-lookupUnique ::
-    forall {a} {xs :: [a]} {i :: Nat} {x :: a} {y :: a}.
-    Lookup xs i x ->
-    Lookup xs i y ->
-    x :~: y
-lookupUnique LookupHere LookupHere = Refl
-lookupUnique (LookupThere p) (LookupThere q) = lookupUnique p q
-
 -- | Decide whether list @xs@ has an element at index @i@.
 lookupDec :: forall {a}. foreach (xs :: [a]) -> foreach (i :: Nat) -> Dec (LookupAt xs i)
 lookupDec [] _ = No (\case MkLookupAt p -> case p of {})
-lookupDec (_ : _) Zero = Yes (MkLookupAt LookupHere)
+lookupDec (_ : _) Zero = Yes (MkLookupAt LHere)
 lookupDec (_ : xs) (Succ i) = case lookupDec xs i of
-    Yes (MkLookupAt p) -> Yes (MkLookupAt (LookupThere p))
-    No contra -> No (\case MkLookupAt (LookupThere p) -> contra (MkLookupAt p))
+    Yes (MkLookupAt p) -> Yes (MkLookupAt (LThere p))
+    No contra -> No (\case MkLookupAt (LThere p) -> contra (MkLookupAt p))
 
 -- | Structural proof that list @xs@ has length @k@.
 data Len (xs :: [a]) (k :: Nat) where
@@ -140,8 +138,8 @@ lenEqLength (LenCons p) = congSucc (lenEqLength p)
 
 -- | Any valid lookup index is strictly below the list's length.
 lookupLtLen :: forall {a} {xs :: [a]} {i :: Nat} {x :: a} {k :: Nat}. Lookup xs i x -> Len xs k -> LTNat i k
-lookupLtLen LookupHere (LenCons _) = ltZeroSucc
-lookupLtLen (LookupThere p) (LenCons l) = LESucc (lookupLtLen p l)
+lookupLtLen LHere (LenCons _) = ltZeroSucc
+lookupLtLen (LThere p) (LenCons l) = LESucc (lookupLtLen p l)
 
 -- | Proof that inserting element @x@ into @xs@ at index @i@ yields @ys@.
 data Insert (xs :: [a]) (i :: Nat) (x :: a) (ys :: [a]) where
@@ -165,8 +163,8 @@ insertLookupHere ::
     forall {a} {xs :: [a]} {i :: Nat} {x :: a} {ys :: [a]}.
     Insert xs i x ys ->
     Lookup ys i x
-insertLookupHere InsertHere = LookupHere
-insertLookupHere (InsertThere ins) = LookupThere (insertLookupHere ins)
+insertLookupHere InsertHere = LHere
+insertLookupHere (InsertThere ins) = LThere (insertLookupHere ins)
 
 -- | Shifting an existing index past an insertion preserves the looked-up element.
 insertLookupShift ::
@@ -174,9 +172,9 @@ insertLookupShift ::
     Insert xs c y ys ->
     Lookup xs i x ->
     Lookup ys (shiftVar c i) x
-insertLookupShift InsertHere p = LookupThere p
-insertLookupShift (InsertThere _) LookupHere = LookupHere
-insertLookupShift (InsertThere ins) (LookupThere p) = LookupThere (insertLookupShift ins p)
+insertLookupShift InsertHere p = LThere p
+insertLookupShift (InsertThere _) LHere = LHere
+insertLookupShift (InsertThere ins) (LThere p) = LThere (insertLookupShift ins p)
 
 -- | Thickening an index after an insertion recovers its pre-insertion lookup.
 insertLookupThick ::
@@ -188,14 +186,14 @@ insertLookupThick ::
     Lookup ys i x ->
     thick c i :~: Just j ->
     Lookup xs j x
-insertLookupThick Zero Zero _ InsertHere LookupHere eq = case eq of {}
-insertLookupThick Zero (Succ _) _ InsertHere (LookupThere p) Refl = p
-insertLookupThick (Succ _) Zero _ (InsertThere _) LookupHere Refl = LookupHere
-insertLookupThick (Succ c) (Succ i) _ (InsertThere ins) (LookupThere p) eq =
+insertLookupThick Zero Zero _ InsertHere LHere eq = case eq of {}
+insertLookupThick Zero (Succ _) _ InsertHere (LThere p) Refl = p
+insertLookupThick (Succ _) Zero _ (InsertThere _) LHere Refl = LHere
+insertLookupThick (Succ c) (Succ i) _ (InsertThere ins) (LThere p) eq =
     case thick c i of
         Nothing -> case eq of {}
         Just j' -> case eq of
-            Refl -> LookupThere (insertLookupThick c i j' ins p Refl)
+            Refl -> LThere (insertLookupThick c i j' ins p Refl)
 
 -- | Map 'Succ' over @Maybe Nat@ using first-order pattern matching.
 maybeSucc :: Maybe Nat -> Maybe Nat
@@ -435,6 +433,139 @@ shiftVarThick (Succ c) (Succ i) _ eq =
         Nothing -> case eq of {}
         Just j' -> case eq of
             Refl -> congSucc (shiftVarThick c i j' Refl)
+
+-- | Witness that @thick c y@ succeeds with some index @z@.
+data Thicked (c :: Nat) (y :: Nat) where
+    Thicked :: forall {c :: Nat} {y :: Nat} {z :: Nat}. thick c y :~: Just z -> Thicked c y
+
+-- | Outcome of 'thick' relative to a distinct variable @x@.
+data ThickNeq (x :: Nat) (r :: Maybe Nat) where
+    TNNothing :: forall {x :: Nat}. ThickNeq x Nothing
+    TNJust :: forall {x :: Nat} {z :: Nat}. Neq x z -> ThickNeq x (Just z)
+
+-- | Shifting preserves constructive apartness.
+neqShift :: forall {x :: Nat} {y :: Nat}. foreach (c :: Nat) -> Neq x y -> Neq (shiftVar c x) (shiftVar c y)
+neqShift c (NeqLt p) = NeqLt (shiftVarMonoLtE c p)
+neqShift c (NeqGt p) = NeqGt (shiftVarMonoLtE c p)
+
+-- | Shifting at cutoff @c@ keeps every index apart from @c@.
+neqShifted :: foreach (c :: Nat) -> foreach (y :: Nat) -> Neq c (shiftVar c y)
+neqShifted Zero _ = NeqLt ltZeroSucc
+neqShifted (Succ _) Zero = NeqGt ltZeroSucc
+neqShifted (Succ c) (Succ y) = neqSucc (neqShifted c y)
+
+-- | Thickening at @c@ succeeds for any index apart from @c@.
+neqThick :: forall {c :: Nat} {y :: Nat}. Neq c y -> Thicked c y
+neqThick (NeqLt (LESucc LEZero)) = Thicked Refl
+neqThick (NeqLt (LESucc (LESucc p))) = case neqThick (NeqLt (LESucc p)) of
+    Thicked Refl -> Thicked Refl
+neqThick (NeqGt (LESucc LEZero)) = Thicked Refl
+neqThick (NeqGt (LESucc (LESucc p))) = case neqThick (NeqGt (LESucc p)) of
+    Thicked Refl -> Thicked Refl
+
+-- | Function 'maybeSucc' never produces 'Zero'.
+thickNeqZero :: foreach (r :: Maybe Nat) -> ThickNeq Zero (maybeSucc r)
+thickNeqZero Nothing = TNNothing
+thickNeqZero (Just _) = TNJust (NeqLt ltZeroSucc)
+
+-- | Lift 'ThickNeq' across one 'Succ' level.
+thickNeqSucc :: forall {x :: Nat} {r :: Maybe Nat}. ThickNeq x r -> ThickNeq (Succ x) (maybeSucc r)
+thickNeqSucc TNNothing = TNNothing
+thickNeqSucc (TNJust n) = TNJust (neqSucc n)
+
+-- | Thickening at cutoff @c@ above @x@ preserves apartness from @x@.
+thickNeq ::
+    forall {x :: Nat}.
+    foreach (c :: Nat) ->
+    foreach (y :: Nat) ->
+    LTNat x c ->
+    Neq x y ->
+    ThickNeq x (thick c y)
+thickNeq Zero _ lt _ = case lt of {}
+thickNeq (Succ _) Zero _ n = TNJust n
+thickNeq (Succ c) (Succ y) (LESucc LEZero) _ = thickNeqZero (thick c y)
+thickNeq (Succ c) (Succ y) (LESucc (LESucc lt)) n =
+    thickNeqSucc (thickNeq c y (LESucc lt) (invNeqSucc n))
+
+-- | Shifting at adjacent cutoffs @Succ c@ and @c@ agrees on any index apart from @c@.
+adjacentShiftVar :: forall {c :: Nat} {y :: Nat}. Neq c y -> shiftVar (Succ c) y :~: shiftVar c y
+adjacentShiftVar (NeqLt (LESucc LEZero)) = Refl
+adjacentShiftVar (NeqLt (LESucc (LESucc p))) = case adjacentShiftVar (NeqLt (LESucc p)) of Refl -> Refl
+adjacentShiftVar (NeqGt (LESucc LEZero)) = Refl
+adjacentShiftVar (NeqGt (LESucc (LESucc p))) = case adjacentShiftVar (NeqGt (LESucc p)) of Refl -> Refl
+
+-- | If @c@ is apart from @x@, shifting at @Succ c@ and thickening at @c@ recovers @Just x@.
+neqThickShiftSucc :: foreach (c :: Nat) -> foreach (x :: Nat) -> Neq c x -> thick c (shiftVar (Succ c) x) :~: Just x
+neqThickShiftSucc Zero Zero p = absurd (neqIrrefl p)
+neqThickShiftSucc Zero (Succ _) _ = Refl
+neqThickShiftSucc (Succ _) Zero _ = Refl
+neqThickShiftSucc (Succ c) (Succ x) p = case neqThickShiftSucc c x (invNeqSucc p) of Refl -> Refl
+
+-- | Shifting at @i <= c@ preserves apartness with respect to @Succ c@.
+neqShiftBelow ::
+    foreach (i :: Nat) ->
+    foreach (c :: Nat) ->
+    foreach (x :: Nat) ->
+    LE i c ->
+    Neq c x ->
+    Neq (Succ c) (shiftVar i x)
+neqShiftBelow Zero _ _ LEZero p = neqSucc p
+neqShiftBelow (Succ _) (Succ _) Zero (LESucc _) _ = NeqGt ltZeroSucc
+neqShiftBelow (Succ i) (Succ c) (Succ x) (LESucc le) p =
+    neqSucc (neqShiftBelow i c x le (invNeqSucc p))
+
+-- | Thickening at @i <= c@ lowers apartness from @Succ c@ to @c@.
+neqThickBelow ::
+    foreach (i :: Nat) ->
+    foreach (c :: Nat) ->
+    foreach (x :: Nat) ->
+    foreach (y :: Nat) ->
+    LE i c ->
+    Neq (Succ c) x ->
+    thick i x :~: Just y ->
+    Neq c y
+neqThickBelow Zero _ Zero _ LEZero _ eq = case eq of {}
+neqThickBelow Zero _ (Succ _) _ LEZero p Refl = invNeqSucc p
+neqThickBelow (Succ _) (Succ _) Zero _ (LESucc _) _ Refl = NeqGt ltZeroSucc
+neqThickBelow (Succ i) (Succ c) (Succ x) _ (LESucc le) p eq =
+    case inspect (thick i) x of
+        Reveal Nothing eq1 -> case eq1 of
+            Refl -> case eq of {}
+        Reveal (Just y') eq1 -> case eq1 of
+            Refl -> case eq of
+                Refl -> neqSucc (neqThickBelow i c x y' le (invNeqSucc p) eq1)
+
+-- | Shifting weakens a strict upper bound @x < n@ to @shiftVar c x < Succ n@.
+shiftVarBound ::
+    foreach (c :: Nat) ->
+    foreach (n :: Nat) ->
+    foreach (x :: Nat) ->
+    LTNat x n ->
+    LTNat (shiftVar c x) (Succ n)
+shiftVarBound Zero _ _ lt = LESucc lt
+shiftVarBound (Succ _) Zero _ lt = case lt of {}
+shiftVarBound (Succ _) (Succ _) Zero _ = ltZeroSucc
+shiftVarBound (Succ c) (Succ n) (Succ x) (LESucc lt) = LESucc (shiftVarBound c n x lt)
+
+-- | Thickening at @c <= n@ lowers a strict upper bound @x < Succ n@ to @y < n@.
+thickBound ::
+    forall {y :: Nat}.
+    foreach (c :: Nat) ->
+    foreach (n :: Nat) ->
+    foreach (x :: Nat) ->
+    LE c n ->
+    LTNat x (Succ n) ->
+    thick c x :~: Just y ->
+    LTNat y n
+thickBound Zero _ Zero _ _ eq = case eq of {}
+thickBound Zero _ (Succ _) _ (LESucc lt) Refl = lt
+thickBound (Succ _) Zero _ le _ _ = case le of {}
+thickBound (Succ _) (Succ _) Zero _ _ Refl = ltZeroSucc
+thickBound (Succ c) (Succ n) (Succ x) (LESucc le) (LESucc lt) eq =
+    case thick c x of
+        Nothing -> case eq of {}
+        Just _ -> case eq of
+            Refl -> LESucc (thickBound c n x le lt Refl)
 
 -- | Bounded coface shifting agrees with 'shiftVar' after forgetting bounds via 'finToNat'.
 finToNatShift ::

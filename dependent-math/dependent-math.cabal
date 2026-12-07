@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-math
-version: 0.3.3.0
+version: 0.4.0.0
 synopsis: Equivalences, relations, algebra, and category theory for Dependent Haskell
 description:
   Certified isomorphisms and embeddings, binary relation and total-order
@@ -46,7 +46,7 @@ library
 
   build-depends:
     base >=4.23 && <5,
-    dependent-base >=0.1 && <0.2,
+    dependent-base >=0.1.4 && <0.2,
 
 test-suite dependent-math-laws
   type: exitcode-stdio-1.0
@@ -61,5 +61,5 @@ test-suite dependent-math-laws
   ghc-options: -Wall
   build-depends:
     base >=4.23 && <5,
-    dependent-base >=0.1 && <0.2,
+    dependent-base >=0.1.4 && <0.2,
     dependent-math,

@@ -48,9 +48,12 @@ module Data.Nat.Order.Dependent (
     Neq (..),
     neqIrrefl,
     neqSym,
+    neqSucc,
+    invNeqSucc,
     neqToNotEq,
     notEqToNeq,
     decNeq,
+    neqDec,
 
     -- * Additive order monotonicity and zero cancellation
     leAddR,
@@ -65,10 +68,31 @@ module Data.Nat.Order.Dependent (
     addLeLt,
     addZeroL,
     addZeroR,
+    maxNatLeL,
+    maxNatLeR,
+
+    -- * Extended ordinals up to omega
+    NatInf (..),
+    plusNatInf (..),
+    maxNatInf (..),
+    NatInfLE (..),
+    NatInfLT (..),
+    natInfLERefl,
+    natInfLETrans,
+    natInfLEAntisym,
+    natInfLTToLE,
+    natInfLTLETrans,
+    natInfLELTTrans,
+    natInfLTTrans,
+    natInfMaxLEL,
+    natInfMaxLER,
+    natInfMaxLub,
+    natInfMaxLtLub,
+    natInfPlusMono,
 ) where
 
 import Data.Decision (Dec (..), Not, absurd)
-import Data.Nat.Dependent (LE (..), LTNat, Nat (..), plus (..))
+import Data.Nat.Dependent (LE (..), LTNat, Nat (..), maxNat (..), plus (..))
 import Data.Nat.Dependent.Properties (
     decLE,
     invLESucc,
@@ -77,8 +101,8 @@ import Data.Nat.Dependent.Properties (
     leSuccR,
     leTrans,
  )
-import Data.Type.Equality.Dependent ((:~:) (Refl))
-import Prelude ()
+import Data.Type.Equality.Dependent (cong, (:~:) (Refl))
+import Prelude (Eq, Maybe (..), Show)
 
 -- | 'Zero' is strictly less than every successor.
 ltZeroSucc :: forall {n :: Nat}. LTNat Zero (Succ n)
@@ -198,6 +222,16 @@ neqSym :: forall {m :: Nat} {n :: Nat}. Neq m n -> Neq n m
 neqSym (NeqLt lt) = NeqGt lt
 neqSym (NeqGt gt) = NeqLt gt
 
+-- | Lift constructive apartness under 'Succ'.
+neqSucc :: forall {x :: Nat} {y :: Nat}. Neq x y -> Neq (Succ x) (Succ y)
+neqSucc (NeqLt lt) = NeqLt (LESucc lt)
+neqSucc (NeqGt gt) = NeqGt (LESucc gt)
+
+-- | Invert constructive apartness under two 'Succ' constructors.
+invNeqSucc :: forall {x :: Nat} {y :: Nat}. Neq (Succ x) (Succ y) -> Neq x y
+invNeqSucc (NeqLt lt) = NeqLt (invLTSucc lt)
+invNeqSucc (NeqGt gt) = NeqGt (invLTSucc gt)
+
 -- | Constructive apartness implies propositional inequality.
 neqToNotEq :: forall {m :: Nat} {n :: Nat}. Neq m n -> Not (m :~: n)
 neqToNotEq (NeqLt lt) eq = ltNotEq lt eq
@@ -216,6 +250,12 @@ decNeq m n = case tri m n of
     TriLt lt -> Yes (NeqLt lt)
     TriEq Refl -> No neqIrrefl
     TriGt _ eq le -> Yes (NeqGt (triGtToLt eq le))
+
+-- | Decide constructive apartness as a 'Maybe' witness.
+neqDec :: foreach (x :: Nat) -> foreach (y :: Nat) -> Maybe (Neq x y)
+neqDec x y = case decNeq x y of
+    Yes n -> Just n
+    No _ -> Nothing
 
 -- | Every natural is at most its sum with any right addend.
 leAddR :: forall (n :: Nat). foreach (m :: Nat) -> LE m (plus m n)
@@ -304,3 +344,161 @@ addZeroL (Succ _) eq = case eq of {}
 addZeroR :: foreach (a :: Nat) -> forall {b :: Nat}. plus a b :~: Zero -> b :~: Zero
 addZeroR Zero Refl = Refl
 addZeroR (Succ _) eq = case eq of {}
+
+-- | Left upper-bound inequality for 'maxNat'.
+maxNatLeL :: foreach (m :: Nat) -> foreach (n :: Nat) -> LE m (maxNat m n)
+maxNatLeL Zero _ = LEZero
+maxNatLeL (Succ m) Zero = LESucc (leRefl m)
+maxNatLeL (Succ m) (Succ n) = LESucc (maxNatLeL m n)
+
+-- | Right upper-bound inequality for 'maxNat'.
+maxNatLeR :: foreach (m :: Nat) -> foreach (n :: Nat) -> LE n (maxNat m n)
+maxNatLeR Zero n = leRefl n
+maxNatLeR (Succ _) Zero = LEZero
+maxNatLeR (Succ m) (Succ n) = LESucc (maxNatLeR m n)
+
+-- | Ordinals up to @omega@: finite naturals 'FinNat' and limit top 'Infty'.
+data NatInf
+    = FinNat Nat
+    | Infty
+    deriving (Eq, Show)
+
+-- | Add two extended ordinals with 'Infty' absorbing.
+plusNatInf :: NatInf -> NatInf -> NatInf
+plusNatInf (FinNat m) (FinNat n) = FinNat (plus m n)
+plusNatInf (FinNat _) Infty = Infty
+plusNatInf Infty _ = Infty
+
+-- | Take the maximum of two extended ordinals with 'Infty' as top.
+maxNatInf :: NatInf -> NatInf -> NatInf
+maxNatInf (FinNat m) (FinNat n) = FinNat (maxNat m n)
+maxNatInf (FinNat _) Infty = Infty
+maxNatInf Infty _ = Infty
+
+-- | Non-strict order @o1 <= o2@ on 'NatInf'.
+data NatInfLE (o1 :: NatInf) (o2 :: NatInf) where
+    NatInfLEFin :: forall {m :: Nat} {n :: Nat}. LE m n -> NatInfLE (FinNat m) (FinNat n)
+    NatInfLEInfty :: forall {o :: NatInf}. NatInfLE o Infty
+
+{- | Strict order @m < o@ between a finite 'Nat' and @o :: NatInf@.
+Because the left operand has type 'Nat', @Infty < Infty@ is unrepresentable.
+-}
+data NatInfLT (m :: Nat) (o :: NatInf) where
+    NatInfLTFin :: forall {m :: Nat} {n :: Nat}. LTNat m n -> NatInfLT m (FinNat n)
+    NatInfLTInfty :: forall {m :: Nat}. NatInfLT m Infty
+
+-- | Reflexivity of 'NatInfLE'.
+natInfLERefl :: foreach (o :: NatInf) -> NatInfLE o o
+natInfLERefl (FinNat n) = NatInfLEFin (leRefl n)
+natInfLERefl Infty = NatInfLEInfty
+
+-- | Transitivity of 'NatInfLE'.
+natInfLETrans ::
+    forall {o1 :: NatInf} {o2 :: NatInf} {o3 :: NatInf}.
+    NatInfLE o1 o2 ->
+    NatInfLE o2 o3 ->
+    NatInfLE o1 o3
+natInfLETrans _ NatInfLEInfty = NatInfLEInfty
+natInfLETrans (NatInfLEFin p) (NatInfLEFin q) = NatInfLEFin (leTrans p q)
+
+-- | Antisymmetry of 'NatInfLE'.
+natInfLEAntisym ::
+    forall {o1 :: NatInf} {o2 :: NatInf}.
+    NatInfLE o1 o2 ->
+    NatInfLE o2 o1 ->
+    o1 :~: o2
+natInfLEAntisym NatInfLEInfty NatInfLEInfty = Refl
+natInfLEAntisym (NatInfLEFin p) (NatInfLEFin q) = cong FinNat (leAntisym p q)
+
+-- | Weaken strict extended order @NatInfLT m o@ to @NatInfLE (FinNat m) o@.
+natInfLTToLE :: forall {m :: Nat} {o :: NatInf}. NatInfLT m o -> NatInfLE (FinNat m) o
+natInfLTToLE (NatInfLTFin lt) = NatInfLEFin (ltToLe lt)
+natInfLTToLE NatInfLTInfty = NatInfLEInfty
+
+-- | Compose @NatInfLT m o1@ with @NatInfLE o1 o2@.
+natInfLTLETrans ::
+    forall {m :: Nat} {o1 :: NatInf} {o2 :: NatInf}.
+    NatInfLT m o1 ->
+    NatInfLE o1 o2 ->
+    NatInfLT m o2
+natInfLTLETrans _ NatInfLEInfty = NatInfLTInfty
+natInfLTLETrans (NatInfLTFin lt) (NatInfLEFin le) = NatInfLTFin (ltLeTrans lt le)
+
+-- | Compose @LE m n@ with @NatInfLT n o@.
+natInfLELTTrans ::
+    forall {m :: Nat} {n :: Nat} {o :: NatInf}.
+    LE m n ->
+    NatInfLT n o ->
+    NatInfLT m o
+natInfLELTTrans _ NatInfLTInfty = NatInfLTInfty
+natInfLELTTrans le (NatInfLTFin lt) = NatInfLTFin (leLtTrans le lt)
+
+-- | Compose @LTNat m n@ with @NatInfLT n o@.
+natInfLTTrans ::
+    forall {m :: Nat} {n :: Nat} {o :: NatInf}.
+    LTNat m n ->
+    NatInfLT n o ->
+    NatInfLT m o
+natInfLTTrans _ NatInfLTInfty = NatInfLTInfty
+natInfLTTrans lt1 (NatInfLTFin lt2) = NatInfLTFin (ltTrans lt1 lt2)
+
+-- | Left upper-bound inequality for 'maxNatInf'.
+natInfMaxLEL :: foreach (o1 :: NatInf) -> foreach (o2 :: NatInf) -> NatInfLE o1 (maxNatInf o1 o2)
+natInfMaxLEL (FinNat m) (FinNat n) = NatInfLEFin (maxNatLeL m n)
+natInfMaxLEL (FinNat _) Infty = NatInfLEInfty
+natInfMaxLEL Infty _ = NatInfLEInfty
+
+-- | Right upper-bound inequality for 'maxNatInf'.
+natInfMaxLER :: foreach (o1 :: NatInf) -> foreach (o2 :: NatInf) -> NatInfLE o2 (maxNatInf o1 o2)
+natInfMaxLER (FinNat m) (FinNat n) = NatInfLEFin (maxNatLeR m n)
+natInfMaxLER (FinNat _) Infty = NatInfLEInfty
+natInfMaxLER Infty _ = NatInfLEInfty
+
+maxNatLubLE ::
+    forall {k :: Nat}.
+    foreach (m :: Nat) ->
+    foreach (n :: Nat) ->
+    LE m k ->
+    LE n k ->
+    LE (maxNat m n) k
+maxNatLubLE Zero _ _ q = q
+maxNatLubLE (Succ _) Zero p _ = p
+maxNatLubLE (Succ m) (Succ n) (LESucc p) (LESucc q) = LESucc (maxNatLubLE m n p q)
+
+-- | Least upper bound for 'maxNatInf' under 'NatInfLE'.
+natInfMaxLub ::
+    forall {o3 :: NatInf}.
+    foreach (o1 :: NatInf) ->
+    foreach (o2 :: NatInf) ->
+    NatInfLE o1 o3 ->
+    NatInfLE o2 o3 ->
+    NatInfLE (maxNatInf o1 o2) o3
+natInfMaxLub _ _ NatInfLEInfty _ = NatInfLEInfty
+natInfMaxLub (FinNat m) (FinNat n) (NatInfLEFin p) (NatInfLEFin q) =
+    NatInfLEFin (maxNatLubLE m n p q)
+
+-- | Least upper bound for 'maxNat' under 'NatInfLT'.
+natInfMaxLtLub ::
+    forall {o :: NatInf}.
+    foreach (m :: Nat) ->
+    foreach (n :: Nat) ->
+    NatInfLT m o ->
+    NatInfLT n o ->
+    NatInfLT (maxNat m n) o
+natInfMaxLtLub _ _ NatInfLTInfty _ = NatInfLTInfty
+natInfMaxLtLub Zero _ _ q = q
+natInfMaxLtLub (Succ _) Zero p _ = p
+natInfMaxLtLub (Succ m) (Succ n) (NatInfLTFin (LESucc p)) (NatInfLTFin (LESucc q)) =
+    case natInfMaxLtLub m n (NatInfLTFin p) (NatInfLTFin q) of
+        NatInfLTFin r -> NatInfLTFin (LESucc r)
+
+-- | Pointwise monotonicity of 'plusNatInf' under 'NatInfLE'.
+natInfPlusMono ::
+    forall {o1 :: NatInf} {o3 :: NatInf} {o4 :: NatInf}.
+    foreach (o2 :: NatInf) ->
+    NatInfLE o1 o2 ->
+    NatInfLE o3 o4 ->
+    NatInfLE (plusNatInf o1 o3) (plusNatInf o2 o4)
+natInfPlusMono Infty _ _ = NatInfLEInfty
+natInfPlusMono (FinNat _) _ NatInfLEInfty = NatInfLEInfty
+natInfPlusMono (FinNat b) (NatInfLEFin ab) (NatInfLEFin cd) = NatInfLEFin (addLe b ab cd)

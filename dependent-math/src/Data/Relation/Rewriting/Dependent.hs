@@ -85,11 +85,42 @@ module Data.Relation.Rewriting.Dependent (
     OptStep (..),
     optToStar,
     simWeakToStar,
+
+    -- * Retained-midpoint closure and confluence chain
+    StarR (..),
+    JoinR (..),
+    Join1R (..),
+    StripJoinR (..),
+    DiamondRR,
+    StripRR,
+    ConfluentRR,
+    starREnd,
+    starRTrans,
+    starRMap,
+    starRToStar,
+    diamondToStripRR,
+    stripToConfluentRR,
+    diamondToConfluentRR,
+    joinTransRR,
+
+    -- * Newman's lemma
+    Flip (..),
+    LocalConfluent,
+    newmanAcc,
+    newman,
+
+    -- * Structural semi-commutation and postponement
+    SemiCommJoin (..),
+    CommJoin (..),
+    SemiCommutes,
+    semiCommuteStrip,
+    semiCommuteStar,
 ) where
 
 import Data.Decision (Not, absurd)
 import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..))
+import Data.Relation.WellFounded.Dependent (Acc (..), WellFounded)
 import Data.Type.Equality.Dependent (Inspect (..), Matchability, U, (:~:) (Refl))
 import Prelude ()
 
@@ -721,3 +752,206 @@ simWeakToStar ::
 simWeakToStar _ StarRefl = StarRefl
 simWeakToStar sim (StarStep xy rest) =
     starTrans (optToStar (sim xy)) (simWeakToStar @f sim rest)
+
+-- | Retained-midpoint reflexive-transitive closure of a binary relation @r@.
+data StarR (r :: a -> a -> Type) (x :: a) (y :: a) where
+    StarRRefl :: forall {a} {r :: a -> a -> Type} {x :: a}. StarR r x x
+    StarRStep ::
+        forall {a} {r :: a -> a -> Type} {x :: a} {z :: a}.
+        foreach (y :: a) ->
+        r x y ->
+        StarR r y z ->
+        StarR r x z
+
+-- | Joinability witness under 'StarR' with a retained common reduct.
+data JoinR (r :: a -> a -> Type) (x :: a) (y :: a) where
+    MkJoinR ::
+        forall {a} {r :: a -> a -> Type} {x :: a} {y :: a}.
+        foreach (z :: a) ->
+        StarR r x z ->
+        StarR r y z ->
+        JoinR r x y
+
+-- | One-step diamond witness with a retained common reduct.
+data Join1R (r :: a -> a -> Type) (x :: a) (y :: a) where
+    MkJoin1R ::
+        forall {a} {r :: a -> a -> Type} {x :: a} {y :: a}.
+        foreach (z :: a) ->
+        r x z ->
+        r y z ->
+        Join1R r x y
+
+-- | Strip-lemma witness under 'StarR' with a retained common reduct.
+data StripJoinR (r :: a -> a -> Type) (x :: a) (y :: a) where
+    MkStripJoinR ::
+        forall {a} {r :: a -> a -> Type} {x :: a} {y :: a}.
+        foreach (z :: a) ->
+        StarR r x z ->
+        r y z ->
+        StripJoinR r x y
+
+-- | Retained-midpoint single-step diamond property for @r@.
+type DiamondRR (r :: a -> a -> Type) =
+    forall {y :: a} {z :: a}. foreach (x :: a) -> r x y -> r x z -> Join1R r y z
+
+-- | Retained-midpoint strip property for @r@.
+type StripRR (r :: a -> a -> Type) =
+    forall {z :: a}. foreach (x :: a) -> foreach (y :: a) -> r x y -> StarR r x z -> StripJoinR r y z
+
+-- | Retained-midpoint confluence property for @r@.
+type ConfluentRR (r :: a -> a -> Type) =
+    forall {y :: a} {z :: a}. foreach (x :: a) -> StarR r x y -> StarR r x z -> JoinR r y z
+
+-- | Recover the retained final endpoint of a 'StarR' derivation.
+starREnd ::
+    forall {a} {r :: a -> a -> Type} {y :: a}.
+    foreach (x :: a) ->
+    StarR r x y ->
+    Inspect y
+starREnd x StarRRefl = Reveal x Refl
+starREnd _ (StarRStep y _ rest) = starREnd y rest
+
+-- | Transitivity of 'StarR'.
+starRTrans ::
+    forall {a} {r :: a -> a -> Type} {x :: a} {y :: a} {z :: a}.
+    StarR r x y ->
+    StarR r y z ->
+    StarR r x z
+starRTrans StarRRefl yz = yz
+starRTrans (StarRStep m xy rest) yz = StarRStep m xy (starRTrans rest yz)
+
+-- | Map a relation inclusion over a 'StarR' derivation.
+starRMap ::
+    forall {a} {r :: a -> a -> Type} {s :: a -> a -> Type} {x :: a} {y :: a}.
+    (forall {u :: a} {v :: a}. r u v -> s u v) ->
+    StarR r x y ->
+    StarR s x y
+starRMap _ StarRRefl = StarRRefl
+starRMap f (StarRStep m xy rest) = StarRStep m (f xy) (starRMap f rest)
+
+-- | Forget retained midpoints to convert 'StarR' into 'Star'.
+starRToStar ::
+    forall {a} {r :: a -> a -> Type} {x :: a} {y :: a}.
+    StarR r x y ->
+    Star r x y
+starRToStar StarRRefl = StarRefl
+starRToStar (StarRStep _ xy rest) = StarStep xy (starRToStar rest)
+
+-- | The retained-midpoint diamond property implies 'StripRR' without a target callback.
+diamondToStripRR :: forall {a} {r :: a -> a -> Type}. DiamondRR r -> StripRR r
+diamondToStripRR _ _ y xy StarRRefl = MkStripJoinR y StarRRefl xy
+diamondToStripRR diam x _ xy (StarRStep z1 xz1 rest) =
+    case diam x xy xz1 of
+        MkJoin1R w yw z1w ->
+            case diamondToStripRR diam z1 w z1w rest of
+                MkStripJoinR u wu zu -> MkStripJoinR u (StarRStep w yw wu) zu
+
+-- | The retained-midpoint strip property implies 'ConfluentRR'.
+stripToConfluentRR :: forall {a} {r :: a -> a -> Type}. StripRR r -> ConfluentRR r
+stripToConfluentRR _ x StarRRefl xz = case starREnd x xz of
+    Reveal z Refl -> MkJoinR z xz StarRRefl
+stripToConfluentRR strip x (StarRStep y1 xy1 restY) xz =
+    case strip x y1 xy1 xz of
+        MkStripJoinR w y1w zw ->
+            case stripToConfluentRR strip y1 restY y1w of
+                MkJoinR u yu wu -> MkJoinR u yu (StarRStep w zw wu)
+
+-- | The retained-midpoint diamond property implies 'ConfluentRR'.
+diamondToConfluentRR :: forall {a} {r :: a -> a -> Type}. DiamondRR r -> ConfluentRR r
+diamondToConfluentRR diam = stripToConfluentRR (diamondToStripRR diam)
+
+-- | Retained-midpoint confluence implies transitivity of 'JoinR'.
+joinTransRR ::
+    forall {a} {r :: a -> a -> Type} {x :: a} {z :: a}.
+    ConfluentRR r ->
+    foreach (y :: a) ->
+    JoinR r x y ->
+    JoinR r y z ->
+    JoinR r x z
+joinTransRR conf y (MkJoinR _ xu yu) (MkJoinR _ yv zv) =
+    case conf y yu yv of
+        MkJoinR w uw vw -> MkJoinR w (starRTrans xu uw) (starRTrans zv vw)
+
+-- | Flipped binary relation: @Flip r y x@ holds when @r x y@ holds.
+data Flip (r :: a -> a -> Type) (y :: a) (x :: a) where
+    MkFlip :: forall {a} {r :: a -> a -> Type} {x :: a} {y :: a}. r x y -> Flip r y x
+
+-- | Local confluence (weak Church-Rosser property): every single-step peak is joinable.
+type LocalConfluent (r :: a -> a -> Type) =
+    forall {x :: a} {y :: a} {z :: a}. r x y -> r x z -> Join r y z
+
+-- | Accessibility-driven step of Newman's lemma.
+newmanAcc ::
+    forall {a} {r :: a -> a -> Type} {x :: a} {y :: a} {z :: a}.
+    LocalConfluent r ->
+    Acc (Flip r) x ->
+    Star r x y ->
+    Star r x z ->
+    Join r y z
+newmanAcc _ _ StarRefl xz = MkJoin xz StarRefl
+newmanAcc _ _ xy StarRefl = MkJoin StarRefl xy
+newmanAcc lc (Acc prev) (StarStep xy1 y1y) (StarStep xz1 z1z) =
+    case lc xy1 xz1 of
+        MkJoin y1u z1u ->
+            case newmanAcc lc (prev (MkFlip xy1)) y1y y1u of
+                MkJoin yv uv ->
+                    case newmanAcc lc (prev (MkFlip xz1)) (starTrans z1u uv) z1z of
+                        MkJoin vw zw -> MkJoin (starTrans yv vw) zw
+
+-- | Newman's lemma: a terminating and locally confluent relation is confluent.
+newman ::
+    forall {a} {r :: a -> a -> Type}.
+    WellFounded (Flip r) ->
+    LocalConfluent r ->
+    ConfluentR r
+newman wf lc x xy xz = newmanAcc lc (wf x) xy xz
+
+-- | Single-step semi-commutation witness: @y ->*_s w@ and @z ->^=_r w@.
+data SemiCommJoin (r :: a -> a -> Type) (s :: a -> a -> Type) (y :: a) (z :: a) where
+    MkSemiCommJoin ::
+        forall {a} {r :: a -> a -> Type} {s :: a -> a -> Type} {y :: a} {z :: a} {w :: a}.
+        Star s y w ->
+        OptStep r z w ->
+        SemiCommJoin r s y z
+
+-- | Multi-step commutation witness: @y ->*_s w@ and @z ->*_r w@.
+data CommJoin (r :: a -> a -> Type) (s :: a -> a -> Type) (y :: a) (z :: a) where
+    MkCommJoin ::
+        forall {a} {r :: a -> a -> Type} {s :: a -> a -> Type} {y :: a} {z :: a} {w :: a}.
+        Star s y w ->
+        Star r z w ->
+        CommJoin r s y z
+
+-- | Semi-commutation property: one @r@-step and one @s@-step close via @s*@ and @r^=@.
+type SemiCommutes (r :: a -> a -> Type) (s :: a -> a -> Type) =
+    forall {x :: a} {y :: a} {z :: a}. r x y -> s x z -> SemiCommJoin r s y z
+
+-- | Strip lemma for semi-commutation: commute one @r@-step past @Star s@.
+semiCommuteStrip ::
+    forall {a} {r :: a -> a -> Type} {s :: a -> a -> Type} {x :: a} {y :: a} {z :: a}.
+    SemiCommutes r s ->
+    r x y ->
+    Star s x z ->
+    SemiCommJoin r s y z
+semiCommuteStrip _ xy StarRefl = MkSemiCommJoin StarRefl (OptOne xy)
+semiCommuteStrip sc xy (StarStep xz1 z1z) =
+    case sc xy xz1 of
+        MkSemiCommJoin yw OptZero ->
+            MkSemiCommJoin (starTrans yw z1z) OptZero
+        MkSemiCommJoin yw (OptOne z1w) ->
+            case semiCommuteStrip sc z1w z1z of
+                MkSemiCommJoin wu optZu -> MkSemiCommJoin (starTrans yw wu) optZu
+
+-- | Lift semi-commutation of @r@ and @s@ to full commutation of @Star r@ and @Star s@.
+semiCommuteStar ::
+    forall {a} {r :: a -> a -> Type} {s :: a -> a -> Type} {x :: a} {y :: a} {z :: a}.
+    SemiCommutes r s ->
+    Star r x y ->
+    Star s x z ->
+    CommJoin r s y z
+semiCommuteStar _ StarRefl xz = MkCommJoin xz StarRefl
+semiCommuteStar sc (StarStep xy1 y1y) xz =
+    case semiCommuteStrip sc xy1 xz of
+        MkSemiCommJoin y1w optZw ->
+            case semiCommuteStar sc y1y y1w of
+                MkCommJoin yu wu -> MkCommJoin yu (starTrans (optToStar optZw) wu)

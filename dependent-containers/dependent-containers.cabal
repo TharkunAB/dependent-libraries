@@ -49,7 +49,7 @@ library
   build-depends:
     base >=4.23 && <5,
     dependent-base >=0.1 && <0.2,
-    dependent-math >=0.3 && <0.4,
+    dependent-math >=0.3 && <0.5,
 
 test-suite dependent-containers-laws
   type: exitcode-stdio-1.0
@@ -62,4 +62,4 @@ test-suite dependent-containers-laws
     base >=4.23 && <5,
     dependent-base >=0.1 && <0.2,
     dependent-containers,
-    dependent-math >=0.3.3 && <0.4,
+    dependent-math >=0.3.3 && <0.5,

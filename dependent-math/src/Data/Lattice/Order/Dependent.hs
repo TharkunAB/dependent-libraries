@@ -20,6 +20,7 @@ module Data.Lattice.Order.Dependent (
     IsLattice (..),
     IsBoundedLattice (..),
     IsOrderedMonoid (..),
+    IsPreorderedSemiring (..),
 
     -- * First-class bundles
     JoinSemilatticeBundle (..),
@@ -29,6 +30,7 @@ module Data.Lattice.Order.Dependent (
     LatticeBundle (..),
     BoundedLatticeBundle (..),
     OrderedMonoidBundle (..),
+    PreorderedSemiringBundle (..),
 
     -- * Generic join-semilattice and lattice theorems
     joinLERefl,
@@ -72,6 +74,8 @@ module Data.Lattice.Order.Dependent (
     natLEToMaxJoinLE,
     natPlusIsOrderedMonoid,
     natPlusOrderedMonoid,
+    natIsPreorderedSemiring,
+    natPreorderedSemiring,
 ) where
 
 import Data.Algebra.Dependent (
@@ -99,7 +103,17 @@ import Data.Bool.Dependent (
     (||) (..),
  )
 import Data.Kind (Type)
-import Data.Nat.Dependent (LE (..), Nat (..), maxNat (..), minNat (..), plus (..))
+import Data.Nat.Dependent (LE (..), Nat (..), maxNat (..), minNat (..), mul (..), plus (..))
+import Data.Nat.Dependent.Properties (
+    mulAssoc,
+    mulDistribL,
+    mulDistribR,
+    mulOneL,
+    mulOneR,
+    mulZero,
+    plusAssoc,
+    plusComm,
+ )
 import Data.Nat.Order.Dependent (addLe, leRefl, leTrans)
 import Data.Relation.Dependent (Reflexive, Transitive)
 import Data.Type.Equality.Dependent (Inspect (..), U, cong, cong2, sym, trans, (:~:) (Refl))
@@ -235,6 +249,47 @@ data IsOrderedMonoid a op e le where
         (foreach (x :: a) -> foreach (y1 :: a) -> foreach (y2 :: a) -> le y1 y2 -> le (op x y1) (op x y2)) ->
         IsOrderedMonoid a op e le
 
+{- | Law record for a preordered (lax) semiring @(a, addOp, zeroEl, mulOp, oneEl, le)@
+whose operations are monotone in @le@ and whose laws hold up to @le@ without symmetry.
+-}
+type IsPreorderedSemiring ::
+    forall (a :: Type) ->
+    (a %U -> a %U -> a) ->
+    a ->
+    (a %U -> a %U -> a) ->
+    a ->
+    (a -> a -> Type) ->
+    Type
+data IsPreorderedSemiring a addOp zeroEl mulOp oneEl le where
+    MkIsPreorderedSemiring ::
+        forall
+            (a :: Type)
+            (addOp :: a %U -> a %U -> a)
+            (zeroEl :: a)
+            (mulOp :: a %U -> a %U -> a)
+            (oneEl :: a)
+            (le :: a -> a -> Type).
+        Reflexive @a le ->
+        Transitive @a le ->
+        (foreach (x :: a) -> foreach (y :: a) -> le (addOp x y) (addOp y x)) ->
+        (foreach (x :: a) -> foreach (y :: a) -> foreach (z :: a) -> le (addOp (addOp x y) z) (addOp x (addOp y z))) ->
+        (foreach (x :: a) -> foreach (y :: a) -> foreach (z :: a) -> le (addOp x (addOp y z)) (addOp (addOp x y) z)) ->
+        (foreach (x :: a) -> le (addOp zeroEl x) x) ->
+        (foreach (x :: a) -> le x (addOp zeroEl x)) ->
+        (foreach (x :: a) -> foreach (y :: a) -> foreach (z :: a) -> le (mulOp (mulOp x y) z) (mulOp x (mulOp y z))) ->
+        (foreach (x :: a) -> foreach (y :: a) -> foreach (z :: a) -> le (mulOp x (mulOp y z)) (mulOp (mulOp x y) z)) ->
+        (foreach (x :: a) -> le (mulOp oneEl x) x) ->
+        (foreach (x :: a) -> le x (mulOp oneEl x)) ->
+        (foreach (x :: a) -> le (mulOp x oneEl) x) ->
+        (foreach (x :: a) -> le x (mulOp x oneEl)) ->
+        (foreach (x :: a) -> le (mulOp zeroEl x) zeroEl) ->
+        (foreach (x :: a) -> le (mulOp x zeroEl) zeroEl) ->
+        (foreach (x :: a) -> foreach (y :: a) -> foreach (z :: a) -> le (mulOp x (addOp y z)) (addOp (mulOp x y) (mulOp x z))) ->
+        (foreach (x :: a) -> foreach (y :: a) -> foreach (z :: a) -> le (mulOp (addOp x y) z) (addOp (mulOp x z) (mulOp y z))) ->
+        (foreach (x1 :: a) -> foreach (x2 :: a) -> foreach (y1 :: a) -> foreach (y2 :: a) -> le x1 x2 -> le y1 y2 -> le (addOp x1 y1) (addOp x2 y2)) ->
+        (foreach (x1 :: a) -> foreach (x2 :: a) -> foreach (y1 :: a) -> foreach (y2 :: a) -> le x1 x2 -> le y1 y2 -> le (mulOp x1 y1) (mulOp x2 y2)) ->
+        IsPreorderedSemiring a addOp zeroEl mulOp oneEl le
+
 -- | First-class join-semilattice bundle pairing an 'Inspect'-certified evaluator with 'IsJoinSemilattice'.
 data JoinSemilatticeBundle (a :: Type) where
     MkJoinSemilatticeBundle ::
@@ -298,6 +353,22 @@ data OrderedMonoidBundle a le where
         foreach (e :: a) ->
         IsOrderedMonoid a op e le ->
         OrderedMonoidBundle a le
+
+-- | First-class preordered semiring bundle for a preorder @le@.
+type PreorderedSemiringBundle :: forall (a :: Type) -> (a -> a -> Type) -> Type
+data PreorderedSemiringBundle a le where
+    MkPreorderedSemiringBundle ::
+        forall
+            (a :: Type)
+            (le :: a -> a -> Type)
+            (addOp :: a %U -> a %U -> a)
+            (mulOp :: a %U -> a %U -> a).
+        (foreach (x :: a) -> foreach (y :: a) -> Inspect (addOp x y)) ->
+        foreach (zeroEl :: a) ->
+        (foreach (x :: a) -> foreach (y :: a) -> Inspect (mulOp x y)) ->
+        foreach (oneEl :: a) ->
+        IsPreorderedSemiring a addOp zeroEl mulOp oneEl le ->
+        PreorderedSemiringBundle a le
 
 -- | Reflexivity of the join-induced partial order.
 joinLERefl ::
@@ -678,3 +749,49 @@ natPlusOrderedMonoid =
         (\x y -> Reveal (plus x y) Refl)
         Zero
         natPlusIsOrderedMonoid
+
+natMulLe ::
+    foreach (x1 :: Nat) ->
+    foreach (x2 :: Nat) ->
+    foreach (y1 :: Nat) ->
+    foreach (y2 :: Nat) ->
+    LE x1 x2 ->
+    LE y1 y2 ->
+    LE (mul x1 y1) (mul x2 y2)
+natMulLe Zero _ _ _ LEZero _ = LEZero
+natMulLe (Succ x1) (Succ x2) y1 y2 (LESucc lx) ly =
+    addLe y2 ly (natMulLe x1 x2 y1 y2 lx ly)
+
+-- | Canonical preordered semiring on @(Nat, plus, Zero, mul, Succ Zero, LE)@.
+natIsPreorderedSemiring :: IsPreorderedSemiring Nat plus Zero mul (Succ Zero) LE
+natIsPreorderedSemiring =
+    MkIsPreorderedSemiring
+        leRefl
+        leTrans
+        (\x y -> case plusComm x y of Refl -> leRefl (plus x y))
+        (\x y z -> case plusAssoc x y z of Refl -> leRefl (plus (plus x y) z))
+        (\x y z -> case plusAssoc x y z of Refl -> leRefl (plus (plus x y) z))
+        leRefl
+        leRefl
+        (\x y z -> case mulAssoc x y z of Refl -> leRefl (mul (mul x y) z))
+        (\x y z -> case mulAssoc x y z of Refl -> leRefl (mul (mul x y) z))
+        (\x -> case mulOneL x of Refl -> leRefl x)
+        (\x -> case mulOneL x of Refl -> leRefl x)
+        (\x -> case mulOneR x of Refl -> leRefl x)
+        (\x -> case mulOneR x of Refl -> leRefl x)
+        (\_ -> LEZero)
+        (\x -> case mulZero x of Refl -> LEZero)
+        (\x y z -> case mulDistribL x y z of Refl -> leRefl (mul x (plus y z)))
+        (\x y z -> case mulDistribR x y z of Refl -> leRefl (mul (plus x y) z))
+        (\_ x2 _ _ lx ly -> addLe x2 lx ly)
+        natMulLe
+
+-- | Packaged preordered semiring bundle for @(Nat, plus, Zero, mul, Succ Zero, LE)@.
+natPreorderedSemiring :: PreorderedSemiringBundle Nat LE
+natPreorderedSemiring =
+    MkPreorderedSemiringBundle
+        (\x y -> Reveal (plus x y) Refl)
+        Zero
+        (\x y -> Reveal (mul x y) Refl)
+        (Succ Zero)
+        natIsPreorderedSemiring
