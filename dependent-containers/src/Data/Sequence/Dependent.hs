@@ -105,6 +105,7 @@ data Elem (a :: Type) (n :: Nat) where
     MkElem :: a -> Elem a (Succ Zero)
 
 instance Measured (Elem a) where
+    {-# INLINE measure #-}
     measure (MkElem _) = Pair (Succ Zero) Refl
 
 -- | Internal 2-3 node that retains its total leaf count.
@@ -133,8 +134,9 @@ node2 ::
     f a ->
     f b ->
     Node f (plus a b)
-node2 x y = case (measure x, measure y) of
-    (Pair sx Refl, Pair sy Refl) -> Node2 (plus sx sy) x y
+node2 x y = case measure x of
+    Pair sx Refl -> case measure y of
+        Pair sy Refl -> Node2 (plus sx sy) x y
 
 node3 ::
     forall {f :: Nat -> Type} {a :: Nat} {b :: Nat} {c :: Nat}.
@@ -143,10 +145,13 @@ node3 ::
     f b ->
     f c ->
     Node f (plus a (plus b c))
-node3 x y z = case (measure x, measure y, measure z) of
-    (Pair sx Refl, Pair sy Refl, Pair sz Refl) -> Node3 (plus sx (plus sy sz)) x y z
+node3 x y z = case measure x of
+    Pair sx Refl -> case measure y of
+        Pair sy Refl -> case measure z of
+            Pair sz Refl -> Node3 (plus sx (plus sy sz)) x y z
 
 instance Measured (Node f) where
+    {-# INLINE measure #-}
     measure (Node2 s _ _) = Pair s Refl
     measure (Node3 s _ _ _) = Pair s Refl
 
@@ -169,14 +174,20 @@ data Digit (f :: Nat -> Type) (n :: Nat) where
         Digit f (plus a (plus b (plus c d)))
 
 instance (Measured f) => Measured (Digit f) where
+    {-# INLINE measure #-}
     measure (One a) = measure a
-    measure (Two a b) = case (measure a, measure b) of
-        (Pair sa Refl, Pair sb Refl) -> Pair (plus sa sb) Refl
-    measure (Three a b c) = case (measure a, measure b, measure c) of
-        (Pair sa Refl, Pair sb Refl, Pair sc Refl) -> Pair (plus sa (plus sb sc)) Refl
-    measure (Four a b c d) = case (measure a, measure b, measure c, measure d) of
-        (Pair sa Refl, Pair sb Refl, Pair sc Refl, Pair sd Refl) ->
-            Pair (plus sa (plus sb (plus sc sd))) Refl
+    measure (Two a b) = case measure a of
+        Pair sa Refl -> case measure b of
+            Pair sb Refl -> Pair (plus sa sb) Refl
+    measure (Three a b c) = case measure a of
+        Pair sa Refl -> case measure b of
+            Pair sb Refl -> case measure c of
+                Pair sc Refl -> Pair (plus sa (plus sb sc)) Refl
+    measure (Four a b c d) = case measure a of
+        Pair sa Refl -> case measure b of
+            Pair sb Refl -> case measure c of
+                Pair sc Refl -> case measure d of
+                    Pair sd Refl -> Pair (plus sa (plus sb (plus sc sd))) Refl
 
 -- | Size-indexed 2-3 finger tree storing @n@ leaves.
 data FingerTree (f :: Nat -> Type) (n :: Nat) where
@@ -199,10 +210,13 @@ deep ::
     FingerTree (Node f) m ->
     Digit f r ->
     FingerTree f (plus l (plus m r))
-deep pr m sf = case (measure pr, measure m, measure sf) of
-    (Pair spr Refl, Pair sm Refl, Pair ssf Refl) -> Deep (plus spr (plus sm ssf)) pr m sf
+deep pr m sf = case measure pr of
+    Pair spr Refl -> case measure m of
+        Pair sm Refl -> case measure sf of
+            Pair ssf Refl -> Deep (plus spr (plus sm ssf)) pr m sf
 
 instance (Measured f) => Measured (FingerTree f) where
+    {-# INLINE measure #-}
     measure Empty = Pair Zero Refl
     measure (Single x) = measure x
     measure (Deep s _ _ _) = Pair s Refl
@@ -223,24 +237,43 @@ consFT ::
     FingerTree f (plus k n)
 consFT a Empty = case measure a of
     Pair sa Refl -> castFT (sym (plusZero sa)) (Single a)
-consFT a (Single b) = deep (One a) Empty (One b)
-consFT a (Deep _ pr m sf) = case (measure a, measure pr, measure m, measure sf) of
-    (Pair sa Refl, Pair spr Refl, Pair sm Refl, Pair ssf Refl) ->
-        let smr = plus sm ssf
-         in case pr of
-                One b -> castFT (plusAssoc sa spr smr) (deep (Two a b) m sf)
-                Two b c -> castFT (plusAssoc sa spr smr) (deep (Three a b c) m sf)
-                Three b c d -> castFT (plusAssoc sa spr smr) (deep (Four a b c d) m sf)
-                Four b c d e ->
-                    let n3 = node3 c d e
-                     in case (measure b, measure n3) of
-                            (Pair sb Refl, Pair s3 Refl) ->
-                                let eq1 = plusAssoc sa sb (plus (plus s3 sm) ssf)
-                                    eq2 = congPlusL sa (congPlusL sb (plusAssoc s3 sm ssf))
-                                    eq3 = congPlusL sa (sym (plusAssoc sb s3 smr))
-                                 in castFT
-                                        (trans eq1 (trans eq2 eq3))
-                                        (deep (Two a b) (consFT n3 m) sf)
+consFT a (Single b) = case measure a of
+    Pair sa Refl -> case measure b of
+        Pair sb Refl -> Deep (plus sa (plus Zero sb)) (One a) Empty (One b)
+consFT a (Deep _ pr m sf) = case measure a of
+    Pair sa Refl -> case measure m of
+        Pair sm Refl -> case measure sf of
+            Pair ssf Refl ->
+                let smr = plus sm ssf
+                 in case pr of
+                        One b -> case measure b of
+                            Pair sb Refl ->
+                                castFT
+                                    (plusAssoc sa sb smr)
+                                    (Deep (plus (plus sa sb) smr) (Two a b) m sf)
+                        Two b c -> case measure pr of
+                            Pair spr Refl ->
+                                castFT
+                                    (plusAssoc sa spr smr)
+                                    (Deep (plus (plus sa spr) smr) (Three a b c) m sf)
+                        Three b c d -> case measure pr of
+                            Pair spr Refl ->
+                                castFT
+                                    (plusAssoc sa spr smr)
+                                    (Deep (plus (plus sa spr) smr) (Four a b c d) m sf)
+                        Four b c d e -> case measure b of
+                            Pair sb Refl -> case measure c of
+                                Pair sc Refl -> case measure d of
+                                    Pair sd Refl -> case measure e of
+                                        Pair se Refl ->
+                                            let s3 = plus sc (plus sd se)
+                                                n3 = Node3 s3 c d e
+                                                eq1 = plusAssoc sa sb (plus (plus s3 sm) ssf)
+                                                eq2 = congPlusL sa (congPlusL sb (plusAssoc s3 sm ssf))
+                                                eq3 = congPlusL sa (sym (plusAssoc sb s3 smr))
+                                             in castFT
+                                                    (trans eq1 (trans eq2 eq3))
+                                                    (Deep (plus (plus sa sb) (plus (plus s3 sm) ssf)) (Two a b) (consFT n3 m) sf)
 
 -- | Append an element of size @k@ to a 'FingerTree' of size @n@ in O(1) amortized time.
 snocFT ::
@@ -250,44 +283,62 @@ snocFT ::
     f k ->
     FingerTree f (plus n k)
 snocFT Empty a = Single a
-snocFT (Single b) a = deep (One b) Empty (One a)
-snocFT (Deep _ pr m sf) a = case (measure pr, measure m, measure sf, measure a) of
-    (Pair spr Refl, Pair sm Refl, Pair ssf Refl, Pair sa Refl) -> case sf of
-        One b -> castFT (snocRightEq spr sm ssf sa) (deep pr m (Two b a))
-        Two b c -> case (measure b, measure c) of
-            (Pair sb Refl, Pair sc Refl) ->
-                let eqDigit = sym (plusAssoc sb sc sa)
-                 in castFT
-                        (trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm ssf sa))
-                        (deep pr m (Three b c a))
-        Three b c d -> case (measure b, measure c, measure d) of
-            (Pair sb Refl, Pair sc Refl, Pair sd Refl) ->
-                let eqDigit =
-                        trans
-                            (congPlusL sb (sym (plusAssoc sc sd sa)))
-                            (sym (plusAssoc sb (plus sc sd) sa))
-                 in castFT
-                        (trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm ssf sa))
-                        (deep pr m (Four b c d a))
-        Four b c d e ->
-            let n3 = node3 b c d
-             in case (measure b, measure c, measure d, measure e, measure n3) of
-                    (Pair sb Refl, Pair sc Refl, Pair sd Refl, Pair se Refl, Pair s3 Refl) ->
-                        let eqA = plusAssoc sm s3 (plus se sa)
-                            eqB = congPlusL sm (sym (plusAssoc s3 se sa))
-                            eqC = congPlusL spr (trans eqA eqB)
-                            eqNode =
-                                trans
-                                    (plusAssoc sb (plus sc sd) se)
-                                    (congPlusL sb (plusAssoc sc sd se))
-                            eqFin =
-                                trans
-                                    eqC
-                                    ( trans
-                                        (snocRightEq spr sm (plus s3 se) sa)
-                                        (congPlusR sa (congPlusL spr (congPlusL sm eqNode)))
-                                    )
-                         in castFT eqFin (deep pr (snocFT m n3) (Two e a))
+snocFT (Single b) a = case measure b of
+    Pair sb Refl -> case measure a of
+        Pair sa Refl -> Deep (plus sb (plus Zero sa)) (One b) Empty (One a)
+snocFT (Deep _ pr m sf) a = case measure pr of
+    Pair spr Refl -> case measure m of
+        Pair sm Refl -> case measure a of
+            Pair sa Refl -> case sf of
+                One b -> case measure b of
+                    Pair sb Refl ->
+                        castFT
+                            (snocRightEq spr sm sb sa)
+                            (Deep (plus spr (plus sm (plus sb sa))) pr m (Two b a))
+                Two b c -> case measure b of
+                    Pair sb Refl -> case measure c of
+                        Pair sc Refl ->
+                            let ssf = plus sb sc
+                                eqDigit = sym (plusAssoc sb sc sa)
+                             in castFT
+                                    (trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm ssf sa))
+                                    (Deep (plus spr (plus sm (plus sb (plus sc sa)))) pr m (Three b c a))
+                Three b c d -> case measure b of
+                    Pair sb Refl -> case measure c of
+                        Pair sc Refl -> case measure d of
+                            Pair sd Refl ->
+                                let ssf = plus sb (plus sc sd)
+                                    eqDigit =
+                                        trans
+                                            (congPlusL sb (sym (plusAssoc sc sd sa)))
+                                            (sym (plusAssoc sb (plus sc sd) sa))
+                                 in castFT
+                                        (trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm ssf sa))
+                                        (Deep (plus spr (plus sm (plus sb (plus sc (plus sd sa))))) pr m (Four b c d a))
+                Four b c d e -> case measure b of
+                    Pair sb Refl -> case measure c of
+                        Pair sc Refl -> case measure d of
+                            Pair sd Refl -> case measure e of
+                                Pair se Refl ->
+                                    let s3 = plus sb (plus sc sd)
+                                        n3 = Node3 s3 b c d
+                                        eqA = plusAssoc sm s3 (plus se sa)
+                                        eqB = congPlusL sm (sym (plusAssoc s3 se sa))
+                                        eqC = congPlusL spr (trans eqA eqB)
+                                        eqNode =
+                                            trans
+                                                (plusAssoc sb (plus sc sd) se)
+                                                (congPlusL sb (plusAssoc sc sd se))
+                                        eqFin =
+                                            trans
+                                                eqC
+                                                ( trans
+                                                    (snocRightEq spr sm (plus s3 se) sa)
+                                                    (congPlusR sa (congPlusL spr (congPlusL sm eqNode)))
+                                                )
+                                     in castFT
+                                            eqFin
+                                            (Deep (plus spr (plus (plus sm s3) (plus se sa))) pr (snocFT m n3) (Two e a))
 
 -- | Size-indexed list of middle elements carried during O(log(min(m, n))) concatenation.
 data MidList (f :: Nat -> Type) (n :: Nat) where
@@ -296,8 +347,9 @@ data MidList (f :: Nat -> Type) (n :: Nat) where
 
 instance (Measured f) => Measured (MidList f) where
     measure MNil = Pair Zero Refl
-    measure (MCons x xs) = case (measure x, measure xs) of
-        (Pair sx Refl, Pair sxs Refl) -> Pair (plus sx sxs) Refl
+    measure (MCons x xs) = case measure x of
+        Pair sx Refl -> case measure xs of
+            Pair sxs Refl -> Pair (plus sx sxs) Refl
 
 castMid :: forall {f :: Nat -> Type} {m :: Nat} {n :: Nat}. m :~: n -> MidList f m -> MidList f n
 castMid Refl xs = xs

@@ -34,7 +34,8 @@ import Data.Nat.Dependent (LE (..), Nat (..), compareNat (..), plus (..))
 import Data.NatMap.Dependent qualified as NM
 import Data.NatSet.Dependent qualified as NS
 import Data.Queue.Dependent qualified as Q
-import Data.Relation.Dependent (natIsTotalOrder)
+import Data.Relation.Dependent (compareInt, compareWord, intIsTotalOrder, natIsTotalOrder, wordIsTotalOrder)
+import Data.Relation.Dependent qualified as Rel
 import Data.Sequence.Dependent qualified as Seq
 import Data.Set.Dependent qualified as S
 import Data.Sigma.Dependent (Sigma (Pair))
@@ -67,7 +68,7 @@ import Data.Tree.RedBlack.Dependent qualified as RB
 import Data.Trie.Dependent qualified as Trie
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 import Data.Vec.Dependent (Vec (..), lookupVec)
-import Prelude (Either (..), IO, Int, Maybe (..), String, error, id, maxBound, minBound, negate, pure, putStrLn, (+), (<>), (==))
+import Prelude (Either (..), IO, Int, Maybe (..), String, Word, error, id, maxBound, minBound, negate, pure, putStrLn, (+), (<>), (==))
 import StreamLaws (streamLaws)
 
 assertBool :: String -> Bool -> IO ()
@@ -235,6 +236,19 @@ main = do
     assertBool "avlZig lookup 5" (AVL.lookupAVLMap compareNat 5 avlZig == Just True)
     assertBool "avlZig lookup 9 absent" (AVL.lookupAVLMap compareNat 9 avlZig == Nothing)
     assertBool "avlZig toAscList" (AVL.toAscListAVLMap avlZig == ((2, True) : (4, True) : (5, True) : (6, False) : (8, False) : (10, True) : []))
+    let avlInt :: AVL.AVLMap Rel.compareInt Bool
+        avlInt =
+            AVL.fromListAVLMap
+                compareInt
+                intIsTotalOrder
+                ((10, False) : (negate 3, True) : (minBound, True) : (maxBound, False) : (0, True) : (10, True) : [])
+    assertBool "avlInt size" (AVL.sizeAVLMap avlInt == 5)
+    assertBool "avlInt lookup -3" (AVL.lookupAVLMap compareInt (negate 3) avlInt == Just True)
+    assertBool "avlInt lookup 10 updated" (AVL.lookupAVLMap compareInt 10 avlInt == Just True)
+    assertBool "avlInt lookup minBound" (AVL.lookupAVLMap compareInt minBound avlInt == Just True)
+    assertBool
+        "avlInt toAscList"
+        (AVL.toAscListAVLMap avlInt == ((minBound, True) : (negate 3, True) : (0, True) : (10, True) : (maxBound, False) : []))
 
     -- Exercise binary radix trie NatMap + specification laws
     let nm0 = NM.fromListNat ((0, True) : (5, False) : (12, True) : (5, True) : [])
@@ -371,6 +385,17 @@ main = do
     let rbMapped = RB.mapRBMap not rbZig
     assertBool "rbMapped lookup 5" (RB.lookupRBMap compareNat 5 rbMapped == Just False)
     assertBool "rbMapped blackHeight preserved" (RB.blackHeightRBMap rbMapped == RB.blackHeightRBMap rbZig)
+    let rbInt :: RB.RBMap Rel.compareInt Bool
+        rbInt =
+            RB.fromListRBMap
+                compareInt
+                intIsTotalOrder
+                ((5, False) : (negate 10, True) : (0, False) : (maxBound, True) : (minBound, False) : [])
+    assertBool "rbInt size" (RB.sizeRBMap rbInt == 5)
+    assertBool "rbInt lookup -10" (RB.lookupRBMap compareInt (negate 10) rbInt == Just True)
+    assertBool
+        "rbInt toAscList"
+        (RB.toAscListRBMap rbInt == ((minBound, False) : (negate 10, True) : (0, False) : (5, False) : (maxBound, True) : []))
 
     -- Exercise binary radix set NatSet + full propositional set-algebra proofs
     let ns1 = NS.fromListNatSet (0 : 3 : 6 : 10 : [])
@@ -480,6 +505,10 @@ main = do
     case Heap.heapSort compareNat natIsTotalOrder ((5 :: Nat) : 1 : 4 : 1 : 3 : 2 : 0 : []) of
         Pair sortedXs _ ->
             assertBool "heapSort sorted result" (sortedXs == (0 : 1 : 1 : 2 : 3 : 4 : 5 : []))
+    let hWord :: Heap.MinHeap Rel.compareWord
+        hWord = Heap.fromListHeap compareWord wordIsTotalOrder ((42 :: Word) : 0 : maxBound : 7 : 7 : [])
+    assertBool "heapWord findMin" (Heap.findMin hWord == Just 0)
+    assertBool "heapWord toAscList" (Heap.toAscListHeap compareWord wordIsTotalOrder hWord == (0 : 7 : 7 : 42 : maxBound : []))
 
     -- Exercise vertex-count-indexed Graph, verified Path witnesses, constructive BFS, and Kahn topological sort
     let v0, v1, v2, v3, v4 :: Fin (5 :: Nat)

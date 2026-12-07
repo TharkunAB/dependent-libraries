@@ -42,11 +42,10 @@ module Data.Queue.Dependent (
     toListQ,
 ) where
 
-import Data.Decision (Dec (..))
 import Data.Kind (Type)
 import Data.List.Dependent (reverseShunt, (++))
 import Data.Nat.Dependent (LE (..), Nat (..), natToInt, plus (..))
-import Data.Nat.Dependent.Properties (decLE, plusComm, plusSucc)
+import Data.Nat.Dependent.Properties (plusComm, plusSucc)
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 import Data.Vec.Dependent (
@@ -118,12 +117,22 @@ lengthQ (MkQueue f r _ _ _) = plus r f
 sizeQ :: forall {n :: Nat} a. Queue n a -> Int
 sizeQ = natToInt . lengthQ
 
+leNatBool :: Nat -> Nat -> Bool
+leNatBool Zero _ = True
+leNatBool (Succ _) Zero = False
+leNatBool (Succ m) (Succ n) = leNatBool m n
+
+leFromTrue :: foreach (m :: Nat) -> foreach (n :: Nat) -> leNatBool m n :~: True -> LE m n
+leFromTrue Zero _ Refl = LEZero
+leFromTrue (Succ _) Zero eq = case eq of {}
+leFromTrue (Succ m) (Succ n) eq = LESucc (leFromTrue m n eq)
+
 -- | Enqueue one element at the back of the queue in O(1) amortized time.
 snocQ :: forall {n :: Nat} a. Queue n a -> a -> Queue (Succ n) a
 snocQ (MkQueue f r _ front rear) x =
-    case decLE (Succ r) f of
-        Yes le' -> MkQueue f (Succ r) le' front (VCons x rear)
-        No _ ->
+    case leNatBool (Succ r) f of
+        True -> MkQueue f (Succ r) (leFromTrue (Succ r) f Refl) front (VCons x rear)
+        False ->
             case plusComm (Succ r) f of
                 Refl ->
                     MkQueue
@@ -142,9 +151,9 @@ unconsQ :: forall {n :: Nat} a. Queue (Succ n) a -> (a, Queue n a)
 unconsQ (MkQueue (Succ f') r _ (VCons x front') rear) =
     case plusSucc r f' of
         Refl ->
-            case decLE r f' of
-                Yes le' -> (x, MkQueue f' r le' front' rear)
-                No _ ->
+            case leNatBool r f' of
+                True -> (x, MkQueue f' r (leFromTrue r f' Refl) front' rear)
+                False ->
                     case plusComm r f' of
                         Refl ->
                             ( x
