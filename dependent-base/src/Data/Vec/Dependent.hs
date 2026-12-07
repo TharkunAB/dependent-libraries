@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
 {-# LANGUAGE StandaloneDeriving #-}
@@ -31,8 +32,10 @@ module Data.Vec.Dependent (
 import Data.Fin.Dependent (Fin (..))
 import Data.List.Dependent (size (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
+import Data.Type.Equality.Dependent (cong, (:~:) (Refl))
+import Data.Vec.Dependent.Internal (FinShift (..), applyFinShift)
 import GHC.Sigma (Sigma (Pair))
-import Prelude (Eq (..), Int, Maybe (..), Ord (..), Show, otherwise, (-))
+import Prelude (Eq (..), Int, Maybe (..), Ord (..), Show, otherwise, (+), (-))
 
 -- | A list whose length is tracked by a Peano natural index.
 data Vec a (n :: Nat) where
@@ -111,19 +114,36 @@ mkFinVec xs position
                 Just smaller -> Just (FS smaller)
 
 -- | Construct a vector of length @n@ by sampling a function on @Fin n@.
-tabulateVec :: foreach (n :: Nat) -> (Fin n -> a) -> Vec a n
-tabulateVec Zero _ = VNil
-tabulateVec (Succ n) f = VCons (f FZ) (tabulateVec n (\i -> f (FS i)))
+{-# INLINE tabulateVec #-}
+tabulateVec :: forall a. foreach (n :: Nat) -> (Fin n -> a) -> Vec a n
+tabulateVec n0 f = go n0 FShiftRefl 0
+  where
+    go :: foreach (m :: Nat) -> FinShift m n0 -> Int -> Vec a m
+    go Zero _ _ = VNil
+    go (Succ m) sh !d = VCons (f (applyFinShift sh FZ)) (go m (FShiftStep (d + 1) sh) (d + 1))
 
 -- | Update the element at a checked 'Fin' position in a vector.
 updateAtVec :: Fin n -> (a -> a) -> Vec a n -> Vec a n
 updateAtVec FZ f (VCons x xs) = VCons (f x) xs
 updateAtVec (FS i) f (VCons x xs) = VCons x (updateAtVec i f xs)
 
+plusZeroL :: foreach (m :: Nat) -> plus m Zero :~: m
+plusZeroL Zero = Refl
+plusZeroL (Succ m) = cong Succ (plusZeroL m)
+
+plusSuccL :: forall (n :: Nat). foreach (m :: Nat) -> plus m (Succ n) :~: Succ (plus m n)
+plusSuccL Zero = Refl
+plusSuccL (Succ m) = cong Succ (plusSuccL @n m)
+
+revAcc :: forall a {m :: Nat}. foreach (n :: Nat) -> Vec a m -> Vec a n -> Vec a (plus n m)
+revAcc n VNil acc = case plusZeroL n of
+    Refl -> acc
+revAcc n (VCons x (xs :: Vec a m')) acc = case plusSuccL @m' n of
+    Refl -> revAcc (Succ n) xs (VCons x acc)
+
 -- | Reverse a vector while preserving its length index.
 reverseVec :: Vec a n -> Vec a n
-reverseVec VNil = VNil
-reverseVec (VCons x xs) = snocVec (reverseVec xs) x
+reverseVec xs = revAcc Zero xs VNil
 
 -- | Right-associative fold over a vector.
 foldrVec :: (a -> b -> b) -> b -> Vec a n -> b

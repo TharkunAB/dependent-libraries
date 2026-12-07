@@ -117,13 +117,19 @@ infixl 6 type +
 
 -- | Convert a finite Peano natural to a machine 'Int'.
 natToInt :: Nat -> Int
-natToInt Zero = 0
-natToInt (Succ n) = 1 + natToInt n
+natToInt = go 0
+  where
+    go :: Int -> Nat -> Int
+    go !acc Zero = acc
+    go !acc (Succ n) = go (acc + 1) n
 
 -- | Convert a finite Peano natural to an arbitrary-precision 'Integer'.
 natToInteger :: Nat -> Integer
-natToInteger Zero = 0
-natToInteger (Succ n) = 1 + natToInteger n
+natToInteger = go 0
+  where
+    go :: Integer -> Nat -> Integer
+    go !acc Zero = acc
+    go !acc (Succ n) = go (acc + 1) n
 
 -- | Inductive less-than-or-equal evidence for Peano naturals.
 data LE (m :: Nat) (n :: Nat) where

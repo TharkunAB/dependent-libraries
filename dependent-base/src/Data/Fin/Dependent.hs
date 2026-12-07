@@ -185,9 +185,13 @@ finToNat FZ = Zero
 finToNat (FS i) = Succ (finToNat i)
 
 -- | Convert a bounded position to a non-negative machine 'Int'.
+{-# INLINE [1] finToInt #-}
 finToInt :: forall (n :: Nat). Fin n -> Int
-finToInt FZ = 0
-finToInt (FS i) = 1 + finToInt i
+finToInt = go 0
+  where
+    go :: forall (m :: Nat). Int -> Fin m -> Int
+    go !acc FZ = acc
+    go !acc (FS i) = go (acc + 1) i
 
 -- | Convert a non-negative 'Int' into a position strictly below @n@.
 mkFin :: foreach (n :: Nat) -> Int -> Maybe (Fin n)

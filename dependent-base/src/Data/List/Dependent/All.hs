@@ -91,14 +91,29 @@ lookupAll AllNil ix = case ix of {}
 lookupAll (AllCons px _) (Here Refl) = px
 lookupAll (AllCons _ pxs) (There i) = lookupAll pxs i
 
+-- | Witness that @ys@ is a suffix of @xs@, used to lift 'Elem' without wrapping closures.
+data Suffix (ys :: [a]) (xs :: [a]) where
+    SuffixRefl :: forall {a} {xs :: [a]}. Suffix xs xs
+    SuffixStep ::
+        forall {a} {y :: a} {ys :: [a]} {xs :: [a]}.
+        !(Suffix (y : ys) xs) ->
+        Suffix ys xs
+
+liftElem :: forall {a} {x :: a} {ys :: [a]} {xs :: [a]}. Suffix ys xs -> Elem x ys -> Elem x xs
+liftElem SuffixRefl e = e
+liftElem (SuffixStep s) e = liftElem s (There e)
+
 -- | Build @All p xs@ when @p@ holds at every membership position of @xs@.
 tabulateAll ::
     forall {a} {m :: Matchability} {p :: a %m -> Type}.
     foreach (xs :: [a]) ->
     (forall (x :: a). Elem x xs -> p x) ->
     All p xs
-tabulateAll [] _ = AllNil
-tabulateAll (_ : xs) f = AllCons (f (Here Refl)) (tabulateAll xs (\i -> f (There i)))
+tabulateAll xs0 f = go xs0 SuffixRefl
+  where
+    go :: foreach (ys :: [a]) -> Suffix ys xs0 -> All p ys
+    go [] _ = AllNil
+    go (_ : ys) suf = AllCons (f (liftElem suf (Here Refl))) (go ys (SuffixStep suf))
 
 -- | Transform universal list evidence pointwise across the list.
 mapAll ::
