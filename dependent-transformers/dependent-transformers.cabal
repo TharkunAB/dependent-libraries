@@ -1,13 +1,13 @@
 cabal-version: 3.0
 name: dependent-transformers
-version: 0.2.3.1
+version: 0.3.0.0
 synopsis: Verified monad transformers with FunExt-free setoid laws for Dependent Haskell
 description:
-  Composable monad transformers ('IdentityT', 'ReaderT', 'StateT', 'ExceptT',
-  'WriterT') equipped with setoid-enriched monad laws, monad transformer laws
-  ('liftReturn', 'liftBind'), and effect-specific algebraic laws (Reader,
-  Put-Get State, Exception, and Writer laws) verified without function
-  extensionality.
+  Zero-cost newtype monad transformers ('IdentityT', 'ReaderT', 'StateT',
+  'ExceptT', 'WriterT') with split computational core classes
+  ('LawfulMonadCore', 'LawfulMonadTransCore', 'LawfulMonoidCore') and
+  setoid-enriched law subclasses ('LawfulMonad', 'LawfulMonadTrans',
+  'LawfulMonoid') verified without function extensionality.
 
 homepage: https://github.com/TharkunAB/dependent-libraries
 bug-reports: https://github.com/TharkunAB/dependent-libraries/issues

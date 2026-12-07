@@ -37,7 +37,7 @@ module Control.Monad.Chain.Dependent (
     bindExceptTDep,
 ) where
 
-import Control.Monad.Lawful.Dependent (LawfulMonad (..))
+import Control.Monad.Lawful.Dependent (LawfulMonadCore (..))
 import Control.Monad.Trans.Except.Dependent (ExceptT (..), runExceptT)
 import Data.Decision (Dec (..))
 import Data.Kind (Type)
@@ -174,7 +174,7 @@ bindSigmaEitherDep (Right (Pair x px)) k = k x px
 -- | Chain an 'ExceptT' computation whose continuation inspects the bound value as a retained @foreach@ variable.
 bindExceptTDep ::
     forall e m a b.
-    (LawfulMonad m) =>
+    (LawfulMonadCore m) =>
     ExceptT e m a ->
     (foreach (x :: a) -> ExceptT e m b) ->
     ExceptT e m b
@@ -187,3 +187,4 @@ bindExceptTDep (MkExceptT mx) k =
                 Right val -> runExceptT (k val)
             )
         )
+{-# INLINE bindExceptTDep #-}

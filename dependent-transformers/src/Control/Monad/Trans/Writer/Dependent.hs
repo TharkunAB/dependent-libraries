@@ -2,6 +2,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
+{-# LANGUAGE StandaloneKindSignatures #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 
@@ -15,14 +16,17 @@ module Control.Monad.Trans.Writer.Dependent (
     MemptyOp,
     MappendOp,
     IsMempty,
+    LawfulMonoidCore (..),
     LawfulMonoid (..),
 
     -- * WriterT type and equivalence
     WriterT (..),
     runWriterT,
     execWriterT,
-    UnWriterT,
+    WriterTSpec (..),
+    UnWriterTSpec,
     WriterTEq (..),
+    WriterTWitness (..),
     RunWriterStep,
     WriterStep,
     WriterLiftCont,
@@ -52,10 +56,14 @@ import Control.Monad.Lawful.Dependent (
     BindComp,
     BindOp,
     LawfulMonad (..),
+    LawfulMonadCore (..),
     LawfulMonadTrans (..),
+    LawfulMonadTransCore (..),
     LiftComp,
     LiftOp,
     MonadEq,
+    MonadSpec,
+    MonadWitness,
     PureFun,
     PureOp,
     mMap,
@@ -95,16 +103,18 @@ type family MappendOp (w :: Type) (x :: w) (y :: w) :: w
 type IsMempty :: forall (w :: Type) -> w %U -> Type
 type IsMempty w = \e -> e :~: MemptyOp w
 
--- | Verified monoid class providing runtime log operations and propositional monoid laws.
-class LawfulMonoid (w :: Type) where
+-- | Computational monoid operations without proof methods.
+class LawfulMonoidCore (w :: Type) where
     -- | Identity log value.
     wMempty :: w
 
-    -- | Retained witness connecting a runtime identity log value to 'MemptyOp'.
-    wMemptyW :: Sigma w (IsMempty w)
-
     -- | Associative log concatenation.
     wMappend :: w -> w -> w
+
+-- | Verified monoid class providing retained identity witness and propositional monoid laws.
+class (LawfulMonoidCore w) => LawfulMonoid (w :: Type) where
+    -- | Retained witness connecting a runtime identity log value to 'MemptyOp'.
+    wMemptyW :: Sigma w (IsMempty w)
 
     -- | Left identity law: @mempty <> x == x@.
     wIdL :: foreach (x :: w) -> MappendOp w (MemptyOp w) x :~: x
@@ -122,10 +132,14 @@ class LawfulMonoid (w :: Type) where
 type instance MemptyOp [a] = '[]
 type instance MappendOp [a] xs ys = xs ++ ys
 
-instance LawfulMonoid [a] where
+instance LawfulMonoidCore [a] where
     wMempty = []
-    wMemptyW = Pair [] Refl
+    {-# INLINE wMempty #-}
     wMappend = (++)
+    {-# INLINE wMappend #-}
+
+instance LawfulMonoid [a] where
+    wMemptyW = Pair [] Refl
     wIdL _ = Refl
     wIdR = appendNilR
     wAssoc = appendAssoc
@@ -133,10 +147,14 @@ instance LawfulMonoid [a] where
 type instance MemptyOp Nat = Zero
 type instance MappendOp Nat m n = plus m n
 
-instance LawfulMonoid Nat where
+instance LawfulMonoidCore Nat where
     wMempty = Zero
-    wMemptyW = Pair Zero Refl
+    {-# INLINE wMempty #-}
     wMappend = plus
+    {-# INLINE wMappend #-}
+
+instance LawfulMonoid Nat where
+    wMemptyW = Pair Zero Refl
     wIdL _ = Refl
     wIdR = plusZero
     wAssoc = plusAssoc
@@ -163,80 +181,100 @@ monad @m@. See @Note [WriterT accumulator invariant and listen/pass]@: writer
 computations are expected to depend on the incoming accumulator only by
 appending their local log on the right.
 -}
-data WriterT (w :: Type) (m :: Type -> Type) (a :: Type) = MkWriterT (w -> m (a, w))
+newtype WriterT (w :: Type) (m :: Type -> Type) (a :: Type) = MkWriterT (w -> m (a, w))
 
 -- | Run a 'WriterT' computation starting from 'wMempty', returning @(result, log)@.
-runWriterT :: forall w m a. (LawfulMonoid w) => WriterT w m a -> m (a, w)
+runWriterT :: forall w m a. (LawfulMonoidCore w) => WriterT w m a -> m (a, w)
 runWriterT (MkWriterT f) = f wMempty
+{-# INLINE runWriterT #-}
 
 -- | Run a 'WriterT' computation and keep only the accumulated log.
-execWriterT :: forall w m a. (LawfulMonoid w, LawfulMonad m) => WriterT w m a -> m w
+execWriterT :: forall w m a. (LawfulMonoidCore w, LawfulMonadCore m) => WriterT w m a -> m w
 execWriterT m = mMap snd (runWriterT m)
+{-# INLINE execWriterT #-}
 
--- | Type-level projection of the accumulator-passing function inside 'WriterT'.
-type family UnWriterT (x :: WriterT w m a) :: w %U -> m (a, w) where
-    UnWriterT (MkWriterT f) = f
+-- | Proof-only type-level specification carrier for 'WriterT'.
+type WriterTSpec :: Type -> (Type -> Type) -> Type -> Type
+data WriterTSpec w m a = MkWriterTSpec (w %U -> MonadSpec m (a, w))
+
+-- | Type-level projection of the accumulator-passing function inside 'WriterTSpec'.
+type UnWriterTSpec :: forall (w :: Type) (m :: Type -> Type) (a :: Type). WriterTSpec w m a -> w %U -> MonadSpec m (a, w)
+type family UnWriterTSpec x where
+    UnWriterTSpec (MkWriterTSpec f) = f
 
 -- | Type-level pair unpacking step for 'WriterT' bind.
-type family
-    RunWriterStep
-        (m :: Type -> Type)
-        (w :: Type)
-        (a :: Type)
-        (b :: Type)
-        (k :: a %U -> WriterT w m b)
-        (p :: (a, w)) ::
-        m (b, w)
-    where
-    RunWriterStep m w a b k '(aVal, acc) = UnWriterT (k aVal) acc
+type RunWriterStep ::
+    forall (m :: Type -> Type) (w :: Type) (a :: Type) (b :: Type) ->
+    (a %U -> WriterTSpec w m b) ->
+    (a, w) ->
+    MonadSpec m (b, w)
+type family RunWriterStep m w a b k p where
+    RunWriterStep m w a b k '(aVal, acc) = UnWriterTSpec (k aVal) acc
 
 -- | Type-level lambda wrapping 'RunWriterStep' for 'BindOp'.
 type WriterStep ::
     forall (w :: Type) (m :: Type -> Type) (a :: Type) (b :: Type).
-    (a %U -> WriterT w m b) -> (a, w) %U -> m (b, w)
+    (a %U -> WriterTSpec w m b) -> (a, w) %U -> MonadSpec m (b, w)
 type WriterStep @w @m @a @b k = \p -> RunWriterStep m w a b k p
 
 -- | Type-level lift continuation pairing each result with the current accumulator @acc@.
-type WriterLiftCont :: forall (w :: Type) (m :: Type -> Type) (a :: Type). w -> a %U -> m (a, w)
+type WriterLiftCont :: forall (w :: Type) (m :: Type -> Type) (a :: Type). w -> a %U -> MonadSpec m (a, w)
 type WriterLiftCont @w @m @a acc = \x -> PureOp m (a, w) '(x, acc)
 
--- | Pointwise setoid equivalence on 'WriterT' computations (no FunExt axiom).
-data WriterTEq (w :: Type) (m :: Type -> Type) (a :: Type) (x :: WriterT w m a) (y :: WriterT w m a) where
+-- | Pointwise setoid equivalence on 'WriterT' specifications (no FunExt axiom).
+type WriterTEq :: forall (w :: Type) (m :: Type -> Type) (a :: Type) -> WriterTSpec w m a -> WriterTSpec w m a -> Type
+data WriterTEq w m a x y where
     MkWriterTEq ::
-        forall {w} {m :: Type -> Type} {a} {x :: WriterT w m a} {y :: WriterT w m a}.
-        (foreach (acc :: w) -> MonadEq m (a, w) (UnWriterT x acc) (UnWriterT y acc)) ->
+        forall {w} {m :: Type -> Type} {a} {x :: WriterTSpec w m a} {y :: WriterTSpec w m a}.
+        (foreach (acc :: w) -> MonadEq m (a, w) (UnWriterTSpec x acc) (UnWriterTSpec y acc)) ->
         WriterTEq w m a x y
 
+-- | Proof witness for a 'WriterT' specification.
+type WriterTWitness :: forall (w :: Type) (m :: Type -> Type) (a :: Type) -> WriterTSpec w m a -> Type
+data WriterTWitness w m a mx where
+    WriterTW ::
+        forall {w} {m :: Type -> Type} {a} (f :: w %U -> MonadSpec m (a, w)).
+        (foreach (acc :: w) -> MonadWitness m (a, w) (f acc)) ->
+        WriterTWitness w m a (MkWriterTSpec f)
+
+type instance MonadSpec (WriterT w m) a = WriterTSpec w m a
+type instance MonadWitness (WriterT w m) a mx = WriterTWitness w m a mx
 type instance MonadEq (WriterT w m) a x y = WriterTEq w m a x y
-type instance PureOp (WriterT w m) a x = MkWriterT (\acc -> PureOp m (a, w) '(x, acc))
+type instance PureOp (WriterT w m) a x = MkWriterTSpec (\acc -> PureOp m (a, w) '(x, acc))
 type instance
     BindOp (WriterT w m) a b mx k =
-        MkWriterT (\acc -> BindOp m (a, w) (b, w) (UnWriterT mx acc) (WriterStep @w @m @a @b k))
+        MkWriterTSpec (\acc -> BindOp m (a, w) (b, w) (UnWriterTSpec mx acc) (WriterStep @w @m @a @b k))
 type instance
     LiftOp (WriterT w) m a mx =
-        MkWriterT (\acc -> BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc))
+        MkWriterTSpec (\acc -> BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc))
 
-instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
+instance (LawfulMonadCore m) => LawfulMonadCore (WriterT w m) where
     mPure x = MkWriterT (\acc -> mPure (x, acc))
+    {-# INLINE mPure #-}
     mBind (MkWriterT f) k =
         MkWriterT (\acc -> mBind (f acc) (\(x, acc') -> case k x of MkWriterT g -> g acc'))
-    mRefl x = MkWriterTEq (\acc -> mRefl (type (UnWriterT x acc)))
+    {-# INLINE mBind #-}
+
+instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
+    mPureW x = WriterTW (\acc -> mPureW @m (x, acc))
+    mRefl x = MkWriterTEq (\acc -> mRefl (type (UnWriterTSpec x acc)))
     mSym x y (MkWriterTEq eq) =
-        MkWriterTEq (\acc -> mSym (type (UnWriterT x acc)) (type (UnWriterT y acc)) (eq acc))
+        MkWriterTEq (\acc -> mSym (type (UnWriterTSpec x acc)) (type (UnWriterTSpec y acc)) (eq acc))
     mTrans x y z (MkWriterTEq eq1) (MkWriterTEq eq2) =
         MkWriterTEq
-            (\acc -> mTrans (type (UnWriterT x acc)) (type (UnWriterT y acc)) (type (UnWriterT z acc)) (eq1 acc) (eq2 acc))
+            (\acc -> mTrans (type (UnWriterTSpec x acc)) (type (UnWriterTSpec y acc)) (type (UnWriterTSpec z acc)) (eq1 acc) (eq2 acc))
     mBindCongL @a @b mx my k (MkWriterTEq eq) =
         MkWriterTEq
-            (\acc -> mBindCongL (type (UnWriterT mx acc)) (type (UnWriterT my acc)) (type (WriterStep @w @m @a @b k)) (eq acc))
-    mBindCong @a @b my f g (MkWriterT fn) (MkWriterTEq eq) fg =
+            (\acc -> mBindCongL (type (UnWriterTSpec mx acc)) (type (UnWriterTSpec my acc)) (type (WriterStep @w @m @a @b k)) (eq acc))
+    mBindCong @a @b _ my f g (WriterTW @fn w) (MkWriterTEq eq) fg =
         MkWriterTEq
             ( \acc ->
                 mBindCong
-                    (type (UnWriterT my acc))
+                    (type (fn acc))
+                    (type (UnWriterTSpec my acc))
                     (type (WriterStep @w @m @a @b f))
                     (type (WriterStep @w @m @a @b g))
-                    (fn acc)
+                    (w acc)
                     (eq acc)
                     ( \(x, acc') -> case fg x of
                         MkWriterTEq eqK -> eqK acc'
@@ -244,7 +282,7 @@ instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
             )
     mLeftId @a @b x k =
         MkWriterTEq (\acc -> mLeftId (type '(x, acc)) (type (WriterStep @w @m @a @b k)))
-    mRightId @a (MkWriterT fn) =
+    mRightId @a _ (WriterTW @fn w) =
         MkWriterTEq
             ( \acc ->
                 mTrans
@@ -253,47 +291,52 @@ instance (LawfulMonad m) => LawfulMonad (WriterT w m) where
                     (type (fn acc))
                     ( mBindCong
                         (type (fn acc))
+                        (type (fn acc))
                         (type (WriterStep @w @m @a @a (PureFun (WriterT w m) a)))
                         (type (PureFun m (a, w)))
-                        (fn acc)
+                        (w acc)
                         (mRefl (type (fn acc)))
                         (\(x, acc') -> mRefl (type (PureOp m (a, w) '(x, acc'))))
                     )
-                    (mRightId @m @(a, w) (fn acc))
+                    (mRightId @m @(a, w) (type (fn acc)) (w acc))
             )
-    mAssoc @a @b @c f g (MkWriterT fn) =
+    mAssoc @a @b @c f g _ (WriterTW @fn w) =
         MkWriterTEq
             ( \acc ->
                 mTrans
                     (type (BindOp m (b, w) (c, w) (BindOp m (a, w) (b, w) (fn acc) (WriterStep @w @m @a @b f)) (WriterStep @w @m @b @c g)))
                     (type (BindOp m (a, w) (c, w) (fn acc) (BindComp @m @(a, w) @(b, w) @(c, w) (WriterStep @w @m @a @b f) (WriterStep @w @m @b @c g))))
                     (type (BindOp m (a, w) (c, w) (fn acc) (WriterStep @w @m @a @c (BindComp @(WriterT w m) @a @b @c f g))))
-                    (mAssoc (type (WriterStep @w @m @a @b f)) (type (WriterStep @w @m @b @c g)) (fn acc))
+                    (mAssoc (type (WriterStep @w @m @a @b f)) (type (WriterStep @w @m @b @c g)) (type (fn acc)) (w acc))
                     ( mBindCong
+                        (type (fn acc))
                         (type (fn acc))
                         (type (BindComp @m @(a, w) @(b, w) @(c, w) (WriterStep @w @m @a @b f) (WriterStep @w @m @b @c g)))
                         (type (WriterStep @w @m @a @c (BindComp @(WriterT w m) @a @b @c f g)))
-                        (fn acc)
+                        (w acc)
                         (mRefl (type (fn acc)))
                         ( \(x, acc') ->
                             mRefl
-                                (type (BindOp m (b, w) (c, w) (UnWriterT (f x) acc') (WriterStep @w @m @b @c g)))
+                                (type (BindOp m (b, w) (c, w) (UnWriterTSpec (f x) acc') (WriterStep @w @m @b @c g)))
                         )
                     )
             )
 
-instance LawfulMonadTrans (WriterT w) where
+instance LawfulMonadTransCore (WriterT w) where
     tLift mx = MkWriterT (\acc -> mBind mx (\x -> mPure (x, acc)))
+    {-# INLINE tLift #-}
+
+instance LawfulMonadTrans (WriterT w) where
     liftReturn @m @a x =
         MkWriterTEq (\acc -> mLeftId x (type (WriterLiftCont @w @m @a acc)))
-    liftBind @m @a @b k mx =
+    liftBind @m @a @b k mx w =
         MkWriterTEq
             ( \acc ->
                 mTrans
                     (type (BindOp m b (b, w) (BindOp m a b mx k) (WriterLiftCont @w @m @b acc)))
                     (type (BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc))))
                     (type (BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
-                    (mAssoc k (type (WriterLiftCont @w @m @b acc)) mx)
+                    (mAssoc k (type (WriterLiftCont @w @m @b acc)) (type mx) w)
                     ( mSym
                         (type (BindOp m (a, w) (b, w) (BindOp m a (a, w) mx (WriterLiftCont @w @m @a acc)) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
                         (type (BindOp m a (b, w) mx (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc))))
@@ -304,14 +347,16 @@ instance LawfulMonadTrans (WriterT w) where
                             ( mAssoc
                                 (type (WriterLiftCont @w @m @a acc))
                                 (type (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k)))
-                                mx
+                                (type mx)
+                                w
                             )
                             ( mBindCong
-                                mx
+                                (type mx)
+                                (type mx)
                                 (type (BindComp @m @a @(a, w) @(b, w) (WriterLiftCont @w @m @a acc) (WriterStep @w @m @a @b (LiftComp @(WriterT w) @m @a @b k))))
                                 (type (BindComp @m @a @b @(b, w) k (WriterLiftCont @w @m @b acc)))
-                                mx
-                                (mRefl mx)
+                                w
+                                (mRefl (type mx))
                                 ( \x ->
                                     mLeftId
                                         (type '(x, acc))
@@ -323,32 +368,35 @@ instance LawfulMonadTrans (WriterT w) where
             )
 
 -- | Append log entry @w1@ onto the accumulated writer log.
-tell :: forall w m. (LawfulMonoid w, LawfulMonad m) => w -> WriterT w m ()
+tell :: forall w m. (LawfulMonoidCore w, LawfulMonadCore m) => w -> WriterT w m ()
 tell w1 = MkWriterT (\acc -> mPure ((), wMappend acc w1))
+{-# INLINE tell #-}
 
 {- | Run a 'WriterT' computation from 'wMempty' to isolate its local log, return
 @(result, localLog)@, and append @localLog@ onto the incoming accumulator.
 Requires the computation to satisfy the writer accumulator invariant (as built
 from 'mPure', 'mBind', 'tLift', 'tell', 'listen', and 'pass').
 -}
-listen :: forall w m a. (LawfulMonoid w, LawfulMonad m) => WriterT w m a -> WriterT w m (a, w)
+listen :: forall w m a. (LawfulMonoidCore w, LawfulMonadCore m) => WriterT w m a -> WriterT w m (a, w)
 listen (MkWriterT f) =
     MkWriterT (\acc -> mBind (f wMempty) (\(x, wLog) -> mPure ((x, wLog), wMappend acc wLog)))
+{-# INLINE listen #-}
 
 {- | Run a 'WriterT' computation from 'wMempty' to produce @(result, f)@ and a
 local log @wLog@, then append @f wLog@ onto the incoming accumulator.
 Requires the computation to satisfy the writer accumulator invariant.
 -}
-pass :: forall w m a. (LawfulMonoid w, LawfulMonad m) => WriterT w m (a, w -> w) -> WriterT w m a
+pass :: forall w m a. (LawfulMonoidCore w, LawfulMonadCore m) => WriterT w m (a, w -> w) -> WriterT w m a
 pass (MkWriterT f) =
     MkWriterT (\acc -> mBind (f wMempty) (\((x, g), wLog) -> mPure (x, wMappend acc (g wLog))))
+{-# INLINE pass #-}
 
 -- | Type-level bridge for 'tell'.
-type TellOp :: forall (w :: Type) (m :: Type -> Type). w -> WriterT w m ()
-type TellOp @w @m w1 = MkWriterT (\acc -> PureOp m ((), w) '( '(), MappendOp w acc w1))
+type TellOp :: forall (w :: Type) (m :: Type -> Type). w -> WriterTSpec w m ()
+type TellOp @w @m w1 = MkWriterTSpec (\acc -> PureOp m ((), w) '( '(), MappendOp w acc w1))
 
 -- | Constant continuation ignoring @()@ for sequencing after 'tell'.
-type TellSeq :: forall (w :: Type) (m :: Type -> Type) (a :: Type). WriterT w m a -> () %U -> WriterT w m a
+type TellSeq :: forall (w :: Type) (m :: Type -> Type) (a :: Type). WriterTSpec w m a -> () %U -> WriterTSpec w m a
 type TellSeq @w @m @a mx = \_ -> mx
 
 -- | Type-level pair combiner for 'listen'.
@@ -356,13 +404,13 @@ type family ListenAccPair (w :: Type) (a :: Type) (acc :: w) (p :: (a, w)) :: ((
     ListenAccPair w a acc '(x, wLog) = '( '(x, wLog), MappendOp w acc wLog)
 
 -- | Type-level continuation for 'listen'.
-type ListenAccCont :: forall (w :: Type) (m :: Type -> Type) (a :: Type). w -> (a, w) %U -> m ((a, w), w)
+type ListenAccCont :: forall (w :: Type) (m :: Type -> Type) (a :: Type). w -> (a, w) %U -> MonadSpec m ((a, w), w)
 type ListenAccCont @w @m @a acc = \p -> PureOp m ((a, w), w) (ListenAccPair w a acc p)
 
 -- | Type-level bridge for 'listen'.
-type ListenOp :: forall (w :: Type) (m :: Type -> Type) (a :: Type). WriterT w m a -> WriterT w m (a, w)
+type ListenOp :: forall (w :: Type) (m :: Type -> Type) (a :: Type). WriterTSpec w m a -> WriterTSpec w m (a, w)
 type ListenOp @w @m @a mx =
-    MkWriterT (\acc -> BindOp m (a, w) ((a, w), w) (UnWriterT mx (MemptyOp w)) (ListenAccCont @w @m @a acc))
+    MkWriterTSpec (\acc -> BindOp m (a, w) ((a, w), w) (UnWriterTSpec mx (MemptyOp w)) (ListenAccCont @w @m @a acc))
 
 -- | Type-level pair transformer for 'pass'.
 type family PassAccPair (w :: Type) (a :: Type) (acc :: w) (p :: ((a, w %U -> w), w)) :: (a, w) where
@@ -371,15 +419,15 @@ type family PassAccPair (w :: Type) (a :: Type) (acc :: w) (p :: ((a, w %U -> w)
 -- | Type-level continuation for 'pass'.
 type PassAccCont ::
     forall (w :: Type) (m :: Type -> Type) (a :: Type).
-    w -> ((a, w %U -> w), w) %U -> m (a, w)
+    w -> ((a, w %U -> w), w) %U -> MonadSpec m (a, w)
 type PassAccCont @w @m @a acc = \p -> PureOp m (a, w) (PassAccPair w a acc p)
 
 -- | Type-level bridge for 'pass'.
 type PassOp ::
     forall (w :: Type) (m :: Type -> Type) (a :: Type).
-    WriterT w m (a, w %U -> w) -> WriterT w m a
+    WriterTSpec w m (a, w %U -> w) -> WriterTSpec w m a
 type PassOp @w @m @a mx =
-    MkWriterT (\acc -> BindOp m ((a, w %U -> w), w) (a, w) (UnWriterT mx (MemptyOp w)) (PassAccCont @w @m @a acc))
+    MkWriterTSpec (\acc -> BindOp m ((a, w %U -> w), w) (a, w) (UnWriterTSpec mx (MemptyOp w)) (PassAccCont @w @m @a acc))
 
 -- | Writer law: @tell mempty == pure ()@.
 tellMempty ::
