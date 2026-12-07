@@ -99,10 +99,10 @@ plusZeroSucc = plusZero . Succ
 | `Data.Deque.Dependent` | Length-indexed purely functional Okasaki banker's double-ended queues (`Deque n a`, `SomeDeque`) with symmetric non-empty front/rear ends, O(1) worst-case `headD`/`lastD`/`consD`, O(1) amortized `snocD`/`unconsD`/`unsnocD`, O(1)-swap `reverseD`, `mapD`, and `Vec`/list conversions |
 | `Data.Sequence.Dependent` | Size-indexed 2-3 finger trees (`Seq`, `FingerTree`) with O(1) amortized `consSeq`/`snocSeq`/`viewLSeq`/`viewRSeq`, O(log(min(m, n))) `appendSeq`, `reverseSeq`, `splitAtSeqNat`/`takeSeq`/`dropSeq`, total non-empty `headSeq`/`lastSeq`, and O(log n) total bounds-checked `indexSeq` |
 | `Data.Graph.Dependent` | Vertex-count-indexed finite directed graphs (`Graph n = Vec [Fin n] n`), certified edge (`Edge`) and directed path (`Path`) witnesses, constructive shortest-path BFS (`findPathGraph`), reachability (`reachableGraph`), graph reversal (`reverseGraph`), Kahn topological sort with certified DAG witnesses (`topSortGraph`, `TopOrder`, `topSortGraphCertified`, `topOrderNoCycle`, `hasCycleGraph`, `isValidTopOrder`), Kosaraju strongly connected components with verified condensation DAGs (`sccGraph`, `SccCondensation`, `sccCondensationGraph`), edge-labeled graphs with proof-producing BFS (`LabeledGraph`, `LabeledPath`, `findLabeledPath`, `foldLabeledPath`), and weighted graphs with constructive Dijkstra shortest paths (`WeightedGraph`, `WeightedPath`, `dijkstraGraph`) |
-| `Data.Map.Dependent` | Intrinsically ordered finite maps (`Map`) backed by `BST` |
+| `Data.Map.Dependent` | Intrinsically ordered finite maps (`Map`) backed by balanced `AVLMap` |
 | `Data.Set.Dependent` | Intrinsically ordered finite sets (`Set`) backed by unit-valued `Map` |
 | `Data.Tree.Dependent` | Certified rose trees (`Tree`), `AllTree`/`AnyTree` predicates and decision procedures, and verified size and functor laws |
-| `Data.Trie.Dependent` | Comparator-driven prefix tries (`Trie k v`) with prefix subtrie queries (`subTrie`, `keysWithPrefixTrie`), compaction (`pruneTrie`), ascending traversal (`toAscListTrie`), and verified lookup/insert/delete/map laws (`lookupTrieEmpty`, `lookupTrieInsertSame`, `lookupTrieDeleteSame`, `lookupTrieMap`) |
+| `Data.Trie.Dependent` | Comparator-driven prefix tries (`Trie k v`) with height-balanced AVL child maps, prefix subtrie queries (`subTrie`, `keysWithPrefixTrie`), compaction (`pruneTrie`), ascending traversal (`toAscListTrie`), and verified lookup/insert/delete/map laws (`lookupTrieEmpty`, `lookupTrieInsertSame`, `lookupTrieDeleteSame`, `lookupTrieMap`) |
 
 ### `dependent-linear`
 
@@ -134,8 +134,8 @@ plusZeroSucc = plusZero . Succ
 | Module | Contents |
 | --- | --- |
 | `Control.Monad.Chain.Dependent` | Retained-argument-friendly chaining combinators for `Maybe` (`bindMaybeDep`, `(>>=?)`, `bindMaybeDep2`, `withMaybeDep`, `guardMaybe`, `decToMaybe`, `bindDecMaybe`), `Either` (`bindEitherDep`, `(>>=!)`, `bindEitherDep2`, `withEitherDep`, `noteMaybe`, `mapErrorEither`, `guardEither`, `decToEither`, `bindDecEither`), `Sigma` (`withSigmaMaybeDep`, `bindSigmaMaybeDep`, `bindSigmaEitherDep`), and `ExceptT` (`bindExceptTDep`) |
-| `Control.Monad.Lawful.Dependent` | FunExt-free setoid monad (`LawfulMonad`) and transformer (`LawfulMonadTrans`) classes with erased `mLeftId`, `liftReturn`, and `mBindCongL`, type-level bridges (`MonadEq`, `PureOp`, `BindOp`, `LiftOp`), and verified base instances (`Identity`, `Maybe`, `Either`) |
-| `Control.Monad.Trans.Identity.Dependent` | Verified `IdentityT` transformer with `LawfulMonad` and `LawfulMonadTrans` (`liftReturn`, `liftBind`) instances |
+| `Control.Monad.Lawful.Dependent` | Split computational core classes (`LawfulMonadCore`, `LawfulMonadTransCore`, `LawfulMonoidCore`) and FunExt-free setoid law subclasses (`LawfulMonad`, `LawfulMonadTrans`, `LawfulMonoid`) with injective proof carriers (`MonadSpec`, `MonadWitness`, `MonadEq`, `PureOp`, `BindOp`, `LiftOp`) and zero-cost `newtype Identity`, `Maybe`, and `Either` instances |
+| `Control.Monad.Trans.Identity.Dependent` | Zero-cost `newtype IdentityT` transformer with `LawfulMonadCore`/`LawfulMonad` and `LawfulMonadTransCore`/`LawfulMonadTrans` instances |
 | `Control.Monad.Trans.Reader.Dependent` | Verified `ReaderT` transformer with pointwise `ReaderTEq`, `ask`/`asks`/`local`, lifting laws, and Reader algebraic laws (`localId`, `localComp`, `askLocal`, `askBindDrop`) |
 | `Control.Monad.Trans.State.Dependent` | Verified `StateT` transformer with pointwise `StateTEq`, `get`/`put`/`gets`/`modify`/`evalStateT`/`execStateT`, lifting laws, and all four Put-Get laws (`putPut`, `putGet`, `getPut`, `getGet`) |
 | `Control.Monad.Trans.Except.Dependent` | Verified `ExceptT` transformer with `ExceptTEq`, `throwE`/`catchE`, structured-error combinators (`withExceptT`, `noteExceptT`, `hoistEither`, `decExceptT`, `guardExceptT`, `exceptT`), lifting laws, exception algebraic laws (`throwBind`, `catchPure`, `catchThrow`, `catchAssoc`), and structured-error functor/lifting laws (`withExceptPure`, `withExceptThrow`, `withExceptId`, `withExceptComp`, `noteExceptNothing`, `noteExceptJust`, `hoistEitherLeft`, `hoistEitherRight`) |
@@ -145,10 +145,10 @@ plusZeroSucc = plusZero . Succ
 
 | Module | Contents |
 | --- | --- |
-| `Control.Monad.Reader.Class.Dependent` | `LawfulMonadReader` (`mAsk`, `mAsks`, `mLocal`) with verified laws (`mrLocalId`, `mrLocalComp`, `mrAskLocal`, `mrAskBindDrop`) and lifting instances across `ReaderT`, `IdentityT`, `StateT`, `ExceptT`, and `WriterT` |
-| `Control.Monad.State.Class.Dependent` | `LawfulMonadState` (`mGet`, `mPut`, `mGets`, `mModify`) with verified Put-Get laws (`msPutPut`, `msPutGet`, `msGetPut`, `msGetGet`) and lifting instances across `StateT`, `IdentityT`, `ReaderT`, `ExceptT`, and `WriterT` |
-| `Control.Monad.Error.Class.Dependent` | `LawfulMonadError` (`mThrowError`, `mCatchError`) with verified exception laws (`meThrowBind`, `meCatchPure`, `meCatchThrow`, `meCatchAssoc`) and lifting instances across `Either`, `ExceptT`, `IdentityT`, `ReaderT`, `StateT`, and `WriterT` |
-| `Control.Monad.Writer.Class.Dependent` | `LawfulMonadWriter` (`mWriter`, `mTell`, `mListen`, `mPass`) with verified Writer laws (`mwTellMempty`, `mwTellAppend`, `mwListenPure`, `mwListenTell`, `mwPassPureId`) and lifting instances across `WriterT`, `IdentityT`, `ReaderT`, `StateT`, and `ExceptT` |
+| `Control.Monad.Reader.Class.Dependent` | Split `LawfulMonadReaderCore` (`mAsk`, `mAsks`, `mLocal`) and `LawfulMonadReader` (`mrLocalId`, `mrLocalComp`, `mrAskLocal`, `mrAskBindDrop`) with lifting instances across `ReaderT`, `IdentityT`, `StateT`, `ExceptT`, and `WriterT` |
+| `Control.Monad.State.Class.Dependent` | Split `LawfulMonadStateCore` (`mGet`, `mPut`, `mGets`, `mModify`) and `LawfulMonadState` (`msPutPut`, `msPutGet`, `msGetPut`, `msGetGet`) with lifting instances across `StateT`, `IdentityT`, `ReaderT`, `ExceptT`, and `WriterT` |
+| `Control.Monad.Error.Class.Dependent` | Split `LawfulMonadErrorCore` (`mThrowError`, `mCatchError`) and `LawfulMonadError` (`meThrowBind`, `meCatchPure`, `meCatchThrow`, `meCatchAssoc`) with lifting instances across `Either`, `ExceptT`, `IdentityT`, `ReaderT`, `StateT`, and `WriterT` |
+| `Control.Monad.Writer.Class.Dependent` | Split `LawfulMonadWriterCore` (`mWriter`, `mTell`, `mListen`, `mPass`) and `LawfulMonadWriter` (`mwTellMempty`, `mwTellAppend`, `mwListenPure`, `mwListenTell`, `mwPassPureId`) with lifting instances across `WriterT`, `IdentityT`, `ReaderT`, `StateT`, and `ExceptT` |
 
 ### `dependent-stm`
 
