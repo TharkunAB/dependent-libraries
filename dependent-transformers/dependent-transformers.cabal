@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-transformers
-version: 0.3.0.0
+version: 0.3.0.1
 synopsis: Verified monad transformers with FunExt-free setoid laws for Dependent Haskell
 description:
   Zero-cost newtype monad transformers ('IdentityT', 'ReaderT', 'StateT',

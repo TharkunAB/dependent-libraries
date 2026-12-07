@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-containers
-version: 0.5.0.0
+version: 0.5.0.1
 synopsis: Verified sorted lists, search trees, maps, sets, and rose trees for Dependent Haskell
 description:
   Intrinsically verified containers built on @dependent-base@ and
