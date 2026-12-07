@@ -1,5 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE ListTuplePuns #-}
 {-# LANGUAGE TypeFamilies #-}
 
@@ -35,15 +36,14 @@ module Control.Concurrent.STM.TBQueue.Dependent (
     flushDTBQueue,
 ) where
 
-import Data.Decision (Dec (..))
 import Data.Kind (Type)
 import Data.List.Dependent (reverseShunt, (++))
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..), plus (..))
 import Data.Nat.Dependent.Properties (plusSucc, plusZero)
-import Data.Nat.Order.Dependent (decLT, ltToLe)
+import Data.Nat.Order.Dependent (ltToLe)
 import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
-import Data.Vec.Dependent (Vec (..), reverseVec, toListVec)
+import Data.Vec.Dependent (Vec (..), lastVec, reverseVec, toListVec)
 import GHC.Conc.Sync (
     STM,
     TVar,
@@ -65,11 +65,16 @@ and a bound proof @LE sz cap@.
 Placing @backLen@ on the left of @plus@ eliminates arithmetic equality transport
 on enqueue: @plus (Succ backLen) frontLen@ reduces definitionally to @Succ sz@,
 so 'tryEnqueueBounded' needs zero equality-proof traversal. At runtime, the
-capacity guard @decLT sz cap@ compares the unary Peano naturals @sz@ and @cap@
-in @O(min sz cap)@ time to produce the updated bound witness @LE (Succ sz) cap@.
+capacity guard @leNatBool (Succ sz) cap@ checks the bound without heap
+allocation, and 'leFromTrue' produces the @LE (Succ sz) cap@ witness on demand.
 Dequeue from a non-empty @front@ uses 'plusSucc' on @backLen@; dequeue from an
-empty @front@ reverses @back@ into @front@ using 'reverseVec' and sets
+empty @front@ reverses @back@ into @front@ using O(n) 'reverseVec' and sets
 @back = VNil@, where @plus Zero restLen@ reduces definitionally to @restLen@.
+STM dequeue operations ('readDTBQueue', 'tryReadDTBQueue') pass the retained
+capacity @cap@ to 'tryDequeueBoundedWithCap' so the updated @LE@ bound is built
+directly via 'leNatBool'/'leFromTrue' instead of nesting 'ltToLe' thunks.
+'peekBoundedQueue' reads the head of @front@ in O(1) or the last element of
+@back@ via 'lastVec' without reversing or rotating the queue.
 -}
 
 -- | Pure two-list FIFO queue with statically bounded size @0 <= sz <= cap@.
@@ -89,6 +94,16 @@ data BoundedQueue (cap :: Nat) (a :: Type) where
 emptyBoundedQueue :: forall (cap :: Nat) a. BoundedQueue cap a
 emptyBoundedQueue = MkBoundedQueue Zero Zero Zero LEZero VNil VNil
 
+leNatBool :: Nat -> Nat -> Bool
+leNatBool Zero _ = True
+leNatBool (Succ _) Zero = False
+leNatBool (Succ m) (Succ n) = leNatBool m n
+
+leFromTrue :: foreach (m :: Nat) -> foreach (n :: Nat) -> leNatBool m n :~: True -> LE m n
+leFromTrue Zero _ Refl = LEZero
+leFromTrue (Succ _) Zero eq = case eq of {}
+leFromTrue (Succ m) (Succ n) eq = LESucc (leFromTrue m n eq)
+
 -- | Enqueue one element when @sz < cap@, or return 'Nothing' when full.
 tryEnqueueBounded ::
     forall a.
@@ -97,10 +112,18 @@ tryEnqueueBounded ::
     a ->
     Maybe (BoundedQueue cap a)
 tryEnqueueBounded cap (MkBoundedQueue frontLen backLen sz _ front back) x =
-    case decLT sz cap of
-        No _ -> Nothing
-        Yes lt ->
-            Just (MkBoundedQueue frontLen (Succ backLen) (Succ sz) lt front (VCons x back))
+    case leNatBool (Succ sz) cap of
+        False -> Nothing
+        True ->
+            Just
+                ( MkBoundedQueue
+                    frontLen
+                    (Succ backLen)
+                    (Succ sz)
+                    (leFromTrue (Succ sz) cap Refl)
+                    front
+                    (VCons x back)
+                )
 
 -- | Dequeue the oldest element in FIFO order, or return 'Nothing' when empty.
 tryDequeueBounded ::
@@ -129,10 +152,12 @@ tryDequeueBounded (MkBoundedQueue frontLen backLen sz leSzCap front back) =
 
 -- | Inspect the oldest element without removing it.
 peekBoundedQueue :: forall {cap :: Nat} a. BoundedQueue cap a -> Maybe a
-peekBoundedQueue q =
-    case tryDequeueBounded q of
-        Nothing -> Nothing
-        Just (x, _) -> Just x
+peekBoundedQueue (MkBoundedQueue _ _ _ _ front back) =
+    case front of
+        VCons x _ -> Just x
+        VNil -> case back of
+            VNil -> Nothing
+            VCons x xs -> Just (lastVec (VCons x xs))
 
 -- | Export all queued elements in FIFO order from oldest to newest.
 toListBoundedQueue :: forall {cap :: Nat} a. BoundedQueue cap a -> [a]
@@ -181,19 +206,48 @@ tryWriteDTBQueue (MkDTBQueue cap _ tv) x =
             Nothing -> pure False
             Just q' -> writeTVar tv q' >>= (\_ -> pure True)
 
+tryDequeueBoundedWithCap ::
+    forall a.
+    foreach (cap :: Nat) ->
+    BoundedQueue cap a ->
+    Maybe (a, BoundedQueue cap a)
+tryDequeueBoundedWithCap cap (MkBoundedQueue frontLen backLen sz leSzCap front back) =
+    case front of
+        VCons x rest ->
+            case frontLen of
+                Succ restLen ->
+                    case plusSucc backLen restLen of
+                        Refl ->
+                            case sz of
+                                Succ sz' ->
+                                    case leNatBool sz' cap of
+                                        True -> Just (x, MkBoundedQueue restLen backLen sz' (leFromTrue sz' cap Refl) rest back)
+                                        False -> Just (x, MkBoundedQueue restLen backLen sz' (ltToLe leSzCap) rest back)
+        VNil ->
+            case plusZero backLen of
+                Refl ->
+                    case reverseVec back of
+                        VNil -> Nothing
+                        VCons x rest ->
+                            case backLen of
+                                Succ restLen ->
+                                    case leNatBool restLen cap of
+                                        True -> Just (x, MkBoundedQueue restLen Zero restLen (leFromTrue restLen cap Refl) rest VNil)
+                                        False -> Just (x, MkBoundedQueue restLen Zero restLen (ltToLe leSzCap) rest VNil)
+
 -- | Read and remove the oldest element, blocking via 'retry' while empty.
 readDTBQueue :: forall {cap :: Nat} a. DTBQueue cap a -> STM a
-readDTBQueue (MkDTBQueue _ _ tv) =
+readDTBQueue (MkDTBQueue cap _ tv) =
     readTVar tv >>= \q ->
-        case tryDequeueBounded q of
+        case tryDequeueBoundedWithCap cap q of
             Nothing -> retry
             Just (x, q') -> writeTVar tv q' >>= (\_ -> pure x)
 
 -- | Non-blocking read returning 'Nothing' when the queue is empty.
 tryReadDTBQueue :: forall {cap :: Nat} a. DTBQueue cap a -> STM (Maybe a)
-tryReadDTBQueue (MkDTBQueue _ _ tv) =
+tryReadDTBQueue (MkDTBQueue cap _ tv) =
     readTVar tv >>= \q ->
-        case tryDequeueBounded q of
+        case tryDequeueBoundedWithCap cap q of
             Nothing -> pure Nothing
             Just (x, q') -> writeTVar tv q' >>= (\_ -> pure (Just x))
 
@@ -226,9 +280,7 @@ isEmptyDTBQueue (MkDTBQueue _ _ tv) =
 isFullDTBQueue :: forall {cap :: Nat} a. DTBQueue cap a -> STM Bool
 isFullDTBQueue (MkDTBQueue cap _ tv) =
     readTVar tv >>= \(MkBoundedQueue _ _ sz _ _ _) ->
-        case decLT sz cap of
-            No _ -> pure True
-            Yes _ -> pure False
+        pure (case leNatBool (Succ sz) cap of True -> False; False -> True)
 
 -- | Drain all currently queued elements in FIFO order without blocking.
 flushDTBQueue :: forall {cap :: Nat} a. DTBQueue cap a -> STM [a]

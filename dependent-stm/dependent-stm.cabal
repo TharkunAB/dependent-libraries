@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-stm
-version: 0.2.1.0
+version: 0.2.1.1
 synopsis: Invariant-preserving Software Transactional Memory primitives for Dependent Haskell
 description:
   Zero-extra-dependency Software Transactional Memory (STM) primitives built

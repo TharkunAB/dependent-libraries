@@ -5,6 +5,12 @@
 
 module Main (main) where
 
+import Control.Concurrent.STM.TBQueue.Dependent (
+    emptyBoundedQueue,
+    peekBoundedQueue,
+    tryDequeueBounded,
+    tryEnqueueBounded,
+ )
 import Control.Concurrent (forkIO)
 import Control.Concurrent.STM.Dependent (
     DTBQueue,
@@ -163,9 +169,23 @@ main = do
     assertBool "DTBQueue isFull" qFull
     assertBool "DTBQueue length == 3" (qLen == three)
     frontPeek <- atomically (peekDTBQueue q)
-    assertBool "DTBQueue peek oldest" (frontPeek == 10)
+    assertBool "DTBQueue peek oldest (back-only)" (frontPeek == 10)
+    firstRead <- atomically (readDTBQueue q)
+    assertBool "DTBQueue read oldest after peek" (firstRead == 10)
+    secondPeek <- atomically (peekDTBQueue q)
+    assertBool "DTBQueue peek oldest (front-non-empty)" (secondPeek == 20)
     drained <- atomically (flushDTBQueue q)
-    assertBool "DTBQueue flush FIFO order" (drained == [10, 20, 30])
+    assertBool "DTBQueue flush FIFO order" (drained == [20, 30])
+    assertBool "peekBoundedQueue empty" (peekBoundedQueue (emptyBoundedQueue @(Succ Zero) @Int) == Nothing)
+    case tryEnqueueBounded three (emptyBoundedQueue @three @Int) 100 of
+        Just bq1 -> case tryEnqueueBounded three bq1 200 of
+            Just bq2 -> do
+                assertBool "peekBoundedQueue back-only" (peekBoundedQueue bq2 == Just 100)
+                case tryDequeueBounded bq2 of
+                    Just (100, bq3) -> assertBool "peekBoundedQueue front-non-empty" (peekBoundedQueue bq3 == Just 200)
+                    _ -> error "expected dequeue 100"
+            Nothing -> error "expected enqueue 200"
+        Nothing -> error "expected enqueue 100"
     emptyRead <- atomically (tryReadDTBQueue q)
     assertBool "DTBQueue tryRead empty" (emptyRead == Nothing)
 
