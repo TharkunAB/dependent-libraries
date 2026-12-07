@@ -94,8 +94,7 @@ invLTSucc = invLESucc
 
 -- | Weaken strict inequality @LTNat m n@ to non-strict inequality @LE m n@.
 ltToLe :: forall {m :: Nat} {n :: Nat}. LTNat m n -> LE m n
-ltToLe (LESucc LEZero) = LEZero
-ltToLe (LESucc (LESucc lt)) = LESucc (ltToLe (LESucc lt))
+ltToLe (LESucc le) = leSuccR le
 
 -- | Step the upper bound of a strict inequality by one successor.
 ltSuccR :: forall {m :: Nat} {n :: Nat}. LTNat m n -> LTNat m (Succ n)

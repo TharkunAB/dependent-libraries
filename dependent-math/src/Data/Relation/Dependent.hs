@@ -36,6 +36,8 @@ module Data.Relation.Dependent (
     TotalOrderBundle (..),
     compareBool (..),
     compareOrdering (..),
+    Cls.compareInt,
+    Cls.compareWord,
     compareNatRefl,
     compareNatEq,
     natIsTotalOrder,
@@ -44,6 +46,10 @@ module Data.Relation.Dependent (
     boolTotalOrder,
     orderingIsTotalOrder,
     orderingTotalOrder,
+    intIsTotalOrder,
+    intTotalOrder,
+    wordIsTotalOrder,
+    wordTotalOrder,
 
     -- * Impredicative Leibniz equality
     Leibniz,
@@ -67,7 +73,9 @@ import Data.Nat.Dependent.Properties (
  )
 import Data.Ord.Dependent (Ordering (..), flipOrdering (..))
 import Data.Type.Equality.Dependent (Matchability, U, cong, sym, trans, (:~:) (Refl))
-import Prelude (Bool (..), Either (..))
+import GHC.Base qualified as Cls
+import Unsafe.Coerce (unsafeCoerce)
+import Prelude (Bool (..), Either (..), Int, Word)
 
 -- | A binary relation on @a@ allowing both matchable and unmatchable definitions.
 type Rel (a :: Type) = a %U -> a %U -> Type
@@ -401,6 +409,75 @@ orderingIsTotalOrder =
 -- | Bundled total order for 'Ordering'.
 orderingTotalOrder :: TotalOrderBundle Ordering
 orderingTotalOrder = MkTotalOrder (\x y -> ordW (compareOrdering x y)) orderingIsTotalOrder
+
+{- Note [Audited machine-integer total orders]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Types 'Int' and 'Word' are flat machine-integer wrappers over unboxed signed
+and unsigned machine words. Their primitive comparators ('Cls.compareInt'
+and 'Cls.compareWord') execute machine comparison instructions rather than
+structural induction on Peano 'Nat', so GHC cannot derive reflexivity,
+equality, antisymmetry, or transitivity by pattern-matching.
+
+Unlike floating-point types, 'Int' and 'Word' have no NaN and no duplicate
+zero, so @<@, @==@, and @>@ form a strict total order on all finite values
+including @minBound@ and @maxBound@. Following Eisenberg's thesis (section
+4.4.5) and Note [Audited comparison axioms] in "Data.Type.Ord.Dependent.Axioms",
+each law forces all value arguments and equality-proof premises before casting
+'Refl'. A divergent argument or premise propagates instead of forging a proof.
+-}
+
+mkTotalOrderBundle ::
+    forall a.
+    foreach (cmp :: a -> a -> Ordering) ->
+    IsTotalOrder cmp ->
+    TotalOrderBundle a
+mkTotalOrderBundle cmp ord =
+    MkTotalOrder
+        ( \x y -> case cmp x y of
+            LT -> LTW
+            EQ -> EQW
+            GT -> GTW
+        )
+        ord
+
+strictCastRefl1 :: forall a r. a -> r
+strictCastRefl1 !_ = unsafeCoerce (Refl :: EQ :~: EQ)
+
+strictCastRefl2 :: forall a b {u} {v} r. a -> b -> u :~: v -> r
+strictCastRefl2 !_ !_ Refl = unsafeCoerce (Refl :: EQ :~: EQ)
+
+strictCastRefl3 :: forall a b c {u1} {v1} {u2} {v2} r. a -> b -> c -> u1 :~: v1 -> u2 :~: v2 -> r
+strictCastRefl3 !_ !_ !_ Refl Refl = unsafeCoerce (Refl :: EQ :~: EQ)
+
+{- | Audited total order laws for machine 'Int' under 'Cls.compareInt'.
+See Note [Audited machine-integer total orders].
+-}
+intIsTotalOrder :: IsTotalOrder Cls.compareInt
+intIsTotalOrder =
+    MkIsTotalOrder
+        (\x -> strictCastRefl1 x)
+        (\x y eq -> strictCastRefl2 x y eq)
+        (\x y eq -> strictCastRefl2 x y eq)
+        (\x y z eq1 eq2 -> strictCastRefl3 x y z eq1 eq2)
+
+-- | Bundled total order for machine 'Int'.
+intTotalOrder :: TotalOrderBundle Int
+intTotalOrder = mkTotalOrderBundle Cls.compareInt intIsTotalOrder
+
+{- | Audited total order laws for machine 'Word' under 'Cls.compareWord'.
+See Note [Audited machine-integer total orders].
+-}
+wordIsTotalOrder :: IsTotalOrder Cls.compareWord
+wordIsTotalOrder =
+    MkIsTotalOrder
+        (\x -> strictCastRefl1 x)
+        (\x y eq -> strictCastRefl2 x y eq)
+        (\x y eq -> strictCastRefl2 x y eq)
+        (\x y z eq1 eq2 -> strictCastRefl3 x y z eq1 eq2)
+
+-- | Bundled total order for machine 'Word'.
+wordTotalOrder :: TotalOrderBundle Word
+wordTotalOrder = mkTotalOrderBundle Cls.compareWord wordIsTotalOrder
 
 {- | Impredicative Leibniz equality over arbitrary unmatchable predicates
 @p :: a %U -> Type@.

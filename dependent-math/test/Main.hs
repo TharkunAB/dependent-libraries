@@ -7,6 +7,7 @@
 module Main (main) where
 
 import CategoryLaws (checkCategoryTheory)
+import Control.Exception (ErrorCall, evaluate, try)
 import ToposLaws (checkToposTheory)
 import Data.Algebra.Dependent qualified as Alg
 import Data.Bool.Dependent ((||) (..))
@@ -98,6 +99,53 @@ checkRelation =
                         Rel.ordWToOrdering (decCmp EQ EQ) == EQ
                             && case (r EQ, fl LT GT Refl) of
                                 (Refl, Refl) -> True
+               )
+
+checkIntWordRelation :: Bool
+checkIntWordRelation =
+    let iMin, iMax, iNeg10, iNeg3, i7, i10, i42 :: Int
+        iMin = minBound
+        iMax = maxBound
+        iNeg10 = negate 10
+        iNeg3 = negate 3
+        i7 = 7
+        i10 = 10
+        i42 = 42
+        w0, w5, w9, wMax :: Word
+        w0 = 0
+        w5 = 5
+        w9 = 9
+        wMax = maxBound
+     in Rel.compareInt iMin 0 == LT
+            && Rel.compareInt iNeg10 i10 == LT
+            && Rel.compareInt i42 i42 == EQ
+            && Rel.compareInt iMax 0 == GT
+            && Rel.compareWord w0 w5 == LT
+            && Rel.compareWord w9 w9 == EQ
+            && Rel.compareWord wMax w0 == GT
+            && ( case Rel.intIsTotalOrder of
+                    Rel.MkIsTotalOrder r eq fl tr ->
+                        case (r i42, eq i7 i7 (r i7), fl i7 i7 (r i7), tr iNeg3 iNeg3 iNeg3 (r iNeg3) (r iNeg3)) of
+                            (Refl, Refl, Refl, Refl) -> True
+               )
+            && ( case Rel.intTotalOrder of
+                    Rel.MkTotalOrder decCmp (Rel.MkIsTotalOrder r _ _ _) ->
+                        Rel.ordWToOrdering (decCmp iNeg10 i10) == LT
+                            && Rel.ordWToOrdering (decCmp i10 i10) == EQ
+                            && Rel.ordWToOrdering (decCmp i10 iNeg10) == GT
+                            && case r i10 of Refl -> True
+               )
+            && ( case Rel.wordIsTotalOrder of
+                    Rel.MkIsTotalOrder r eq _ tr ->
+                        case (r w9, eq w9 w9 (r w9), tr w9 w9 w9 (r w9) (r w9)) of
+                            (Refl, Refl, Refl) -> True
+               )
+            && ( case Rel.wordTotalOrder of
+                    Rel.MkTotalOrder decCmp (Rel.MkIsTotalOrder r _ _ _) ->
+                        Rel.ordWToOrdering (decCmp w0 wMax) == LT
+                            && Rel.ordWToOrdering (decCmp w5 w5) == EQ
+                            && Rel.ordWToOrdering (decCmp wMax w0) == GT
+                            && case r w5 of Refl -> True
                )
 
 checkAlgebra :: Bool
@@ -1006,8 +1054,44 @@ checkEnv =
                 && Env.lookupSub FZ (Env.compSub (\s i -> Env.lookupSub i s) s1 s2) == FS FZ
      in vecOk && subOk
 
+forcesOrderPremise :: (a :~: b) -> IO Bool
+forcesOrderPremise proof = do
+    res <- try @ErrorCall (evaluate proof)
+    pure $ case res of
+        Left _ -> True
+        Right Refl -> False
+
+checkIntWordOrderStrictness :: IO Bool
+checkIntWordOrderStrictness = do
+    let i0, i1, iErr :: Int
+        i0 = 0
+        i1 = 1
+        iErr = error "int-refl"
+        w0, w1, wErr :: Word
+        w0 = 0
+        w1 = 1
+        wErr = error "word-refl"
+        intChecks = case Rel.intIsTotalOrder of
+            Rel.MkIsTotalOrder r eq fl tr ->
+                [ forcesOrderPremise (r iErr)
+                , forcesOrderPremise (eq i0 i0 (error "int-eq"))
+                , forcesOrderPremise (fl i0 i1 (error "int-flip"))
+                , forcesOrderPremise (tr i1 i1 i1 (error "int-trans-1") (r i1))
+                , forcesOrderPremise (tr i1 i1 i1 (r i1) (error "int-trans-2"))
+                ]
+        wordChecks = case Rel.wordIsTotalOrder of
+            Rel.MkIsTotalOrder r eq fl tr ->
+                [ forcesOrderPremise (r wErr)
+                , forcesOrderPremise (eq w0 w0 (error "word-eq"))
+                , forcesOrderPremise (fl w0 w1 (error "word-flip"))
+                , forcesOrderPremise (tr w1 w1 w1 (error "word-trans-1") (r w1))
+                , forcesOrderPremise (tr w1 w1 w1 (r w1) (error "word-trans-2"))
+                ]
+    and <$> sequence (intChecks ++ wordChecks)
+
 main :: IO ()
-main =
-    if checkIso && checkRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv
+main = do
+    strictOrdersOk <- checkIntWordOrderStrictness
+    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv
         then pure ()
         else fail "dependent-math test suite failed"
