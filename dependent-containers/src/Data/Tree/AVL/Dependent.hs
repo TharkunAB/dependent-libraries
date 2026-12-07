@@ -24,6 +24,7 @@ module Data.Tree.AVL.Dependent (
     insertAVL,
     mapAVL,
     toAscListAVL,
+    toPlainAVL,
 
     -- * Height-erased balanced map wrapper
     AVLMap (..),
@@ -38,13 +39,14 @@ module Data.Tree.AVL.Dependent (
     fromListAVLMap,
     toAscListAVLMap,
     mapAVLMap,
+    toPlainAVLMap,
 ) where
 
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..), plus (..))
+import Data.Nat.Dependent (Nat (..))
 import Data.Ord.Dependent (Ordering (..))
 import Data.Relation.Dependent (IsTotalOrder (..))
-import Data.Tree.BST.Dependent (Ext (..), cmpExt (..))
+import Data.Tree.BST.Dependent (Ext (..), PlainBST (..), cmpExt (..))
 import Data.Type.Equality (type (~))
 import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Prelude (Bool (..), Maybe (..))
@@ -144,13 +146,16 @@ nullAVL ::
 nullAVL ALeaf = True
 nullAVL (ANode _ _ _ _ _) = False
 
--- | Count the entries stored in an AVL tree.
+-- | Count the entries stored in an AVL tree in linear time.
 sizeAVL ::
     forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k} {hi :: Ext k} {h :: Nat} {v}.
     AVL cmp lo hi h v ->
     Nat
-sizeAVL ALeaf = Zero
-sizeAVL (ANode _ _ _ l r) = Succ (plus (sizeAVL l) (sizeAVL r))
+sizeAVL t = go t Zero
+  where
+    go :: forall {lo0 :: Ext k} {hi0 :: Ext k} {h0 :: Nat}. AVL cmp lo0 hi0 h0 v -> Nat -> Nat
+    go ALeaf acc = acc
+    go (ANode _ _ _ l r) acc = go l (Succ (go r acc))
 
 -- | Compute the height of an AVL tree.
 heightAVL ::
@@ -176,6 +181,7 @@ lookupAVL cmp q t = case t of
         LT -> lookupAVL cmp q l
         EQ -> Just v
         GT -> lookupAVL cmp q r
+{-# INLINABLE lookupAVL #-}
 
 -- | Rebalance a left-heavy node whose left child grew from @Succ n@ to @Succ (Succ n)@.
 rotRight ::
@@ -316,6 +322,7 @@ insertAVL cmp ord lo hi q val t = case t of
                             BalL -> SameH (ANode k0 BalE v0 l r')
                             BalE -> GrowH (ANode k0 BalR v0 l r')
                             BalR -> rotLeft cmp ord lo hi k0 v0 l r'
+{-# INLINABLE insertAVL #-}
 
 -- | Map a function over every value stored in an AVL tree without changing keys, bounds, or height.
 mapAVL ::
@@ -338,16 +345,25 @@ toAscListAVL t = go t []
     go ALeaf rest = rest
     go (ANode k0 _ v l r) rest = go l ((k0, v) : go r rest)
 
+-- | Erase the bound and height proofs of an AVL tree to obtain its 'PlainBST' model.
+toPlainAVL ::
+    forall {k} {cmp :: k %U -> k %U -> Ordering} {lo :: Ext k} {hi :: Ext k} {h :: Nat} {v}.
+    AVL cmp lo hi h v ->
+    PlainBST k v
+toPlainAVL ALeaf = PLeaf
+toPlainAVL (ANode k0 _ v l r) = PNode k0 v (toPlainAVL l) (toPlainAVL r)
+
 -- | Height-erased ordered map backed by an intrinsically balanced 'AVL' tree.
 data AVLMap (cmp :: k %U -> k %U -> Ordering) (v :: Type) where
     MkAVLMap ::
         forall {k} {cmp :: k %U -> k %U -> Ordering} {h :: Nat} {v}.
-        AVL cmp NegInf PosInf h v ->
+        !(AVL cmp NegInf PosInf h v) ->
         AVLMap cmp v
 
 -- | The empty balanced map.
 emptyAVLMap :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. AVLMap cmp v
 emptyAVLMap = MkAVLMap emptyAVL
+{-# INLINE emptyAVLMap #-}
 
 -- | Construct a singleton balanced map.
 singletonAVLMap ::
@@ -356,10 +372,12 @@ singletonAVLMap ::
     v ->
     AVLMap cmp v
 singletonAVLMap k0 val = MkAVLMap (singletonAVL k0 val)
+{-# INLINE singletonAVLMap #-}
 
 -- | Test whether a balanced map is empty.
 nullAVLMap :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. AVLMap cmp v -> Bool
 nullAVLMap (MkAVLMap t) = nullAVL t
+{-# INLINE nullAVLMap #-}
 
 -- | Count the entries stored in a balanced map.
 sizeAVLMap :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. AVLMap cmp v -> Nat
@@ -377,6 +395,7 @@ lookupAVLMap ::
     AVLMap cmp v ->
     Maybe v
 lookupAVLMap cmp q (MkAVLMap t) = lookupAVL cmp q t
+{-# INLINE lookupAVLMap #-}
 
 -- | Test whether key @q@ belongs to a balanced map.
 memberAVLMap ::
@@ -388,6 +407,7 @@ memberAVLMap ::
 memberAVLMap cmp q m = case lookupAVLMap cmp q m of
     Nothing -> False
     Just _ -> True
+{-# INLINE memberAVLMap #-}
 
 -- | Insert or update @(q, val)@ in a balanced map.
 insertAVLMap ::
@@ -402,6 +422,7 @@ insertAVLMap cmp ord q val (MkAVLMap t) =
     case insertAVL cmp ord NegInf PosInf q val t of
         SameH t' -> MkAVLMap t'
         GrowH t' -> MkAVLMap t'
+{-# INLINE insertAVLMap #-}
 
 -- | Build a balanced map from a list of key-value pairs; later duplicates overwrite earlier ones.
 fromListAVLMap ::
@@ -413,8 +434,9 @@ fromListAVLMap ::
 fromListAVLMap cmp ord = go emptyAVLMap
   where
     go :: AVLMap cmp v -> [(k, v)] -> AVLMap cmp v
-    go acc [] = acc
-    go acc ((k0, val) : rest) = go (insertAVLMap cmp ord k0 val acc) rest
+    go !acc [] = acc
+    go !acc ((k0, val) : rest) = go (insertAVLMap cmp ord k0 val acc) rest
+{-# INLINABLE fromListAVLMap #-}
 
 -- | Collect the key-value entries of a balanced map in ascending key order.
 toAscListAVLMap :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. AVLMap cmp v -> [(k, v)]
@@ -427,3 +449,7 @@ mapAVLMap ::
     AVLMap cmp v ->
     AVLMap cmp w
 mapAVLMap f (MkAVLMap t) = MkAVLMap (mapAVL f t)
+
+-- | Erase the bound and height proofs of a balanced map to obtain its 'PlainBST' model.
+toPlainAVLMap :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. AVLMap cmp v -> PlainBST k v
+toPlainAVLMap (MkAVLMap t) = toPlainAVL t

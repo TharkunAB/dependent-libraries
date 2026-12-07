@@ -188,6 +188,32 @@ main = do
     let m1 = M.mapValues (\b -> case b of True -> (1 :: Nat); False -> 0) m0
     assertBool "mapValues lookup 1" (M.lookup compareNat 1 m1 == Just 1)
     assertBool "mapValues lookup 2" (M.lookup compareNat 2 m1 == Just 0)
+    -- Verify Map stays height-balanced on sorted ascending insertions (AVL-backed)
+    let mAsc :: M.Map Rel.compareInt Int
+        mAsc =
+            M.fromList
+                compareInt
+                intIsTotalOrder
+                ( (0, 0)
+                    : (1, 1)
+                    : (2, 2)
+                    : (3, 3)
+                    : (4, 4)
+                    : (5, 5)
+                    : (6, 6)
+                    : (7, 7)
+                    : (8, 8)
+                    : (9, 9)
+                    : (10, 10)
+                    : (11, 11)
+                    : (12, 12)
+                    : (13, 13)
+                    : (14, 14)
+                    : []
+                )
+    assertBool "mapAsc size == 15" (M.size mAsc == 15)
+    assertBool "mapAsc AVL height == 4" (AVL.heightAVLMap mAsc == 4)
+    assertBool "mapAsc lookup 14" (M.lookup compareInt 14 mAsc == Just 14)
 
     -- Exercise Set
     let s0 = S.fromList compareNat natIsTotalOrder (4 : 1 : 3 : 1 : 2 : [])
@@ -679,6 +705,46 @@ main = do
          , Trie.lookupTrieMap compareNat not ((1 :: Nat) : 2 : []) tr0
          ) of
         (Refl, Refl, Refl, Refl) -> pure ()
+    -- Exercise balanced child-map AVL rotations (LL, LR, RR, RL) and sorted traversal
+    let trAsc :: Trie.Trie Int Int
+        trAsc =
+            Trie.fromListTrie
+                compareInt
+                ( ((1 : []), 10)
+                    : ((2 : []), 20)
+                    : ((3 : []), 30)
+                    : ((4 : []), 40)
+                    : ((5 : []), 50)
+                    : ((6 : []), 60)
+                    : ((7 : []), 70)
+                    : ((8 : []), 80)
+                    : ((9 : []), 90)
+                    : ((10 : []), 100)
+                    : []
+                )
+        trZig :: Trie.Trie Int Int
+        trZig =
+            Trie.fromListTrie
+                compareInt
+                ( ((10 : []), 100)
+                    : ((1 : []), 10)
+                    : ((9 : []), 90)
+                    : ((2 : []), 20)
+                    : ((8 : []), 80)
+                    : ((3 : []), 30)
+                    : ((7 : []), 70)
+                    : ((4 : []), 40)
+                    : ((6 : []), 60)
+                    : ((5 : []), 50)
+                    : []
+                )
+    assertBool "trie balanced asc size" (Trie.sizeTrie trAsc == 10)
+    assertBool "trie balanced zig matches asc" (Trie.toAscListTrie trZig == Trie.toAscListTrie trAsc)
+    assertBool "trie balanced zig lookup 5" (Trie.lookupTrie compareInt (5 : []) trZig == Just 50)
+    let trZigDel = Trie.pruneTrie (Trie.deleteTrie compareInt (5 : []) (Trie.deleteTrie compareInt (1 : []) trZig))
+    assertBool "trie balanced delete + prune size" (Trie.sizeTrie trZigDel == 8)
+    assertBool "trie balanced delete absent 5" (Trie.lookupTrie compareInt (5 : []) trZigDel == Nothing)
+    assertBool "trie balanced delete keeps 6" (Trie.lookupTrie compareInt (6 : []) trZigDel == Just 60)
 
     -- Verify runtime spine strictness (!) on retained-constructor tree and heap nodes
     assertThrowsStrict

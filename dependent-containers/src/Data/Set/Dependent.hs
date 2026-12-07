@@ -3,7 +3,7 @@
 {-# LANGUAGE ListTuplePuns #-}
 
 {- | Intrinsically ordered finite sets ('Set') implemented as unit-valued maps
-over bound-indexed binary search trees.
+backed by bound-indexed and height-balanced AVL trees.
 
 Operations that construct or modify sets ('insert', 'fromList') require an
 explicit 'IsTotalOrder' witness for @cmp@. Read-only queries ('member') assume
@@ -54,7 +54,7 @@ null = M.null
 size :: forall {k} {cmp :: k %U -> k %U -> Ordering}. Set cmp -> Nat
 size = M.size
 
--- | Test whether key @q@ belongs to a set. Assumes @cmp@ is a strict total order.
+-- | Test whether key @q@ belongs to a set in O(log n) time. Assumes @cmp@ is a strict total order.
 member ::
     forall {k}.
     foreach (cmp :: k -> k -> Ordering) ->
@@ -62,8 +62,9 @@ member ::
     Set cmp ->
     Bool
 member = M.member
+{-# INLINE member #-}
 
--- | Insert key @q@ into a set using an 'IsTotalOrder' witness for @cmp@.
+-- | Insert key @q@ into a set in O(log n) time using an 'IsTotalOrder' witness for @cmp@.
 insert ::
     forall {k}.
     foreach (cmp :: k -> k -> Ordering) ->
@@ -72,6 +73,7 @@ insert ::
     Set cmp ->
     Set cmp
 insert cmp ord q s = M.insert cmp ord q () s
+{-# INLINE insert #-}
 
 -- | Build a set from a list of elements using an 'IsTotalOrder' witness for @cmp@.
 fromList ::
@@ -80,11 +82,11 @@ fromList ::
     IsTotalOrder cmp ->
     [k] ->
     Set cmp
-fromList cmp ord = go empty
+fromList cmp ord xs = go empty xs
   where
     go :: Set cmp -> [k] -> Set cmp
-    go acc [] = acc
-    go acc (k0 : rest) = go (insert cmp ord k0 acc) rest
+    go !acc [] = acc
+    go !acc (k0 : rest) = go (insert cmp ord k0 acc) rest
 
 -- | Collect the elements of a set in ascending order.
 toAscList :: forall {k} {cmp :: k %U -> k %U -> Ordering}. Set cmp -> [k]

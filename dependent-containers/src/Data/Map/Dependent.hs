@@ -2,8 +2,8 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
 
-{- | Intrinsically ordered finite maps ('Map') backed by bound-indexed binary
-search trees ('BST').
+{- | Intrinsically ordered finite maps ('Map') backed by bound-indexed and
+height-balanced AVL trees ('AVLMap').
 
 Operations that construct or modify maps ('insert', 'fromList') require an
 explicit 'IsTotalOrder' witness for @cmp@. Read-only queries ('lookup',
@@ -37,35 +37,39 @@ import Data.Kind (Type)
 import Data.Nat.Dependent (Nat)
 import Data.Ord.Dependent (Ordering)
 import Data.Relation.Dependent (IsTotalOrder)
+import Data.Tree.AVL.Dependent (
+    AVLMap,
+    emptyAVLMap,
+    fromListAVLMap,
+    insertAVLMap,
+    lookupAVLMap,
+    mapAVLMap,
+    memberAVLMap,
+    nullAVLMap,
+    singletonAVLMap,
+    sizeAVLMap,
+    toAscListAVLMap,
+    toPlainAVLMap,
+ )
 import Data.Tree.BST.Dependent (
-    BST,
-    Ext (..),
     PlainBST (..),
-    emptyBST,
-    insertBST,
     insertPlain (..),
-    lookupBST,
     lookupPlain (..),
     lookupPlainEmpty,
     lookupPlainInsertOther,
     lookupPlainInsertSame,
-    mapBST,
-    nullBST,
-    singletonBST,
-    sizeBST,
-    toAscListBST,
-    toPlainBST,
  )
 import Data.Type.Equality.Dependent (U)
-import Prelude (Bool (..), Maybe (..))
+import Prelude (Bool, Maybe)
 
--- | Finite map ordered by comparator @cmp@ with strict @NegInf@ and @PosInf@ bounds.
+-- | Finite map ordered by comparator @cmp@ and backed by a height-balanced 'AVLMap'.
 type Map :: forall {k}. (k %U -> k %U -> Ordering) -> Type -> Type
-type Map cmp v = BST cmp NegInf PosInf v
+type Map cmp v = AVLMap cmp v
 
 -- | The empty map.
 empty :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. Map cmp v
-empty = emptyBST
+empty = emptyAVLMap
+{-# INLINE empty #-}
 
 -- | Construct a map with one key-value entry.
 singleton ::
@@ -73,37 +77,40 @@ singleton ::
     foreach (k0 :: k) ->
     v ->
     Map cmp v
-singleton k0 val = singletonBST k0 val
+singleton = singletonAVLMap
+{-# INLINE singleton #-}
 
 -- | Test whether a map is empty.
 null :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. Map cmp v -> Bool
-null = nullBST
+null = nullAVLMap
+{-# INLINE null #-}
 
--- | Count the entries stored in a map.
+-- | Count the entries stored in a map in linear time.
 size :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. Map cmp v -> Nat
-size = sizeBST
+size = sizeAVLMap
+{-# INLINE size #-}
 
--- | Look up key @q@ in a map. Assumes @cmp@ is a strict total order.
+-- | Look up key @q@ in a map in O(log n) time. Assumes @cmp@ is a strict total order.
 lookup ::
     forall {k} {v}.
     foreach (cmp :: k -> k -> Ordering) ->
     k ->
     Map cmp v ->
     Maybe v
-lookup = lookupBST
+lookup = lookupAVLMap
+{-# INLINE lookup #-}
 
--- | Test whether key @q@ is present in a map. Assumes @cmp@ is a strict total order.
+-- | Test whether key @q@ is present in a map in O(log n) time. Assumes @cmp@ is a strict total order.
 member ::
     forall {k} {v}.
     foreach (cmp :: k -> k -> Ordering) ->
     k ->
     Map cmp v ->
     Bool
-member cmp q m = case lookup cmp q m of
-    Nothing -> False
-    Just _ -> True
+member = memberAVLMap
+{-# INLINE member #-}
 
--- | Insert or update @(q, val)@ in a map using an 'IsTotalOrder' witness for @cmp@.
+-- | Insert or update @(q, val)@ in a map in O(log n) time using an 'IsTotalOrder' witness for @cmp@.
 insert ::
     forall {k} {v}.
     foreach (cmp :: k -> k -> Ordering) ->
@@ -112,7 +119,8 @@ insert ::
     v ->
     Map cmp v ->
     Map cmp v
-insert cmp ord q val m = insertBST cmp ord q val m
+insert = insertAVLMap
+{-# INLINE insert #-}
 
 -- | Build a map from a list of key-value pairs using an 'IsTotalOrder' witness;
 -- later duplicates replace earlier ones.
@@ -122,15 +130,13 @@ fromList ::
     IsTotalOrder cmp ->
     [(k, v)] ->
     Map cmp v
-fromList cmp ord = go empty
-  where
-    go :: Map cmp v -> [(k, v)] -> Map cmp v
-    go acc [] = acc
-    go acc ((k0, val) : rest) = go (insert cmp ord k0 val acc) rest
+fromList = fromListAVLMap
+{-# INLINE fromList #-}
 
 -- | Collect the key-value entries of a map in ascending key order.
 toAscList :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. Map cmp v -> [(k, v)]
-toAscList = toAscListBST
+toAscList = toAscListAVLMap
+{-# INLINE toAscList #-}
 
 -- | Map a function over every stored value in a map.
 mapValues ::
@@ -138,8 +144,10 @@ mapValues ::
     (v -> w) ->
     Map cmp v ->
     Map cmp w
-mapValues = mapBST
+mapValues = mapAVLMap
+{-# INLINE mapValues #-}
 
--- | Erase the bound proofs of a map to obtain its 'PlainBST' functional model.
+-- | Erase the bound and height proofs of a map to obtain its 'PlainBST' functional model.
 toPlain :: forall {k} {cmp :: k %U -> k %U -> Ordering} {v}. Map cmp v -> PlainBST k v
-toPlain = toPlainBST
+toPlain = toPlainAVLMap
+{-# INLINE toPlain #-}

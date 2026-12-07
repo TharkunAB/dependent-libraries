@@ -77,9 +77,11 @@ strictness annotation.
 
 congPlusL :: forall (a :: Nat) -> forall {b :: Nat} {c :: Nat}. b :~: c -> plus a b :~: plus a c
 congPlusL _ Refl = Refl
+{-# INLINE congPlusL #-}
 
 congPlusR :: forall (c :: Nat) -> forall {a :: Nat} {b :: Nat}. a :~: b -> plus a c :~: plus b c
 congPlusR _ Refl = Refl
+{-# INLINE congPlusR #-}
 
 snocRightEq ::
     foreach (l :: Nat) ->
@@ -94,6 +96,7 @@ snocRightEq l m x y =
             (sym (plusAssoc (plus l m) x y))
             (congPlusR y (plusAssoc l m x))
         )
+{-# INLINE snocRightEq #-}
 
 -- | Size-indexed containers that report their size in O(1).
 class Measured (f :: Nat -> Type) where
@@ -228,6 +231,852 @@ type Seq (n :: Nat) (a :: Type) = FingerTree (Elem a) n
 castFT :: forall {f :: Nat -> Type} {m :: Nat} {n :: Nat}. m :~: n -> FingerTree f m -> FingerTree f n
 castFT Refl t = t
 
+-- | Prepend a 'Node' of retained size @sa@ onto a 'Deep' middle tree once @sm@ and @ssf@ are known.
+consFTNodePr ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (ssf :: Nat) ->
+    (sm ~ m, ssf ~ r) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus l (plus m r)))
+consFTNodePr sa a pr m sm ssf sf = case pr of
+    One b -> case b of
+        Node2 sb _ _ -> case plusAssoc sa sb (plus sm ssf) of
+            Refl -> Deep (plus (plus sa sb) (plus sm ssf)) (Two a b) m sf
+        Node3 sb _ _ _ -> case plusAssoc sa sb (plus sm ssf) of
+            Refl -> Deep (plus (plus sa sb) (plus sm ssf)) (Two a b) m sf
+    Two b c -> case b of
+        Node2 sb _ _ -> consFTNodePr2 sa a b sb c m sm ssf sf
+        Node3 sb _ _ _ -> consFTNodePr2 sa a b sb c m sm ssf sf
+    Three b c d -> case b of
+        Node2 sb _ _ -> consFTNodePr3a sa a b sb c d m sm ssf sf
+        Node3 sb _ _ _ -> consFTNodePr3a sa a b sb c d m sm ssf sf
+    Four b c d e -> case b of
+        Node2 sb _ _ -> consFTNodePr4a sa a b sb c d e m sm ssf sf
+        Node3 sb _ _ _ -> consFTNodePr4a sa a b sb c d e m sm ssf sf
+
+consFTNodePr2 ::
+    forall {f :: Nat -> Type} {k :: Nat} {a1 :: Nat} {b1 :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (ssf :: Nat) ->
+    (sm ~ m, ssf ~ r) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus (plus a1 b1) (plus m r)))
+consFTNodePr2 sa a b sb c m sm ssf sf = case c of
+    Node2 sc _ _ -> case plusAssoc sa (plus sb sc) (plus sm ssf) of
+        Refl -> Deep (plus (plus sa (plus sb sc)) (plus sm ssf)) (Three a b c) m sf
+    Node3 sc _ _ _ -> case plusAssoc sa (plus sb sc) (plus sm ssf) of
+        Refl -> Deep (plus (plus sa (plus sb sc)) (plus sm ssf)) (Three a b c) m sf
+
+consFTNodePr3a ::
+    forall {f :: Nat -> Type} {k :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (ssf :: Nat) ->
+    (sm ~ m, ssf ~ r) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus (plus a1 (plus b1 c1)) (plus m r)))
+consFTNodePr3a sa a b sb c d m sm ssf sf = case c of
+    Node2 sc _ _ -> consFTNodePr3b sa a b sb c sc d m sm ssf sf
+    Node3 sc _ _ _ -> consFTNodePr3b sa a b sb c sc d m sm ssf sf
+
+consFTNodePr3b ::
+    forall {f :: Nat -> Type} {k :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (ssf :: Nat) ->
+    (sm ~ m, ssf ~ r) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus (plus a1 (plus b1 c1)) (plus m r)))
+consFTNodePr3b sa a b sb c sc d m sm ssf sf = case d of
+    Node2 sd _ _ -> case plusAssoc sa (plus sb (plus sc sd)) (plus sm ssf) of
+        Refl -> Deep (plus (plus sa (plus sb (plus sc sd))) (plus sm ssf)) (Four a b c d) m sf
+    Node3 sd _ _ _ -> case plusAssoc sa (plus sb (plus sc sd)) (plus sm ssf) of
+        Refl -> Deep (plus (plus sa (plus sb (plus sc sd))) (plus sm ssf)) (Four a b c d) m sf
+
+consFTNodePr4a ::
+    forall {f :: Nat -> Type} {k :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    Node f d1 ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (ssf :: Nat) ->
+    (sm ~ m, ssf ~ r) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus (plus a1 (plus b1 (plus c1 d1))) (plus m r)))
+consFTNodePr4a sa a b sb c d e m sm ssf sf = case c of
+    Node2 sc _ _ -> consFTNodePr4b sa a b sb c sc d e m sm ssf sf
+    Node3 sc _ _ _ -> consFTNodePr4b sa a b sb c sc d e m sm ssf sf
+
+consFTNodePr4b ::
+    forall {f :: Nat -> Type} {k :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    Node f d1 ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (ssf :: Nat) ->
+    (sm ~ m, ssf ~ r) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus (plus a1 (plus b1 (plus c1 d1))) (plus m r)))
+consFTNodePr4b sa a b sb c sc d e m sm ssf sf = case d of
+    Node2 sd _ _ -> consFTNodePr4c sa a b sb c sc d sd e m sm ssf sf
+    Node3 sd _ _ _ -> consFTNodePr4c sa a b sb c sc d sd e m sm ssf sf
+
+consFTNodePr4c ::
+    forall {f :: Nat -> Type} {k :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    foreach (sd :: Nat) ->
+    (sd ~ c1) =>
+    Node f d1 ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (ssf :: Nat) ->
+    (sm ~ m, ssf ~ r) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus (plus a1 (plus b1 (plus c1 d1))) (plus m r)))
+consFTNodePr4c sa a b sb c sc d sd e m sm ssf sf = case e of
+    Node2 se _ _ ->
+        let s3 = plus sc (plus sd se)
+            smr = plus sm ssf
+            eq1 = plusAssoc sa sb (plus (plus s3 sm) ssf)
+            eq2 = congPlusL sa (congPlusL sb (plusAssoc s3 sm ssf))
+            eq3 = congPlusL sa (sym (plusAssoc sb s3 smr))
+         in case trans eq1 (trans eq2 eq3) of
+                Refl -> Deep (plus (plus sa sb) (plus (plus s3 sm) ssf)) (Two a b) (consFTNodeWith s3 (Node3 s3 c d e) m) sf
+    Node3 se _ _ _ ->
+        let s3 = plus sc (plus sd se)
+            smr = plus sm ssf
+            eq1 = plusAssoc sa sb (plus (plus s3 sm) ssf)
+            eq2 = congPlusL sa (congPlusL sb (plusAssoc s3 sm ssf))
+            eq3 = congPlusL sa (sym (plusAssoc sb s3 smr))
+         in case trans eq1 (trans eq2 eq3) of
+                Refl -> Deep (plus (plus sa sb) (plus (plus s3 sm) ssf)) (Two a b) (consFTNodeWith s3 (Node3 s3 c d e) m) sf
+
+consFTNodeSf ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {r :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    (sm ~ m) =>
+    Digit (Node f) r ->
+    FingerTree (Node f) (plus k (plus l (plus m r)))
+consFTNodeSf sa a pr m sm sf = case sf of
+    One x -> case x of
+        Node2 sx _ _ -> consFTNodePr sa a pr m sm sx sf
+        Node3 sx _ _ _ -> consFTNodePr sa a pr m sm sx sf
+    Two x y -> case x of
+        Node2 sx _ _ -> consFTNodeSf2 sa a pr m sm sx y sf
+        Node3 sx _ _ _ -> consFTNodeSf2 sa a pr m sm sx y sf
+    Three x y z -> case x of
+        Node2 sx _ _ -> consFTNodeSf3a sa a pr m sm sx y z sf
+        Node3 sx _ _ _ -> consFTNodeSf3a sa a pr m sm sx y z sf
+    Four w x y z -> case w of
+        Node2 sw _ _ -> consFTNodeSf4a sa a pr m sm sw x y z sf
+        Node3 sw _ _ _ -> consFTNodeSf4a sa a pr m sm sw x y z sf
+
+consFTNodeSf2 ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (sx :: Nat) ->
+    (sm ~ m, sx ~ a1) =>
+    Node f b1 ->
+    Digit (Node f) (plus a1 b1) ->
+    FingerTree (Node f) (plus k (plus l (plus m (plus a1 b1))))
+consFTNodeSf2 sa a pr m sm sx y sf = case y of
+    Node2 sy _ _ -> consFTNodePr sa a pr m sm (plus sx sy) sf
+    Node3 sy _ _ _ -> consFTNodePr sa a pr m sm (plus sx sy) sf
+
+consFTNodeSf3a ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (sx :: Nat) ->
+    (sm ~ m, sx ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    Digit (Node f) (plus a1 (plus b1 c1)) ->
+    FingerTree (Node f) (plus k (plus l (plus m (plus a1 (plus b1 c1)))))
+consFTNodeSf3a sa a pr m sm sx y z sf = case y of
+    Node2 sy _ _ -> consFTNodeSf3b sa a pr m sm sx sy z sf
+    Node3 sy _ _ _ -> consFTNodeSf3b sa a pr m sm sx sy z sf
+
+consFTNodeSf3b ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (sx :: Nat) ->
+    foreach (sy :: Nat) ->
+    (sm ~ m, sx ~ a1, sy ~ b1) =>
+    Node f c1 ->
+    Digit (Node f) (plus a1 (plus b1 c1)) ->
+    FingerTree (Node f) (plus k (plus l (plus m (plus a1 (plus b1 c1)))))
+consFTNodeSf3b sa a pr m sm sx sy z sf = case z of
+    Node2 sz _ _ -> consFTNodePr sa a pr m sm (plus sx (plus sy sz)) sf
+    Node3 sz _ _ _ -> consFTNodePr sa a pr m sm (plus sx (plus sy sz)) sf
+
+consFTNodeSf4a ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (sw :: Nat) ->
+    (sm ~ m, sw ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    Node f d1 ->
+    Digit (Node f) (plus a1 (plus b1 (plus c1 d1))) ->
+    FingerTree (Node f) (plus k (plus l (plus m (plus a1 (plus b1 (plus c1 d1))))))
+consFTNodeSf4a sa a pr m sm sw x y z sf = case x of
+    Node2 sx _ _ -> consFTNodeSf4b sa a pr m sm sw sx y z sf
+    Node3 sx _ _ _ -> consFTNodeSf4b sa a pr m sm sw sx y z sf
+
+consFTNodeSf4b ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (sw :: Nat) ->
+    foreach (sx :: Nat) ->
+    (sm ~ m, sw ~ a1, sx ~ b1) =>
+    Node f c1 ->
+    Node f d1 ->
+    Digit (Node f) (plus a1 (plus b1 (plus c1 d1))) ->
+    FingerTree (Node f) (plus k (plus l (plus m (plus a1 (plus b1 (plus c1 d1))))))
+consFTNodeSf4b sa a pr m sm sw sx y z sf = case y of
+    Node2 sy _ _ -> consFTNodeSf4c sa a pr m sm sw sx sy z sf
+    Node3 sy _ _ _ -> consFTNodeSf4c sa a pr m sm sw sx sy z sf
+
+consFTNodeSf4c ::
+    forall {f :: Nat -> Type} {k :: Nat} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    foreach (sm :: Nat) ->
+    foreach (sw :: Nat) ->
+    foreach (sx :: Nat) ->
+    foreach (sy :: Nat) ->
+    (sm ~ m, sw ~ a1, sx ~ b1, sy ~ c1) =>
+    Node f d1 ->
+    Digit (Node f) (plus a1 (plus b1 (plus c1 d1))) ->
+    FingerTree (Node f) (plus k (plus l (plus m (plus a1 (plus b1 (plus c1 d1))))))
+consFTNodeSf4c sa a pr m sm sw sx sy z sf = case z of
+    Node2 sz _ _ -> consFTNodePr sa a pr m sm (plus sw (plus sx (plus sy sz))) sf
+    Node3 sz _ _ _ -> consFTNodePr sa a pr m sm (plus sw (plus sx (plus sy sz))) sf
+
+-- | Prepend a 'Node' of retained size @sa@ to a middle 'FingerTree' without 'Sigma' boxing.
+consFTNodeWith ::
+    forall {f :: Nat -> Type} {k :: Nat} {n :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) n ->
+    FingerTree (Node f) (plus k n)
+consFTNodeWith sa a Empty = castFT (sym (plusZero sa)) (Single a)
+consFTNodeWith sa a (Single b) = case b of
+    Node2 sb _ _ -> Deep (plus sa sb) (One a) Empty (One b)
+    Node3 sb _ _ _ -> Deep (plus sa sb) (One a) Empty (One b)
+consFTNodeWith sa a (Deep _ pr m sf) = case m of
+    Empty -> consFTNodeSf sa a pr m Zero sf
+    Single (Node2 sm _ _) -> consFTNodeSf sa a pr m sm sf
+    Single (Node3 sm _ _ _) -> consFTNodeSf sa a pr m sm sf
+    Deep sm _ _ _ -> consFTNodeSf sa a pr m sm sf
+
+-- | Prepend a 'Node' to a middle 'FingerTree' without 'Measured' dictionary or 'Sigma' boxing.
+consFTNode ::
+    forall {f :: Nat -> Type} {k :: Nat} {n :: Nat}.
+    Node f k ->
+    FingerTree (Node f) n ->
+    FingerTree (Node f) (plus k n)
+consFTNode a t = case a of
+    Node2 sa _ _ -> consFTNodeWith sa a t
+    Node3 sa _ _ _ -> consFTNodeWith sa a t
+
+-- | Append a 'Node' of retained size @sa@ onto a 'Deep' middle tree once @spr@ is known.
+snocFTNodeSf ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m r)) k)
+snocFTNodeSf pr spr m sf sa a = case sf of
+    One b -> case b of
+        Node2 sb _ _ -> snocFTNodeOne pr spr m b sb sa a
+        Node3 sb _ _ _ -> snocFTNodeOne pr spr m b sb sa a
+    Two b c -> case b of
+        Node2 sb _ _ -> snocFTNodeSf2 pr spr m b sb c sa a
+        Node3 sb _ _ _ -> snocFTNodeSf2 pr spr m b sb c sa a
+    Three b c d -> case b of
+        Node2 sb _ _ -> snocFTNodeSf3a pr spr m b sb c d sa a
+        Node3 sb _ _ _ -> snocFTNodeSf3a pr spr m b sb c d sa a
+    Four b c d e -> case b of
+        Node2 sb _ _ -> snocFTNodeSf4a pr spr m b sb c d e sa a
+        Node3 sb _ _ _ -> snocFTNodeSf4a pr spr m b sb c d e sa a
+
+snocFTNodeOne ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {b1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f b1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ b1) =>
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m b1)) k)
+snocFTNodeOne pr spr m b sb sa a = case m of
+    Empty -> case snocRightEq spr Zero sb sa of
+        Refl -> Deep (plus spr (plus sb sa)) pr m (Two b a)
+    Single (Node2 sm _ _) -> case snocRightEq spr sm sb sa of
+        Refl -> Deep (plus spr (plus sm (plus sb sa))) pr m (Two b a)
+    Single (Node3 sm _ _ _) -> case snocRightEq spr sm sb sa of
+        Refl -> Deep (plus spr (plus sm (plus sb sa))) pr m (Two b a)
+    Deep sm _ _ _ -> case snocRightEq spr sm sb sa of
+        Refl -> Deep (plus spr (plus sm (plus sb sa))) pr m (Two b a)
+
+snocFTNodeSf2 ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 b1))) k)
+snocFTNodeSf2 pr spr m b sb c sa a = case c of
+    Node2 sc _ _ -> snocFTNodeTwo pr spr m b sb c sc sa a
+    Node3 sc _ _ _ -> snocFTNodeTwo pr spr m b sb c sc sa a
+
+snocFTNodeTwo ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 b1))) k)
+snocFTNodeTwo pr spr m b sb c sc sa a = case m of
+    Empty ->
+        let eqDigit = sym (plusAssoc sb sc sa)
+         in case trans (congPlusL spr eqDigit) (snocRightEq spr Zero (plus sb sc) sa) of
+                Refl -> Deep (plus spr (plus sb (plus sc sa))) pr m (Three b c a)
+    Single (Node2 sm _ _) ->
+        let eqDigit = sym (plusAssoc sb sc sa)
+         in case trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm (plus sb sc) sa) of
+                Refl -> Deep (plus spr (plus sm (plus sb (plus sc sa)))) pr m (Three b c a)
+    Single (Node3 sm _ _ _) ->
+        let eqDigit = sym (plusAssoc sb sc sa)
+         in case trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm (plus sb sc) sa) of
+                Refl -> Deep (plus spr (plus sm (plus sb (plus sc sa)))) pr m (Three b c a)
+    Deep sm _ _ _ ->
+        let eqDigit = sym (plusAssoc sb sc sa)
+         in case trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm (plus sb sc) sa) of
+                Refl -> Deep (plus spr (plus sm (plus sb (plus sc sa)))) pr m (Three b c a)
+
+snocFTNodeSf3a ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 (plus b1 c1)))) k)
+snocFTNodeSf3a pr spr m b sb c d sa a = case c of
+    Node2 sc _ _ -> snocFTNodeSf3b pr spr m b sb c sc d sa a
+    Node3 sc _ _ _ -> snocFTNodeSf3b pr spr m b sb c sc d sa a
+
+snocFTNodeSf3b ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 (plus b1 c1)))) k)
+snocFTNodeSf3b pr spr m b sb c sc d sa a = case d of
+    Node2 sd _ _ -> snocFTNodeThree pr spr m b sb c sc d sd sa a
+    Node3 sd _ _ _ -> snocFTNodeThree pr spr m b sb c sc d sd sa a
+
+snocFTNodeThree ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    foreach (sd :: Nat) ->
+    (sd ~ c1) =>
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 (plus b1 c1)))) k)
+snocFTNodeThree pr spr m b sb c sc d sd sa a = case m of
+    Empty ->
+        let ssf = plus sb (plus sc sd)
+            eqDigit =
+                trans
+                    (congPlusL sb (sym (plusAssoc sc sd sa)))
+                    (sym (plusAssoc sb (plus sc sd) sa))
+         in case trans (congPlusL spr eqDigit) (snocRightEq spr Zero ssf sa) of
+                Refl -> Deep (plus spr (plus sb (plus sc (plus sd sa)))) pr m (Four b c d a)
+    Single (Node2 sm _ _) ->
+        let ssf = plus sb (plus sc sd)
+            eqDigit =
+                trans
+                    (congPlusL sb (sym (plusAssoc sc sd sa)))
+                    (sym (plusAssoc sb (plus sc sd) sa))
+         in case trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm ssf sa) of
+                Refl -> Deep (plus spr (plus sm (plus sb (plus sc (plus sd sa))))) pr m (Four b c d a)
+    Single (Node3 sm _ _ _) ->
+        let ssf = plus sb (plus sc sd)
+            eqDigit =
+                trans
+                    (congPlusL sb (sym (plusAssoc sc sd sa)))
+                    (sym (plusAssoc sb (plus sc sd) sa))
+         in case trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm ssf sa) of
+                Refl -> Deep (plus spr (plus sm (plus sb (plus sc (plus sd sa))))) pr m (Four b c d a)
+    Deep sm _ _ _ ->
+        let ssf = plus sb (plus sc sd)
+            eqDigit =
+                trans
+                    (congPlusL sb (sym (plusAssoc sc sd sa)))
+                    (sym (plusAssoc sb (plus sc sd) sa))
+         in case trans (congPlusL spr (congPlusL sm eqDigit)) (snocRightEq spr sm ssf sa) of
+                Refl -> Deep (plus spr (plus sm (plus sb (plus sc (plus sd sa))))) pr m (Four b c d a)
+
+snocFTNodeSf4a ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    Node f d1 ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 (plus b1 (plus c1 d1))))) k)
+snocFTNodeSf4a pr spr m b sb c d e sa a = case c of
+    Node2 sc _ _ -> snocFTNodeSf4b pr spr m b sb c sc d e sa a
+    Node3 sc _ _ _ -> snocFTNodeSf4b pr spr m b sb c sc d e sa a
+
+snocFTNodeSf4b ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    Node f d1 ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 (plus b1 (plus c1 d1))))) k)
+snocFTNodeSf4b pr spr m b sb c sc d e sa a = case d of
+    Node2 sd _ _ -> snocFTNodeSf4c pr spr m b sb c sc d sd e sa a
+    Node3 sd _ _ _ -> snocFTNodeSf4c pr spr m b sb c sc d sd e sa a
+
+snocFTNodeSf4c ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    foreach (sd :: Nat) ->
+    (sd ~ c1) =>
+    Node f d1 ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 (plus b1 (plus c1 d1))))) k)
+snocFTNodeSf4c pr spr m b sb c sc d sd e sa a = case e of
+    Node2 se _ _ -> snocFTNodeFour pr spr m b sb c sc d sd e se sa a
+    Node3 se _ _ _ -> snocFTNodeFour pr spr m b sb c sc d sd e se sa a
+
+snocFTNodeFour ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    foreach (spr :: Nat) ->
+    (spr ~ l) =>
+    FingerTree (Node (Node f)) m ->
+    Node f a1 ->
+    foreach (sb :: Nat) ->
+    (sb ~ a1) =>
+    Node f b1 ->
+    foreach (sc :: Nat) ->
+    (sc ~ b1) =>
+    Node f c1 ->
+    foreach (sd :: Nat) ->
+    (sd ~ c1) =>
+    Node f d1 ->
+    foreach (se :: Nat) ->
+    (se ~ d1) =>
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m (plus a1 (plus b1 (plus c1 d1))))) k)
+snocFTNodeFour pr spr m b sb c sc d sd e se sa a = case m of
+    Empty ->
+        let s3 = plus sb (plus sc sd)
+            eqB = sym (plusAssoc s3 se sa)
+            eqC = congPlusL spr eqB
+            eqNode =
+                trans
+                    (plusAssoc sb (plus sc sd) se)
+                    (congPlusL sb (plusAssoc sc sd se))
+            eqFin =
+                trans
+                    eqC
+                    ( trans
+                        (snocRightEq spr Zero (plus s3 se) sa)
+                        (congPlusR sa (congPlusL spr eqNode))
+                    )
+         in case eqFin of
+                Refl -> Deep (plus spr (plus s3 (plus se sa))) pr (Single (Node3 s3 b c d)) (Two e a)
+    Single (Node2 sm _ _) ->
+        let s3 = plus sb (plus sc sd)
+            eqA = plusAssoc sm s3 (plus se sa)
+            eqB = congPlusL sm (sym (plusAssoc s3 se sa))
+            eqC = congPlusL spr (trans eqA eqB)
+            eqNode =
+                trans
+                    (plusAssoc sb (plus sc sd) se)
+                    (congPlusL sb (plusAssoc sc sd se))
+            eqFin =
+                trans
+                    eqC
+                    ( trans
+                        (snocRightEq spr sm (plus s3 se) sa)
+                        (congPlusR sa (congPlusL spr (congPlusL sm eqNode)))
+                    )
+         in case eqFin of
+                Refl -> Deep (plus spr (plus (plus sm s3) (plus se sa))) pr (snocFTNodeWith s3 m (Node3 s3 b c d)) (Two e a)
+    Single (Node3 sm _ _ _) ->
+        let s3 = plus sb (plus sc sd)
+            eqA = plusAssoc sm s3 (plus se sa)
+            eqB = congPlusL sm (sym (plusAssoc s3 se sa))
+            eqC = congPlusL spr (trans eqA eqB)
+            eqNode =
+                trans
+                    (plusAssoc sb (plus sc sd) se)
+                    (congPlusL sb (plusAssoc sc sd se))
+            eqFin =
+                trans
+                    eqC
+                    ( trans
+                        (snocRightEq spr sm (plus s3 se) sa)
+                        (congPlusR sa (congPlusL spr (congPlusL sm eqNode)))
+                    )
+         in case eqFin of
+                Refl -> Deep (plus spr (plus (plus sm s3) (plus se sa))) pr (snocFTNodeWith s3 m (Node3 s3 b c d)) (Two e a)
+    Deep sm _ _ _ ->
+        let s3 = plus sb (plus sc sd)
+            eqA = plusAssoc sm s3 (plus se sa)
+            eqB = congPlusL sm (sym (plusAssoc s3 se sa))
+            eqC = congPlusL spr (trans eqA eqB)
+            eqNode =
+                trans
+                    (plusAssoc sb (plus sc sd) se)
+                    (congPlusL sb (plusAssoc sc sd se))
+            eqFin =
+                trans
+                    eqC
+                    ( trans
+                        (snocRightEq spr sm (plus s3 se) sa)
+                        (congPlusR sa (congPlusL spr (congPlusL sm eqNode)))
+                    )
+         in case eqFin of
+                Refl -> Deep (plus spr (plus (plus sm s3) (plus se sa))) pr (snocFTNodeWith s3 m (Node3 s3 b c d)) (Two e a)
+
+snocFTNodePr ::
+    forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) l ->
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus l (plus m r)) k)
+snocFTNodePr pr m sf sa a = case pr of
+    One x -> case x of
+        Node2 sx _ _ -> snocFTNodeSf pr sx m sf sa a
+        Node3 sx _ _ _ -> snocFTNodeSf pr sx m sf sa a
+    Two x y -> case x of
+        Node2 sx _ _ -> snocFTNodePr2 pr sx y m sf sa a
+        Node3 sx _ _ _ -> snocFTNodePr2 pr sx y m sf sa a
+    Three x y z -> case x of
+        Node2 sx _ _ -> snocFTNodePr3a pr sx y z m sf sa a
+        Node3 sx _ _ _ -> snocFTNodePr3a pr sx y z m sf sa a
+    Four w x y z -> case w of
+        Node2 sw _ _ -> snocFTNodePr4a pr sw x y z m sf sa a
+        Node3 sw _ _ _ -> snocFTNodePr4a pr sw x y z m sf sa a
+
+snocFTNodePr2 ::
+    forall {f :: Nat -> Type} {a1 :: Nat} {b1 :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) (plus a1 b1) ->
+    foreach (sx :: Nat) ->
+    (sx ~ a1) =>
+    Node f b1 ->
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus (plus a1 b1) (plus m r)) k)
+snocFTNodePr2 pr sx y m sf sa a = case y of
+    Node2 sy _ _ -> snocFTNodeSf pr (plus sx sy) m sf sa a
+    Node3 sy _ _ _ -> snocFTNodeSf pr (plus sx sy) m sf sa a
+
+snocFTNodePr3a ::
+    forall {f :: Nat -> Type} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) (plus a1 (plus b1 c1)) ->
+    foreach (sx :: Nat) ->
+    (sx ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus (plus a1 (plus b1 c1)) (plus m r)) k)
+snocFTNodePr3a pr sx y z m sf sa a = case y of
+    Node2 sy _ _ -> snocFTNodePr3b pr sx sy z m sf sa a
+    Node3 sy _ _ _ -> snocFTNodePr3b pr sx sy z m sf sa a
+
+snocFTNodePr3b ::
+    forall {f :: Nat -> Type} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) (plus a1 (plus b1 c1)) ->
+    foreach (sx :: Nat) ->
+    foreach (sy :: Nat) ->
+    (sx ~ a1, sy ~ b1) =>
+    Node f c1 ->
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus (plus a1 (plus b1 c1)) (plus m r)) k)
+snocFTNodePr3b pr sx sy z m sf sa a = case z of
+    Node2 sz _ _ -> snocFTNodeSf pr (plus sx (plus sy sz)) m sf sa a
+    Node3 sz _ _ _ -> snocFTNodeSf pr (plus sx (plus sy sz)) m sf sa a
+
+snocFTNodePr4a ::
+    forall {f :: Nat -> Type} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) (plus a1 (plus b1 (plus c1 d1))) ->
+    foreach (sw :: Nat) ->
+    (sw ~ a1) =>
+    Node f b1 ->
+    Node f c1 ->
+    Node f d1 ->
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus (plus a1 (plus b1 (plus c1 d1))) (plus m r)) k)
+snocFTNodePr4a pr sw x y z m sf sa a = case x of
+    Node2 sx _ _ -> snocFTNodePr4b pr sw sx y z m sf sa a
+    Node3 sx _ _ _ -> snocFTNodePr4b pr sw sx y z m sf sa a
+
+snocFTNodePr4b ::
+    forall {f :: Nat -> Type} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) (plus a1 (plus b1 (plus c1 d1))) ->
+    foreach (sw :: Nat) ->
+    foreach (sx :: Nat) ->
+    (sw ~ a1, sx ~ b1) =>
+    Node f c1 ->
+    Node f d1 ->
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus (plus a1 (plus b1 (plus c1 d1))) (plus m r)) k)
+snocFTNodePr4b pr sw sx y z m sf sa a = case y of
+    Node2 sy _ _ -> snocFTNodePr4c pr sw sx sy z m sf sa a
+    Node3 sy _ _ _ -> snocFTNodePr4c pr sw sx sy z m sf sa a
+
+snocFTNodePr4c ::
+    forall {f :: Nat -> Type} {a1 :: Nat} {b1 :: Nat} {c1 :: Nat} {d1 :: Nat} {m :: Nat} {r :: Nat} {k :: Nat}.
+    Digit (Node f) (plus a1 (plus b1 (plus c1 d1))) ->
+    foreach (sw :: Nat) ->
+    foreach (sx :: Nat) ->
+    foreach (sy :: Nat) ->
+    (sw ~ a1, sx ~ b1, sy ~ c1) =>
+    Node f d1 ->
+    FingerTree (Node (Node f)) m ->
+    Digit (Node f) r ->
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    Node f k ->
+    FingerTree (Node f) (plus (plus (plus a1 (plus b1 (plus c1 d1))) (plus m r)) k)
+snocFTNodePr4c pr sw sx sy z m sf sa a = case z of
+    Node2 sz _ _ -> snocFTNodeSf pr (plus sw (plus sx (plus sy sz))) m sf sa a
+    Node3 sz _ _ _ -> snocFTNodeSf pr (plus sw (plus sx (plus sy sz))) m sf sa a
+
+-- | Append a 'Node' of retained size @sa@ to a middle 'FingerTree' without 'Sigma' boxing.
+snocFTNodeWith ::
+    forall {f :: Nat -> Type} {n :: Nat} {k :: Nat}.
+    foreach (sa :: Nat) ->
+    (sa ~ k) =>
+    FingerTree (Node f) n ->
+    Node f k ->
+    FingerTree (Node f) (plus n k)
+snocFTNodeWith _ Empty a = Single a
+snocFTNodeWith sa (Single b) a = case b of
+    Node2 sb _ _ -> Deep (plus sb sa) (One b) Empty (One a)
+    Node3 sb _ _ _ -> Deep (plus sb sa) (One b) Empty (One a)
+snocFTNodeWith sa (Deep _ pr m sf) a = snocFTNodePr pr m sf sa a
+
+-- | Append a 'Node' to a middle 'FingerTree' without 'Measured' dictionary or 'Sigma' boxing.
+snocFTNode ::
+    forall {f :: Nat -> Type} {n :: Nat} {k :: Nat}.
+    FingerTree (Node f) n ->
+    Node f k ->
+    FingerTree (Node f) (plus n k)
+snocFTNode t a = case a of
+    Node2 sa _ _ -> snocFTNodeWith sa t a
+    Node3 sa _ _ _ -> snocFTNodeWith sa t a
+
 -- | Prepend an element of size @k@ to a 'FingerTree' of size @n@ in O(1) amortized time.
 consFT ::
     forall {f :: Nat -> Type} {k :: Nat} {n :: Nat}.
@@ -273,7 +1122,7 @@ consFT a (Deep _ pr m sf) = case measure a of
                                                 eq3 = congPlusL sa (sym (plusAssoc sb s3 smr))
                                              in castFT
                                                     (trans eq1 (trans eq2 eq3))
-                                                    (Deep (plus (plus sa sb) (plus (plus s3 sm) ssf)) (Two a b) (consFT n3 m) sf)
+                                                    (Deep (plus (plus sa sb) (plus (plus s3 sm) ssf)) (Two a b) (consFTNode n3 m) sf)
 
 -- | Append an element of size @k@ to a 'FingerTree' of size @n@ in O(1) amortized time.
 snocFT ::
@@ -338,7 +1187,7 @@ snocFT (Deep _ pr m sf) a = case measure pr of
                                                 )
                                      in castFT
                                             eqFin
-                                            (Deep (plus spr (plus (plus sm s3) (plus se sa))) pr (snocFT m n3) (Two e a))
+                                            (Deep (plus spr (plus (plus sm s3) (plus se sa))) pr (snocFTNode m n3) (Two e a))
 
 -- | Size-indexed list of middle elements carried during O(log(min(m, n))) concatenation.
 data MidList (f :: Nat -> Type) (n :: Nat) where
@@ -821,18 +1670,353 @@ singletonSeq x = Single (MkElem x)
 
 -- | Read the retained length of a sequence in O(1).
 lengthSeq :: forall {n :: Nat} {a}. Seq n a -> Nat
-lengthSeq s = case measure s of
-    Pair n _ -> n
+lengthSeq Empty = Zero
+lengthSeq (Single (MkElem _)) = Succ Zero
+lengthSeq (Deep s _ _ _) = s
+{-# INLINE lengthSeq #-}
 
--- | Prepend an element to a sequence in O(1) amortized time.
+-- | Construct a level-0 'Deep' sequence node with prefix size 2 and no 'Sigma' boxing.
+consSeqDeep2 ::
+    forall {a} {m :: Nat} {r :: Nat}.
+    Digit (Elem a) (Succ (Succ Zero)) ->
+    FingerTree (Node (Elem a)) m ->
+    Digit (Elem a) r ->
+    Seq (Succ (Succ (plus m r))) a
+consSeqDeep2 pr m sf = case m of
+    Empty -> case sf of
+        One (MkElem _) -> Deep (Succ (Succ (Succ Zero))) pr m sf
+        Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ Zero)))) pr m sf
+        Three (MkElem _) (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ Zero))))) pr m sf
+        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+            Deep (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) pr m sf
+    Single (Node2 sm _ _) -> consSeqDeep2M pr m sm sf
+    Single (Node3 sm _ _ _) -> consSeqDeep2M pr m sm sf
+    Deep sm _ _ _ -> consSeqDeep2M pr m sm sf
+
+consSeqDeep2M ::
+    forall {a} {m :: Nat} {r :: Nat}.
+    Digit (Elem a) (Succ (Succ Zero)) ->
+    FingerTree (Node (Elem a)) m ->
+    foreach (sm :: Nat) ->
+    (sm ~ m) =>
+    Digit (Elem a) r ->
+    Seq (Succ (Succ (plus m r))) a
+consSeqDeep2M pr m sm sf = case sf of
+    One (MkElem _) -> Deep (Succ (Succ (plus sm (Succ Zero)))) pr m sf
+    Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ Zero))))) pr m sf
+    Three (MkElem _) (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))) pr m sf
+    Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+        Deep (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))) pr m sf
+
+-- | Construct a level-0 'Deep' sequence node with prefix size 3 and no 'Sigma' boxing.
+consSeqDeep3 ::
+    forall {a} {m :: Nat} {r :: Nat}.
+    Digit (Elem a) (Succ (Succ (Succ Zero))) ->
+    FingerTree (Node (Elem a)) m ->
+    Digit (Elem a) r ->
+    Seq (Succ (Succ (Succ (plus m r)))) a
+consSeqDeep3 pr m sf = case m of
+    Empty -> case sf of
+        One (MkElem _) -> Deep (Succ (Succ (Succ (Succ Zero)))) pr m sf
+        Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ Zero))))) pr m sf
+        Three (MkElem _) (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) pr m sf
+        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+            Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) pr m sf
+    Single (Node2 sm _ _) -> consSeqDeep3M pr m sm sf
+    Single (Node3 sm _ _ _) -> consSeqDeep3M pr m sm sf
+    Deep sm _ _ _ -> consSeqDeep3M pr m sm sf
+
+consSeqDeep3M ::
+    forall {a} {m :: Nat} {r :: Nat}.
+    Digit (Elem a) (Succ (Succ (Succ Zero))) ->
+    FingerTree (Node (Elem a)) m ->
+    foreach (sm :: Nat) ->
+    (sm ~ m) =>
+    Digit (Elem a) r ->
+    Seq (Succ (Succ (Succ (plus m r)))) a
+consSeqDeep3M pr m sm sf = case sf of
+    One (MkElem _) -> Deep (Succ (Succ (Succ (plus sm (Succ Zero))))) pr m sf
+    Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (plus sm (Succ (Succ Zero)))))) pr m sf
+    Three (MkElem _) (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero))))))) pr m sf
+    Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+        Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero)))))))) pr m sf
+
+-- | Construct a level-0 'Deep' sequence node with prefix size 4 and no 'Sigma' boxing.
+consSeqDeep4 ::
+    forall {a} {m :: Nat} {r :: Nat}.
+    Digit (Elem a) (Succ (Succ (Succ (Succ Zero)))) ->
+    FingerTree (Node (Elem a)) m ->
+    Digit (Elem a) r ->
+    Seq (Succ (Succ (Succ (Succ (plus m r))))) a
+consSeqDeep4 pr m sf = case m of
+    Empty -> case sf of
+        One (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ Zero))))) pr m sf
+        Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) pr m sf
+        Three (MkElem _) (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) pr m sf
+        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+            Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) pr m sf
+    Single (Node2 sm _ _) -> consSeqDeep4M pr m sm sf
+    Single (Node3 sm _ _ _) -> consSeqDeep4M pr m sm sf
+    Deep sm _ _ _ -> consSeqDeep4M pr m sm sf
+
+consSeqDeep4M ::
+    forall {a} {m :: Nat} {r :: Nat}.
+    Digit (Elem a) (Succ (Succ (Succ (Succ Zero)))) ->
+    FingerTree (Node (Elem a)) m ->
+    foreach (sm :: Nat) ->
+    (sm ~ m) =>
+    Digit (Elem a) r ->
+    Seq (Succ (Succ (Succ (Succ (plus m r))))) a
+consSeqDeep4M pr m sm sf = case sf of
+    One (MkElem _) -> Deep (Succ (Succ (Succ (Succ (plus sm (Succ Zero)))))) pr m sf
+    Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ Zero))))))) pr m sf
+    Three (MkElem _) (MkElem _) (MkElem _) ->
+        Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))))) pr m sf
+    Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+        Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))))) pr m sf
+
+-- | Prepend an element to a sequence in O(1) amortized time without 'Sigma' boxing.
 consSeq :: forall {n :: Nat} {a}. a -> Seq n a -> Seq (Succ n) a
-consSeq x s = consFT (MkElem x) s
+consSeq x Empty = Single (MkElem x)
+consSeq x (Single b@(MkElem _)) = Deep (Succ (Succ Zero)) (One (MkElem x)) Empty (One b)
+consSeq x (Deep _ pr m sf) = case pr of
+    One b@(MkElem _) -> consSeqDeep2 (Two (MkElem x) b) m sf
+    Two b@(MkElem _) c@(MkElem _) -> consSeqDeep3 (Three (MkElem x) b c) m sf
+    Three b@(MkElem _) c@(MkElem _) d@(MkElem _) -> consSeqDeep4 (Four (MkElem x) b c d) m sf
+    Four b@(MkElem _) c@(MkElem _) d@(MkElem _) e@(MkElem _) ->
+        consSeqDeep2
+            (Two (MkElem x) b)
+            (consFTNodeWith (Succ (Succ (Succ Zero))) (Node3 (Succ (Succ (Succ Zero))) c d e) m)
+            sf
+{-# INLINABLE consSeq #-}
 
--- | Append an element to a sequence in O(1) amortized time.
+-- | Construct a level-0 'Deep' sequence node after appending one element to a 'One' suffix.
+snocSeqDeep1 ::
+    forall {a} {l :: Nat} {m :: Nat}.
+    Digit (Elem a) l ->
+    FingerTree (Node (Elem a)) m ->
+    Digit (Elem a) (Succ (Succ Zero)) ->
+    Seq (Succ (plus l (plus m (Succ Zero)))) a
+snocSeqDeep1 pr m sf' = case m of
+    Empty -> case pr of
+        One (MkElem _) -> Deep (Succ (Succ (Succ Zero))) pr m sf'
+        Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ Zero)))) pr m sf'
+        Three (MkElem _) (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ Zero))))) pr m sf'
+        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+            Deep (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) pr m sf'
+    Single (Node2 sm _ _) -> case plusSucc sm (Succ Zero) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ Zero)))) pr m sf'
+            Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ Zero))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ Zero)))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ Zero))))))) pr m sf'
+    Single (Node3 sm _ _ _) -> case plusSucc sm (Succ Zero) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ Zero)))) pr m sf'
+            Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ Zero))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ Zero)))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ Zero))))))) pr m sf'
+    Deep sm _ _ _ -> case plusSucc sm (Succ Zero) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ Zero)))) pr m sf'
+            Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ Zero))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ Zero)))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ Zero))))))) pr m sf'
+
+-- | Construct a level-0 'Deep' sequence node after appending one element to a 'Two' suffix.
+snocSeqDeep2 ::
+    forall {a} {l :: Nat} {m :: Nat}.
+    Digit (Elem a) l ->
+    FingerTree (Node (Elem a)) m ->
+    Digit (Elem a) (Succ (Succ (Succ Zero))) ->
+    Seq (Succ (plus l (plus m (Succ (Succ Zero))))) a
+snocSeqDeep2 pr m sf' = case m of
+    Empty -> case pr of
+        One (MkElem _) -> Deep (Succ (Succ (Succ (Succ Zero)))) pr m sf'
+        Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ Zero))))) pr m sf'
+        Three (MkElem _) (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) pr m sf'
+        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+            Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) pr m sf'
+    Single (Node2 sm _ _) -> case plusSucc sm (Succ (Succ Zero)) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ (Succ Zero))))) pr m sf'
+            Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero))))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))))) pr m sf'
+    Single (Node3 sm _ _ _) -> case plusSucc sm (Succ (Succ Zero)) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ (Succ Zero))))) pr m sf'
+            Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero))))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))))) pr m sf'
+    Deep sm _ _ _ -> case plusSucc sm (Succ (Succ Zero)) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ (Succ Zero))))) pr m sf'
+            Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero))))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ Zero)))))))) pr m sf'
+
+-- | Construct a level-0 'Deep' sequence node after appending one element to a 'Three' suffix.
+snocSeqDeep3 ::
+    forall {a} {l :: Nat} {m :: Nat}.
+    Digit (Elem a) l ->
+    FingerTree (Node (Elem a)) m ->
+    Digit (Elem a) (Succ (Succ (Succ (Succ Zero)))) ->
+    Seq (Succ (plus l (plus m (Succ (Succ (Succ Zero)))))) a
+snocSeqDeep3 pr m sf' = case m of
+    Empty -> case pr of
+        One (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ Zero))))) pr m sf'
+        Two (MkElem _) (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) pr m sf'
+        Three (MkElem _) (MkElem _) (MkElem _) ->
+            Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) pr m sf'
+        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+            Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) pr m sf'
+    Single (Node2 sm _ _) -> case plusSucc sm (Succ (Succ (Succ Zero))) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ (Succ (Succ Zero)))))) pr m sf'
+            Two (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero)))))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))))) pr m sf'
+    Single (Node3 sm _ _ _) -> case plusSucc sm (Succ (Succ (Succ Zero))) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ (Succ (Succ Zero)))))) pr m sf'
+            Two (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero)))))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))))) pr m sf'
+    Deep sm _ _ _ -> case plusSucc sm (Succ (Succ (Succ Zero))) of
+        Refl -> case pr of
+            One (MkElem _) -> Deep (Succ (plus sm (Succ (Succ (Succ (Succ Zero)))))) pr m sf'
+            Two (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))) pr m sf'
+            Three (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero)))))))) pr m sf'
+            Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))))) pr m sf'
+
+-- | Construct a level-0 'Deep' sequence node after spilling a full 'Four' suffix.
+snocSeqFour ::
+    forall {a} {l :: Nat} {m :: Nat}.
+    Digit (Elem a) l ->
+    FingerTree (Node (Elem a)) m ->
+    Node (Elem a) (Succ (Succ (Succ Zero))) ->
+    Digit (Elem a) (Succ (Succ Zero)) ->
+    Seq (Succ (plus l (plus m (Succ (Succ (Succ (Succ Zero))))))) a
+snocSeqFour pr m n3 sf' = case m of
+    Empty ->
+        let m' = Single n3
+         in case pr of
+                One (MkElem _) -> Deep (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) pr m' sf'
+                Two (MkElem _) (MkElem _) ->
+                    Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) pr m' sf'
+                Three (MkElem _) (MkElem _) (MkElem _) ->
+                    Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) pr m' sf'
+                Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                    Deep (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) pr m' sf'
+    Single (Node2 sm _ _) ->
+        case trans
+            (plusAssoc sm (Succ (Succ (Succ Zero))) (Succ (Succ Zero)))
+            (plusSucc sm (Succ (Succ (Succ (Succ Zero))))) of
+            Refl ->
+                let m' = snocFTNodeWith (Succ (Succ (Succ Zero))) m n3
+                 in case pr of
+                        One (MkElem _) ->
+                            Deep (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero)))) pr m' sf'
+                        Two (MkElem _) (MkElem _) ->
+                            Deep (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))) pr m' sf'
+                        Three (MkElem _) (MkElem _) (MkElem _) ->
+                            Deep
+                                (Succ (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))))
+                                pr
+                                m'
+                                sf'
+                        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                            Deep
+                                ( Succ
+                                    (Succ (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))))
+                                )
+                                pr
+                                m'
+                                sf'
+    Single (Node3 sm _ _ _) ->
+        case trans
+            (plusAssoc sm (Succ (Succ (Succ Zero))) (Succ (Succ Zero)))
+            (plusSucc sm (Succ (Succ (Succ (Succ Zero))))) of
+            Refl ->
+                let m' = snocFTNodeWith (Succ (Succ (Succ Zero))) m n3
+                 in case pr of
+                        One (MkElem _) ->
+                            Deep (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero)))) pr m' sf'
+                        Two (MkElem _) (MkElem _) ->
+                            Deep (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))) pr m' sf'
+                        Three (MkElem _) (MkElem _) (MkElem _) ->
+                            Deep
+                                (Succ (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))))
+                                pr
+                                m'
+                                sf'
+                        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                            Deep
+                                ( Succ
+                                    (Succ (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))))
+                                )
+                                pr
+                                m'
+                                sf'
+    Deep sm _ _ _ ->
+        case trans
+            (plusAssoc sm (Succ (Succ (Succ Zero))) (Succ (Succ Zero)))
+            (plusSucc sm (Succ (Succ (Succ (Succ Zero))))) of
+            Refl ->
+                let m' = snocFTNodeWith (Succ (Succ (Succ Zero))) m n3
+                 in case pr of
+                        One (MkElem _) ->
+                            Deep (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero)))) pr m' sf'
+                        Two (MkElem _) (MkElem _) ->
+                            Deep (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))) pr m' sf'
+                        Three (MkElem _) (MkElem _) (MkElem _) ->
+                            Deep
+                                (Succ (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))))
+                                pr
+                                m'
+                                sf'
+                        Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
+                            Deep
+                                ( Succ
+                                    (Succ (Succ (Succ (plus (plus sm (Succ (Succ (Succ Zero)))) (Succ (Succ Zero))))))
+                                )
+                                pr
+                                m'
+                                sf'
+
+-- | Append an element to a sequence in O(1) amortized time without 'Sigma' boxing.
 snocSeq :: forall {n :: Nat} {a}. Seq n a -> a -> Seq (Succ n) a
-snocSeq s x = case measure s of
-    Pair sn Refl -> case trans (plusSucc sn Zero) (cong Succ (plusZero sn)) of
-        Refl -> snocFT s (MkElem x)
+snocSeq Empty x = Single (MkElem x)
+snocSeq (Single b@(MkElem _)) x = Deep (Succ (Succ Zero)) (One b) Empty (One (MkElem x))
+snocSeq (Deep _ pr m sf) x = case sf of
+    One b@(MkElem _) -> snocSeqDeep1 pr m (Two b (MkElem x))
+    Two b@(MkElem _) c@(MkElem _) -> snocSeqDeep2 pr m (Three b c (MkElem x))
+    Three b@(MkElem _) c@(MkElem _) d@(MkElem _) -> snocSeqDeep3 pr m (Four b c d (MkElem x))
+    Four b@(MkElem _) c@(MkElem _) d@(MkElem _) e@(MkElem _) ->
+        snocSeqFour pr m (Node3 (Succ (Succ (Succ Zero))) b c d) (Two e (MkElem x))
+{-# INLINABLE snocSeq #-}
 
 -- | Left view of a size-indexed sequence.
 data SeqViewL (n :: Nat) (a :: Type) where
