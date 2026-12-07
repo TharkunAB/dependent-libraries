@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE LinearTypes #-}
@@ -31,7 +32,7 @@ module Data.Vec.Linear.Dependent (
     toVecLVec,
 ) where
 
-import Data.Fin.Dependent (Fin (..))
+import Data.Fin.Dependent (Fin (..), finToInt)
 import Data.Functor.Linear qualified as Data
 import Data.Linear.Dependent (
     Consumable (..),
@@ -41,8 +42,10 @@ import Data.Linear.Dependent (
     lseq,
  )
 import Data.Nat.Dependent (Nat (..), plus (..))
+import Data.Nat.Dependent.Properties (plusZero)
+import Data.Type.Equality.Dependent (cong, (:~:) (Refl))
 import Data.Vec.Dependent (Vec (..))
-import Prelude (Eq, Show)
+import Prelude (Eq, Int, Show, (+))
 
 -- | A Peano length-indexed vector whose elements are owned linearly.
 data LVec (n :: Nat) a where
@@ -114,10 +117,20 @@ lZipWithVec :: (a %1 -> b %1 -> c) -> LVec n a %1 -> LVec n b %1 -> LVec n c
 lZipWithVec _ LVNil LVNil = LVNil
 lZipWithVec f (LVCons x xs) (LVCons y ys) = LVCons (f x y) (lZipWithVec f xs ys)
 
+plusSuccL :: forall (n :: Nat). foreach (m :: Nat) -> plus m (Succ n) :~: Succ (plus m n)
+plusSuccL Zero = Refl
+plusSuccL (Succ m) = cong Succ (plusSuccL @n m)
+
+lRevAcc :: forall a {m :: Nat}. foreach (n :: Nat) -> LVec m a %1 -> LVec n a %1 -> LVec (plus n m) a
+lRevAcc n xs0 acc = case xs0 of
+    LVNil -> case plusZero n of
+        Refl -> acc
+    LVCons x (xs :: LVec m' a) -> case plusSuccL @m' n of
+        Refl -> lRevAcc (Succ n) xs (LVCons x acc)
+
 -- | Reverse a linear vector while preserving its length index.
 lReverseVec :: LVec n a %1 -> LVec n a
-lReverseVec LVNil = LVNil
-lReverseVec (LVCons x xs) = lSnocVec (lReverseVec xs) x
+lReverseVec xs = lRevAcc Zero xs LVNil
 
 -- | Left fold over a linear vector threading a linear accumulator.
 lFoldlVec :: (b %1 -> a %1 -> b) -> b %1 -> LVec n a %1 -> b
@@ -134,10 +147,33 @@ lReplicateVec :: forall a. foreach (n :: Nat) -> Ur a %1 -> LVec n (Ur a)
 lReplicateVec Zero (Ur _) = LVNil
 lReplicateVec (Succ n) (Ur x) = LVCons (Ur x) (lReplicateVec n (Ur x))
 
+-- | Shift witness embedding @Fin m@ into @Fin n@ at a cached offset.
+data LFinShift (m :: Nat) (n :: Nat) where
+    LFShiftRefl :: LFinShift n n
+    LFShiftStep :: !Int -> !(LFinShift (Succ m) n) -> LFinShift m n
+
+lFinShiftDepth :: LFinShift m n -> Int
+lFinShiftDepth LFShiftRefl = 0
+lFinShiftDepth (LFShiftStep d _) = d
+
+{-# NOINLINE [1] applyLFinShift #-}
+applyLFinShift :: LFinShift m n -> Fin m -> Fin n
+applyLFinShift LFShiftRefl i = i
+applyLFinShift (LFShiftStep _ s) i = applyLFinShift s (FS i)
+
+{-# RULES
+"finToInt/applyLFinShift" forall sh i.
+    finToInt (applyLFinShift sh i) = lFinShiftDepth sh + finToInt i
+#-}
+
 -- | Build a linear vector of length @n@ by calling a fresh-resource generator at each 'Fin' position.
+{-# INLINE lTabulateVec #-}
 lTabulateVec :: forall a. foreach (n :: Nat) -> (Fin n -> a) -> LVec n a
-lTabulateVec Zero _ = LVNil
-lTabulateVec (Succ n) f = LVCons (f FZ) (lTabulateVec n (\i -> f (FS i)))
+lTabulateVec n0 f = go n0 LFShiftRefl 0
+  where
+    go :: foreach (m :: Nat) -> LFinShift m n0 -> Int -> LVec m a
+    go Zero _ _ = LVNil
+    go (Succ m) sh !d = LVCons (f (applyLFinShift sh FZ)) (go m (LFShiftStep (d + 1) sh) (d + 1))
 
 {- | Linearly replace the element at checked position @Fin n@ and return the
 evicted element alongside the updated vector. Works for non-'Consumable'
