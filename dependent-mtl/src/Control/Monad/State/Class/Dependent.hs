@@ -3,6 +3,7 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE FunctionalDependencies #-}
 {-# LANGUAGE ListTuplePuns #-}
+{-# LANGUAGE StandaloneKindSignatures #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 
@@ -23,6 +24,7 @@ module Control.Monad.State.Class.Dependent (
     StateDiagCont,
 
     -- * Lawful MonadState capability class
+    LawfulMonadStateCore (..),
     LawfulMonadState (..),
     mGets,
     mModify,
@@ -32,8 +34,10 @@ import Control.Monad.Lawful.Dependent (
     BindComp,
     BindOp,
     LawfulMonad (..),
+    LawfulMonadCore (..),
     LiftOp,
     MonadEq,
+    MonadSpec,
     PureOp,
     mMap,
  )
@@ -42,19 +46,22 @@ import Control.Monad.Trans.Except.Dependent (
     ExceptStep,
     ExceptT (..),
     ExceptTEq (..),
-    runExceptT (..),
+    ExceptTSpec (..),
+    UnExceptTSpec,
  )
 import Control.Monad.Trans.Identity.Dependent (
     IdentityStep,
     IdentityT (..),
     IdentityTEq (..),
-    runIdentityT (..),
+    IdentityTSpec (..),
+    UnIdentityTSpec,
  )
 import Control.Monad.Trans.Reader.Dependent (
     ReaderStep,
     ReaderT (..),
     ReaderTEq (..),
-    UnReaderT,
+    ReaderTSpec (..),
+    UnReaderTSpec,
  )
 import Control.Monad.Trans.State.Dependent (
     GetOp,
@@ -62,69 +69,74 @@ import Control.Monad.Trans.State.Dependent (
     StateStep,
     StateT (..),
     StateTEq (..),
-    UnStateT,
+    UnStateTSpec,
     get,
     put,
  )
 import Control.Monad.Trans.Writer.Dependent (
-    UnWriterT,
+    UnWriterTSpec,
     WriterLiftCont,
     WriterStep,
     WriterT (..),
     WriterTEq (..),
+    WriterTSpec (..),
  )
 import Data.Kind (Type)
 import Data.Type.Equality.Dependent (U)
 import Prelude (Either (..))
 
 -- | Type-level bridge for 'mGet' in state-capable monad @m@.
-type family StateGetOp (s :: Type) (m :: Type -> Type) :: m s
+type StateGetOp :: forall (s :: Type) (m :: Type -> Type) -> MonadSpec m s
+type family StateGetOp s m
 
 -- | Type-level bridge for 'mPut' in state-capable monad @m@.
-type family StatePutOp (s :: Type) (m :: Type -> Type) (st' :: s) :: m ()
+type StatePutOp :: forall (s :: Type) (m :: Type -> Type) -> s -> MonadSpec m ()
+type family StatePutOp s m st'
 
 -- | Constant continuation ignoring @()@ for sequencing after 'mPut'.
-type StatePutSeq :: forall (m :: Type -> Type) (a :: Type). m a -> () %U -> m a
+type StatePutSeq :: forall (m :: Type -> Type) (a :: Type). MonadSpec m a -> () %U -> MonadSpec m a
 type StatePutSeq @m @a mx = \_ -> mx
 
 -- | Continuation feeding a read state directly into 'mPut'.
-type StatePutCont :: forall (s :: Type) (m :: Type -> Type). s %U -> m ()
+type StatePutCont :: forall (s :: Type) (m :: Type -> Type). s %U -> MonadSpec m ()
 type StatePutCont @s @m = \st -> StatePutOp s m st
 
 -- | Continuation ignoring @()@ and returning @pure st@.
-type StatePureCont :: forall (m :: Type -> Type) (s :: Type). s -> () %U -> m s
+type StatePureCont :: forall (m :: Type -> Type) (s :: Type). s -> () %U -> MonadSpec m s
 type StatePureCont @m @s st = \_ -> PureOp m s st
 
 -- | Inner continuation @\s2 -> k s1 s2@ for 'msGetGet'.
 type StateGetGetInner ::
     forall (s :: Type) (m :: Type -> Type) (a :: Type).
-    (s %U -> s %U -> m a) -> s -> s %U -> m a
+    (s %U -> s %U -> MonadSpec m a) -> s -> s %U -> MonadSpec m a
 type StateGetGetInner @s @m @a k s1 = \s2 -> k s1 s2
 
 -- | Nested @get >>= (\s2 -> k s1 s2)@ continuation for 'msGetGet'.
 type StateGetGetStep ::
     forall (s :: Type) (m :: Type -> Type) (a :: Type).
-    (s %U -> s %U -> m a) -> s %U -> m a
+    (s %U -> s %U -> MonadSpec m a) -> s %U -> MonadSpec m a
 type StateGetGetStep @s @m @a k = \s1 -> BindOp m s a (StateGetOp s m) (StateGetGetInner @s @m @a k s1)
 
 -- | Diagonal continuation @\st -> k st st@ for 'msGetGet'.
 type StateDiagCont ::
     forall (s :: Type) (m :: Type -> Type) (a :: Type).
-    (s %U -> s %U -> m a) -> s %U -> m a
+    (s %U -> s %U -> MonadSpec m a) -> s %U -> MonadSpec m a
 type StateDiagCont @s @m @a k = \st -> k st st
 
--- | Lawful mtl-style state capability class with verified Put-Get laws.
-class (LawfulMonad m) => LawfulMonadState (s :: Type) (m :: Type -> Type) | m -> s where
+-- | Computational mtl-style state capability class without proof methods.
+class (LawfulMonadCore m) => LawfulMonadStateCore (s :: Type) (m :: Type -> Type) | m -> s where
     -- | Read the current state.
     mGet :: m s
 
     -- | Overwrite the current state.
     mPut :: s -> m ()
 
+-- | Lawful mtl-style state capability class with verified Put-Get laws.
+class (LawfulMonad m, LawfulMonadStateCore s m) => LawfulMonadState (s :: Type) (m :: Type -> Type) | m -> s where
     -- | Associativity specialized to 'StateGetOp'.
     msGetAssoc ::
         forall a b.
-        forall (f :: s %U -> m a) (g :: a %U -> m b) ->
+        forall (f :: s %U -> MonadSpec m a) (g :: a %U -> MonadSpec m b) ->
         MonadEq
             m
             b
@@ -134,14 +146,14 @@ class (LawfulMonad m) => LawfulMonadState (s :: Type) (m :: Type -> Type) | m ->
     -- | Pointwise continuation congruence specialized to 'StateGetOp'.
     msGetCong ::
         forall a.
-        forall (f :: s %U -> m a) (g :: s %U -> m a) ->
+        forall (f :: s %U -> MonadSpec m a) (g :: s %U -> MonadSpec m a) ->
         (foreach (st :: s) -> MonadEq m a (f st) (g st)) ->
         MonadEq m a (BindOp m s a (StateGetOp s m) f) (BindOp m s a (StateGetOp s m) g)
 
     -- | Associativity specialized to 'StatePutOp'.
     msPutAssoc ::
         forall a b.
-        forall (f :: () %U -> m a) (g :: a %U -> m b) ->
+        forall (f :: () %U -> MonadSpec m a) (g :: a %U -> MonadSpec m b) ->
         foreach (st :: s) ->
         MonadEq
             m
@@ -152,7 +164,7 @@ class (LawfulMonad m) => LawfulMonadState (s :: Type) (m :: Type -> Type) | m ->
     -- | Continuation congruence specialized to 'StatePutOp'.
     msPutCong ::
         forall a.
-        forall (f :: () %U -> m a) (g :: () %U -> m a) ->
+        forall (f :: () %U -> MonadSpec m a) (g :: () %U -> MonadSpec m a) ->
         foreach (st :: s) ->
         MonadEq m a (f '()) (g '()) ->
         MonadEq m a (BindOp m () a (StatePutOp s m st) f) (BindOp m () a (StatePutOp s m st) g)
@@ -179,7 +191,7 @@ class (LawfulMonad m) => LawfulMonadState (s :: Type) (m :: Type -> Type) | m ->
     -- | State law (Get-Get): @get >>= (\s1 -> get >>= (\s2 -> k s1 s2)) == get >>= (\s -> k s s)@.
     msGetGet ::
         forall a.
-        forall (k :: s %U -> s %U -> m a) ->
+        forall (k :: s %U -> s %U -> MonadSpec m a) ->
         MonadEq
             m
             a
@@ -187,37 +199,43 @@ class (LawfulMonad m) => LawfulMonadState (s :: Type) (m :: Type -> Type) | m ->
             (BindOp m s a (StateGetOp s m) (StateDiagCont @s @m @a k))
 
 -- | Project a value from the current state.
-mGets :: forall s m a. (LawfulMonadState s m) => (s -> a) -> m a
+mGets :: forall s m a. (LawfulMonadStateCore s m) => (s -> a) -> m a
 mGets f = mMap f mGet
+{-# INLINE mGets #-}
 
 -- | Update the current state using a pure function.
-mModify :: forall s m. (LawfulMonadState s m) => (s -> s) -> m ()
+mModify :: forall s m. (LawfulMonadStateCore s m) => (s -> s) -> m ()
 mModify f = mBind mGet (\st -> mPut (f st))
+{-# INLINE mModify #-}
 
 -- Base instance: StateT s m
 
 type instance StateGetOp s (StateT s m) = GetOp @s @m
 type instance StatePutOp s (StateT s m) st' = PutOp @s @m st'
 
-instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
+instance (LawfulMonadCore m) => LawfulMonadStateCore s (StateT s m) where
     mGet = get
+    {-# INLINE mGet #-}
     mPut = put
+    {-# INLINE mPut #-}
+
+instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
     msGetAssoc @a @b f g =
         MkStateTEq
             ( \st ->
                 mTrans
                     (type (BindOp m (a, s) (b, s) (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f)) (StateStep @s @m @a @b g)))
-                    (type (BindOp m (a, s) (b, s) (UnStateT (f st) st) (StateStep @s @m @a @b g)))
+                    (type (BindOp m (a, s) (b, s) (UnStateTSpec (f st) st) (StateStep @s @m @a @b g)))
                     (type (BindOp m (s, s) (b, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g))))
                     ( mBindCongL
                         (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f)))
-                        (type (UnStateT (f st) st))
+                        (type (UnStateTSpec (f st) st))
                         (type (StateStep @s @m @a @b g))
                         (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a f)))
                     )
                     ( mSym
                         (type (BindOp m (s, s) (b, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g))))
-                        (type (BindOp m (a, s) (b, s) (UnStateT (f st) st) (StateStep @s @m @a @b g)))
+                        (type (BindOp m (a, s) (b, s) (UnStateTSpec (f st) st) (StateStep @s @m @a @b g)))
                         (mLeftId (type '(st, st)) (type (StateStep @s @m @s @b (BindComp @(StateT s m) @s @a @b f g))))
                     )
             )
@@ -226,17 +244,17 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
             ( \st ->
                 mTrans
                     (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a f)))
-                    (type (UnStateT (f st) st))
+                    (type (UnStateTSpec (f st) st))
                     (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g)))
                     (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a f)))
                     ( mTrans
-                        (type (UnStateT (f st) st))
-                        (type (UnStateT (g st) st))
+                        (type (UnStateTSpec (f st) st))
+                        (type (UnStateTSpec (g st) st))
                         (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g)))
                         (case fg st of MkStateTEq eqSt -> eqSt st)
                         ( mSym
                             (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a g)))
-                            (type (UnStateT (g st) st))
+                            (type (UnStateTSpec (g st) st))
                             (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a g)))
                         )
                     )
@@ -246,17 +264,17 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
             ( \_ ->
                 mTrans
                     (type (BindOp m (a, s) (b, s) (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f)) (StateStep @s @m @a @b g)))
-                    (type (BindOp m (a, s) (b, s) (UnStateT (f '()) st) (StateStep @s @m @a @b g)))
+                    (type (BindOp m (a, s) (b, s) (UnStateTSpec (f '()) st) (StateStep @s @m @a @b g)))
                     (type (BindOp m ((), s) (b, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g))))
                     ( mBindCongL
                         (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f)))
-                        (type (UnStateT (f '()) st))
+                        (type (UnStateTSpec (f '()) st))
                         (type (StateStep @s @m @a @b g))
                         (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @a f)))
                     )
                     ( mSym
                         (type (BindOp m ((), s) (b, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g))))
-                        (type (BindOp m (a, s) (b, s) (UnStateT (f '()) st) (StateStep @s @m @a @b g)))
+                        (type (BindOp m (a, s) (b, s) (UnStateTSpec (f '()) st) (StateStep @s @m @a @b g)))
                         (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @b (BindComp @(StateT s m) @() @a @b f g))))
                     )
             )
@@ -265,17 +283,17 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
             ( \_ ->
                 mTrans
                     (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a f)))
-                    (type (UnStateT (f '()) st))
+                    (type (UnStateTSpec (f '()) st))
                     (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g)))
                     (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @a f)))
                     ( mTrans
-                        (type (UnStateT (f '()) st))
-                        (type (UnStateT (g '()) st))
+                        (type (UnStateTSpec (f '()) st))
+                        (type (UnStateTSpec (g '()) st))
                         (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g)))
                         (case fg of MkStateTEq eqSt -> eqSt st)
                         ( mSym
                             (type (BindOp m ((), s) (a, s) (PureOp m ((), s) '( '(), st)) (StateStep @s @m @() @a g)))
-                            (type (UnStateT (g '()) st))
+                            (type (UnStateTSpec (g '()) st))
                             (mLeftId (type '( '(), st)) (type (StateStep @s @m @() @a g)))
                         )
                     )
@@ -317,36 +335,40 @@ instance (LawfulMonad m) => LawfulMonadState s (StateT s m) where
             ( \st ->
                 mTrans
                     (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k))))
-                    (type (UnStateT (k st st) st))
+                    (type (UnStateTSpec (k st st) st))
                     (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k))))
                     ( mTrans
                         (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k))))
                         (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateGetGetInner @s @(StateT s m) @a k st))))
-                        (type (UnStateT (k st st) st))
+                        (type (UnStateTSpec (k st st) st))
                         (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (StateGetGetStep @s @(StateT s m) @a k))))
                         (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (StateGetGetInner @s @(StateT s m) @a k st))))
                     )
                     ( mSym
                         (type (BindOp m (s, s) (a, s) (PureOp m (s, s) '(st, st)) (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k))))
-                        (type (UnStateT (k st st) st))
+                        (type (UnStateTSpec (k st st) st))
                         (mLeftId (type '(st, st)) (type (StateStep @s @m @s @a (StateDiagCont @s @(StateT s m) @a k))))
                     )
             )
 
 -- Lifting instance: IdentityT m
 
--- | Unwrap a binary continuation inside 'IdentityT'.
+-- | Unwrap a binary continuation inside 'IdentityTSpec'.
 type IdGetGetK ::
     forall (s :: Type) (m :: Type -> Type) (a :: Type).
-    (s %U -> s %U -> IdentityT m a) -> s %U -> s %U -> m a
-type IdGetGetK @s @m @a k = \s1 s2 -> runIdentityT (k s1 s2)
+    (s %U -> s %U -> IdentityTSpec m a) -> s %U -> s %U -> MonadSpec m a
+type IdGetGetK @s @m @a k = \s1 s2 -> UnIdentityTSpec (k s1 s2)
 
-type instance StateGetOp s (IdentityT m) = MkIdentityT (StateGetOp s m)
-type instance StatePutOp s (IdentityT m) st' = MkIdentityT (StatePutOp s m st')
+type instance StateGetOp s (IdentityT m) = MkIdentityTSpec (StateGetOp s m)
+type instance StatePutOp s (IdentityT m) st' = MkIdentityTSpec (StatePutOp s m st')
+
+instance (LawfulMonadStateCore s m) => LawfulMonadStateCore s (IdentityT m) where
+    mGet = MkIdentityT mGet
+    {-# INLINE mGet #-}
+    mPut st = MkIdentityT (mPut st)
+    {-# INLINE mPut #-}
 
 instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
-    mGet = MkIdentityT mGet
-    mPut st = MkIdentityT (mPut st)
     msGetAssoc @a @b f g =
         MkIdentityTEq
             ( mTrans
@@ -357,7 +379,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                 ( msGetCong
                     (type (BindComp @m @s @a @b (IdentityStep @m @s @a f) (IdentityStep @m @a @b g)))
                     (type (IdentityStep @m @s @b (BindComp @(IdentityT m) @s @a @b f g)))
-                    (\st -> mRefl (type (BindOp m a b (runIdentityT (f st)) (IdentityStep @m @a @b g))))
+                    (\st -> mRefl (type (BindOp m a b (UnIdentityTSpec (f st)) (IdentityStep @m @a @b g))))
                 )
             )
     msGetCong @a f g fg =
@@ -378,7 +400,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     (type (BindComp @m @() @a @b (IdentityStep @m @() @a f) (IdentityStep @m @a @b g)))
                     (type (IdentityStep @m @() @b (BindComp @(IdentityT m) @() @a @b f g)))
                     st
-                    (mRefl (type (BindOp m a b (runIdentityT (f '())) (IdentityStep @m @a @b g))))
+                    (mRefl (type (BindOp m a b (UnIdentityTSpec (f '())) (IdentityStep @m @a @b g))))
                 )
             )
     msPutCong @a f g st (MkIdentityTEq fg) =
@@ -449,7 +471,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                         msGetCong
                             (type (IdentityStep @m @s @a (StateGetGetInner @s @(IdentityT m) @a k s1)))
                             (type (StateGetGetInner @s @m @a (IdGetGetK @s @m @a k) s1))
-                            (\s2 -> mRefl (type (runIdentityT (k s1 s2))))
+                            (\s2 -> mRefl (type (UnIdentityTSpec (k s1 s2))))
                     )
                 )
                 ( mTrans
@@ -460,25 +482,29 @@ instance (LawfulMonadState s m) => LawfulMonadState s (IdentityT m) where
                     ( msGetCong
                         (type (StateDiagCont @s @m @a (IdGetGetK @s @m @a k)))
                         (type (IdentityStep @m @s @a (StateDiagCont @s @(IdentityT m) @a k)))
-                        (\st -> mRefl (type (runIdentityT (k st st))))
+                        (\st -> mRefl (type (UnIdentityTSpec (k st st))))
                     )
                 )
             )
 
 -- Lifting instance: ReaderT r m
 
--- | Unwrap a binary continuation inside 'ReaderT' at environment @env@.
+-- | Unwrap a binary continuation inside 'ReaderTSpec' at environment @env@.
 type ReaderGetGetK ::
     forall (r :: Type) (s :: Type) (m :: Type -> Type) (a :: Type).
-    (s %U -> s %U -> ReaderT r m a) -> r -> s %U -> s %U -> m a
-type ReaderGetGetK @r @s @m @a k env = \s1 s2 -> UnReaderT (k s1 s2) env
+    (s %U -> s %U -> ReaderTSpec r m a) -> r -> s %U -> s %U -> MonadSpec m a
+type ReaderGetGetK @r @s @m @a k env = \s1 s2 -> UnReaderTSpec (k s1 s2) env
 
-type instance StateGetOp s (ReaderT r m) = MkReaderT (\_ -> StateGetOp s m)
-type instance StatePutOp s (ReaderT r m) st' = MkReaderT (\_ -> StatePutOp s m st')
+type instance StateGetOp s (ReaderT r m) = MkReaderTSpec (\_ -> StateGetOp s m)
+type instance StatePutOp s (ReaderT r m) st' = MkReaderTSpec (\_ -> StatePutOp s m st')
+
+instance (LawfulMonadStateCore s m) => LawfulMonadStateCore s (ReaderT r m) where
+    mGet = MkReaderT (\_ -> mGet)
+    {-# INLINE mGet #-}
+    mPut st = MkReaderT (\_ -> mPut st)
+    {-# INLINE mPut #-}
 
 instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
-    mGet = MkReaderT (\_ -> mGet)
-    mPut st = MkReaderT (\_ -> mPut st)
     msGetAssoc @a @b f g =
         MkReaderTEq
             ( \env ->
@@ -490,7 +516,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                     ( msGetCong
                         (type (BindComp @m @s @a @b (ReaderStep @r @m @s @a f env) (ReaderStep @r @m @a @b g env)))
                         (type (ReaderStep @r @m @s @b (BindComp @(ReaderT r m) @s @a @b f g) env))
-                        (\st -> mRefl (type (BindOp m a b (UnReaderT (f st) env) (ReaderStep @r @m @a @b g env))))
+                        (\st -> mRefl (type (BindOp m a b (UnReaderTSpec (f st) env) (ReaderStep @r @m @a @b g env))))
                     )
             )
     msGetCong @a f g fg =
@@ -513,7 +539,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                         (type (BindComp @m @() @a @b (ReaderStep @r @m @() @a f env) (ReaderStep @r @m @a @b g env)))
                         (type (ReaderStep @r @m @() @b (BindComp @(ReaderT r m) @() @a @b f g) env))
                         st
-                        (mRefl (type (BindOp m a b (UnReaderT (f '()) env) (ReaderStep @r @m @a @b g env))))
+                        (mRefl (type (BindOp m a b (UnReaderTSpec (f '()) env) (ReaderStep @r @m @a @b g env))))
                     )
             )
     msPutCong @a f g st (MkReaderTEq fg) =
@@ -588,7 +614,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                             msGetCong
                                 (type (ReaderStep @r @m @s @a (StateGetGetInner @s @(ReaderT r m) @a k s1) env))
                                 (type (StateGetGetInner @s @m @a (ReaderGetGetK @r @s @m @a k env) s1))
-                                (\s2 -> mRefl (type (UnReaderT (k s1 s2) env)))
+                                (\s2 -> mRefl (type (UnReaderTSpec (k s1 s2) env)))
                         )
                     )
                     ( mTrans
@@ -599,7 +625,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
                         ( msGetCong
                             (type (StateDiagCont @s @m @a (ReaderGetGetK @r @s @m @a k env)))
                             (type (ReaderStep @r @m @s @a (StateDiagCont @s @(ReaderT r m) @a k) env))
-                            (\st -> mRefl (type (UnReaderT (k st st) env)))
+                            (\st -> mRefl (type (UnReaderTSpec (k st st) env)))
                         )
                     )
             )
@@ -609,21 +635,21 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ReaderT r m) where
 type instance StateGetOp s (ExceptT e m) = LiftOp (ExceptT e) m s (StateGetOp s m)
 type instance StatePutOp s (ExceptT e m) st' = LiftOp (ExceptT e) m () (StatePutOp s m st')
 
--- | Helper: unwrap @ExceptT@ continuation for direct binding inside @m@.
+-- | Helper: unwrap @ExceptTSpec@ continuation for direct binding inside @m@.
 type ExceptUnwrapCont ::
     forall (e :: Type) (m :: Type -> Type) (a :: Type) (b :: Type).
-    (a %U -> ExceptT e m b) -> a %U -> m (Either e b)
-type ExceptUnwrapCont @e @m @a @b k = \x -> runExceptT (k x)
+    (a %U -> ExceptTSpec e m b) -> a %U -> MonadSpec m (Either e b)
+type ExceptUnwrapCont @e @m @a @b k = \x -> UnExceptTSpec (k x)
 
--- | Unwrap a binary continuation inside 'ExceptT'.
+-- | Unwrap a binary continuation inside 'ExceptTSpec'.
 type ExceptGetGetK ::
     forall (e :: Type) (s :: Type) (m :: Type -> Type) (a :: Type).
-    (s %U -> s %U -> ExceptT e m a) -> s %U -> s %U -> m (Either e a)
-type ExceptGetGetK @e @s @m @a k = \s1 s2 -> runExceptT (k s1 s2)
+    (s %U -> s %U -> ExceptTSpec e m a) -> s %U -> s %U -> MonadSpec m (Either e a)
+type ExceptGetGetK @e @s @m @a k = \s1 s2 -> UnExceptTSpec (k s1 s2)
 
 -- | Simplify @BindOp m (Either e s) (Either e a) (BindOp m s (Either e s) get ExceptLiftCont) (ExceptStep k)@.
 exceptGetCollapse ::
-    forall e s m a (k :: s %U -> ExceptT e m a).
+    forall e s m a (k :: s %U -> ExceptTSpec e m a).
     (LawfulMonadState s m) =>
     MonadEq
         m
@@ -644,7 +670,7 @@ exceptGetCollapse =
 
 -- | Simplify @BindOp m (Either e ()) (Either e a) (BindOp m () (Either e ()) (put st) ExceptLiftCont) (ExceptStep k)@.
 exceptPutCollapse ::
-    forall e s m a (k :: () %U -> ExceptT e m a).
+    forall e s m a (k :: () %U -> ExceptTSpec e m a).
     (LawfulMonadState s m) =>
     foreach (st :: s) ->
     MonadEq
@@ -665,9 +691,13 @@ exceptPutCollapse st =
             (mLeftId (type (Right '())) (type (ExceptStep @e @m @() @a k)))
         )
 
-instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
+instance (LawfulMonadStateCore s m) => LawfulMonadStateCore s (ExceptT e m) where
     mGet = MkExceptT (mBind mGet (\st -> mPure (Right st)))
+    {-# INLINE mGet #-}
     mPut st = MkExceptT (mBind (mPut st) (\u -> mPure (Right u)))
+    {-# INLINE mPut #-}
+
+instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
     msGetAssoc @a @b f g =
         MkExceptTEq
             ( mTrans
@@ -692,7 +722,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                         ( msGetCong
                             (type (BindComp @m @s @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @s @a f) (ExceptStep @e @m @a @b g)))
                             (type (ExceptUnwrapCont @e @m @s @b (BindComp @(ExceptT e m) @s @a @b f g)))
-                            (\st -> mRefl (type (BindOp m (Either e a) (Either e b) (runExceptT (f st)) (ExceptStep @e @m @a @b g))))
+                            (\st -> mRefl (type (BindOp m (Either e a) (Either e b) (UnExceptTSpec (f st)) (ExceptStep @e @m @a @b g))))
                         )
                     )
                 )
@@ -750,7 +780,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                             (type (BindComp @m @() @(Either e a) @(Either e b) (ExceptUnwrapCont @e @m @() @a f) (ExceptStep @e @m @a @b g)))
                             (type (ExceptUnwrapCont @e @m @() @b (BindComp @(ExceptT e m) @() @a @b f g)))
                             st
-                            (mRefl (type (BindOp m (Either e a) (Either e b) (runExceptT (f '())) (ExceptStep @e @m @a @b g))))
+                            (mRefl (type (BindOp m (Either e a) (Either e b) (UnExceptTSpec (f '())) (ExceptStep @e @m @a @b g))))
                         )
                     )
                 )
@@ -939,7 +969,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                                 ( msGetCong
                                     (type (ExceptUnwrapCont @e @m @s @a (StateGetGetInner @s @(ExceptT e m) @a k s1)))
                                     (type (StateGetGetInner @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k) s1))
-                                    (\s2 -> mRefl (type (runExceptT (k s1 s2))))
+                                    (\s2 -> mRefl (type (UnExceptTSpec (k s1 s2))))
                                 )
                         )
                     )
@@ -956,7 +986,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
                         ( msGetCong
                             (type (StateDiagCont @s @m @(Either e a) (ExceptGetGetK @e @s @m @a k)))
                             (type (ExceptUnwrapCont @e @m @s @a (StateDiagCont @s @(ExceptT e m) @a k)))
-                            (\st -> mRefl (type (runExceptT (k st st))))
+                            (\st -> mRefl (type (UnExceptTSpec (k st st))))
                         )
                     )
                     ( mSym
@@ -972,21 +1002,21 @@ instance (LawfulMonadState s m) => LawfulMonadState s (ExceptT e m) where
 type instance StateGetOp s (WriterT w m) = LiftOp (WriterT w) m s (StateGetOp s m)
 type instance StatePutOp s (WriterT w m) st' = LiftOp (WriterT w) m () (StatePutOp s m st')
 
--- | Helper: unwrap @WriterT@ continuation at accumulator @acc@ for direct binding inside @m@.
+-- | Helper: unwrap @WriterTSpec@ continuation at accumulator @acc@ for direct binding inside @m@.
 type WriterUnwrapCont ::
     forall (w :: Type) (m :: Type -> Type) (a :: Type) (b :: Type).
-    (a %U -> WriterT w m b) -> w -> a %U -> m (b, w)
-type WriterUnwrapCont @w @m @a @b k acc = \x -> UnWriterT (k x) acc
+    (a %U -> WriterTSpec w m b) -> w -> a %U -> MonadSpec m (b, w)
+type WriterUnwrapCont @w @m @a @b k acc = \x -> UnWriterTSpec (k x) acc
 
--- | Unwrap a binary continuation inside 'WriterT' at accumulator @acc@.
+-- | Unwrap a binary continuation inside 'WriterTSpec' at accumulator @acc@.
 type WriterGetGetK ::
     forall (w :: Type) (s :: Type) (m :: Type -> Type) (a :: Type).
-    (s %U -> s %U -> WriterT w m a) -> w -> s %U -> s %U -> m (a, w)
-type WriterGetGetK @w @s @m @a k acc = \s1 s2 -> UnWriterT (k s1 s2) acc
+    (s %U -> s %U -> WriterTSpec w m a) -> w -> s %U -> s %U -> MonadSpec m (a, w)
+type WriterGetGetK @w @s @m @a k acc = \s1 s2 -> UnWriterTSpec (k s1 s2) acc
 
 -- | Simplify @BindOp m (s, w) (a, w) (BindOp m s (s, w) get (WriterLiftCont acc)) (WriterStep k)@.
 writerGetCollapse ::
-    forall w s m a (acc :: w) (k :: s %U -> WriterT w m a).
+    forall w s m a (acc :: w) (k :: s %U -> WriterTSpec w m a).
     (LawfulMonadState s m) =>
     MonadEq
         m
@@ -1007,7 +1037,7 @@ writerGetCollapse =
 
 -- | Simplify @BindOp m ((), w) (a, w) (BindOp m () ((), w) (put st) (WriterLiftCont acc)) (WriterStep k)@.
 writerPutCollapse ::
-    forall w s m a (acc :: w) (k :: () %U -> WriterT w m a).
+    forall w s m a (acc :: w) (k :: () %U -> WriterTSpec w m a).
     (LawfulMonadState s m) =>
     foreach (st :: s) ->
     MonadEq
@@ -1028,9 +1058,13 @@ writerPutCollapse st =
             (mLeftId (type '( '(), acc)) (type (WriterStep @w @m @() @a k)))
         )
 
-instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
+instance (LawfulMonadStateCore s m) => LawfulMonadStateCore s (WriterT w m) where
     mGet = MkWriterT (\acc -> mBind mGet (\st -> mPure (st, acc)))
+    {-# INLINE mGet #-}
     mPut st = MkWriterT (\acc -> mBind (mPut st) (\u -> mPure (u, acc)))
+    {-# INLINE mPut #-}
+
+instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
     msGetAssoc @a @b f g =
         MkWriterTEq
             ( \acc ->
@@ -1056,7 +1090,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                             ( msGetCong
                                 (type (BindComp @m @s @(a, w) @(b, w) (WriterUnwrapCont @w @m @s @a f acc) (WriterStep @w @m @a @b g)))
                                 (type (WriterUnwrapCont @w @m @s @b (BindComp @(WriterT w m) @s @a @b f g) acc))
-                                (\st -> mRefl (type (BindOp m (a, w) (b, w) (UnWriterT (f st) acc) (WriterStep @w @m @a @b g))))
+                                (\st -> mRefl (type (BindOp m (a, w) (b, w) (UnWriterTSpec (f st) acc) (WriterStep @w @m @a @b g))))
                             )
                         )
                     )
@@ -1116,7 +1150,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                 (type (BindComp @m @() @(a, w) @(b, w) (WriterUnwrapCont @w @m @() @a f acc) (WriterStep @w @m @a @b g)))
                                 (type (WriterUnwrapCont @w @m @() @b (BindComp @(WriterT w m) @() @a @b f g) acc))
                                 st
-                                (mRefl (type (BindOp m (a, w) (b, w) (UnWriterT (f '()) acc) (WriterStep @w @m @a @b g))))
+                                (mRefl (type (BindOp m (a, w) (b, w) (UnWriterTSpec (f '()) acc) (WriterStep @w @m @a @b g))))
                             )
                         )
                     )
@@ -1310,7 +1344,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                                     ( msGetCong
                                         (type (WriterUnwrapCont @w @m @s @a (StateGetGetInner @s @(WriterT w m) @a k s1) acc))
                                         (type (StateGetGetInner @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc) s1))
-                                        (\s2 -> mRefl (type (UnWriterT (k s1 s2) acc)))
+                                        (\s2 -> mRefl (type (UnWriterTSpec (k s1 s2) acc)))
                                     )
                             )
                         )
@@ -1327,7 +1361,7 @@ instance (LawfulMonadState s m) => LawfulMonadState s (WriterT w m) where
                             ( msGetCong
                                 (type (StateDiagCont @s @m @(a, w) (WriterGetGetK @w @s @m @a k acc)))
                                 (type (WriterUnwrapCont @w @m @s @a (StateDiagCont @s @(WriterT w m) @a k) acc))
-                                (\st -> mRefl (type (UnWriterT (k st st) acc)))
+                                (\st -> mRefl (type (UnWriterTSpec (k st st) acc)))
                             )
                         )
                         ( mSym

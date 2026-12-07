@@ -8,10 +8,13 @@ module Main (main) where
 import Control.Monad.Error.Class.Dependent (
     ErrorThrowOp,
     LawfulMonadError (..),
+    LawfulMonadErrorCore (..),
  )
 import Control.Monad.Lawful.Dependent (
     Identity (..),
-    LawfulMonad (..),
+    LawfulMonad (mPureW),
+    LawfulMonadCore (..),
+    MonadSpec,
     PureFun,
     PureOp,
     mSeq,
@@ -19,12 +22,14 @@ import Control.Monad.Lawful.Dependent (
  )
 import Control.Monad.Reader.Class.Dependent (
     LawfulMonadReader (..),
+    LawfulMonadReaderCore (..),
     mAsk,
     mrAskBindDrop,
     mrAskLocal,
  )
 import Control.Monad.State.Class.Dependent (
     LawfulMonadState (..),
+    LawfulMonadStateCore (..),
     mModify,
  )
 import Control.Monad.Trans.Except.Dependent (
@@ -49,6 +54,7 @@ import Control.Monad.Trans.Writer.Dependent (
  )
 import Control.Monad.Writer.Class.Dependent (
     LawfulMonadWriter (..),
+    LawfulMonadWriterCore (..),
     mTell,
     mwListenPure,
     mwListenTell,
@@ -66,10 +72,10 @@ assertBool label False = error ("Assertion failed: " <> label)
 -- | Polymorphic mtl computation using all four lawful capabilities simultaneously.
 polyProgram ::
     forall m.
-    ( LawfulMonadReader Nat m
-    , LawfulMonadState Nat m
-    , LawfulMonadError Bool m
-    , LawfulMonadWriter [Nat] m
+    ( LawfulMonadReaderCore Nat m
+    , LawfulMonadStateCore Nat m
+    , LawfulMonadErrorCore Bool m
+    , LawfulMonadWriterCore [Nat] m
     ) =>
     m (Nat, [Nat])
 polyProgram =
@@ -104,7 +110,7 @@ runStackB comp env st0 =
 
 -- | Witness equality in StackA at concrete inputs.
 checkEqA ::
-    forall a (x :: StackA a) (y :: StackA a).
+    forall a (x :: MonadSpec StackA a) (y :: MonadSpec StackA a).
     ReaderTEq Nat (StateT Nat (ExceptT Bool (WriterT [Nat] Identity))) a x y ->
     Nat ->
     Nat ->
@@ -118,7 +124,7 @@ checkEqA (MkReaderTEq r) env st acc =
 
 -- | Witness equality in StackB at concrete inputs.
 checkEqB ::
-    forall a (x :: StackB a) (y :: StackB a).
+    forall a (x :: MonadSpec StackB a) (y :: MonadSpec StackB a).
     WriterTEq [Nat] (ExceptT Bool (StateT Nat (ReaderT Nat Identity))) a x y ->
     Nat ->
     Nat ->
@@ -153,12 +159,10 @@ main = do
         (runStackB polyProgram two one == (Right ((five, [three, one]), [three, one]), five))
 
     -- Verify all four capability law families on StackA (Reader outer, Writer deepest)
-    let compA :: StackA Nat
-        compA = mPure two
-    checkEqA (mrLocalId compA) two one nilNat
-    checkEqA (mrLocalComp (type Succ) (type Succ) compA) two one nilNat
+    checkEqA (mrLocalId @Nat @StackA (type (PureOp StackA Nat two))) two one nilNat
+    checkEqA (mrLocalComp @Nat @StackA (type Succ) (type Succ) (type (PureOp StackA Nat two))) two one nilNat
     checkEqA (mrAskLocal @Nat @StackA @Succ) two one nilNat
-    checkEqA (mrAskBindDrop @Nat @StackA @Nat @compA) two one nilNat
+    checkEqA (mrAskBindDrop @Nat @StackA @Nat @(PureOp StackA Nat two)) two one nilNat
     checkEqA (msPutPut @Nat @StackA one two) two one nilNat
     checkEqA (msPutGet @Nat @StackA two) two one nilNat
     checkEqA (msGetPut @Nat @StackA) two one nilNat
@@ -167,7 +171,7 @@ main = do
     checkEqA (meCatchPure (type (\_ -> PureOp StackA Nat Zero)) two) two one nilNat
     checkEqA (meCatchThrow (type (\_ -> PureOp StackA Nat one)) True) two one nilNat
     checkEqA
-        (meCatchAssoc (type (\_ -> ErrorThrowOp Bool StackA Nat False)) (type (\_ -> PureOp StackA Nat three)) compA)
+        (meCatchAssoc (type (\_ -> ErrorThrowOp Bool StackA Nat False)) (type (\_ -> PureOp StackA Nat three)) (type (PureOp StackA Nat two)) (mPureW @StackA two))
         two
         one
         nilNat
@@ -178,12 +182,10 @@ main = do
     checkEqA (mwPassPureId @[Nat] @StackA two) two one nilNat
 
     -- Verify all four capability law families on StackB (Writer outer, Reader deepest)
-    let compB :: StackB Nat
-        compB = mPure two
-    checkEqB (mrLocalId compB) two one nilNat
-    checkEqB (mrLocalComp (type Succ) (type Succ) compB) two one nilNat
+    checkEqB (mrLocalId @Nat @StackB (type (PureOp StackB Nat two))) two one nilNat
+    checkEqB (mrLocalComp @Nat @StackB (type Succ) (type Succ) (type (PureOp StackB Nat two))) two one nilNat
     checkEqB (mrAskLocal @Nat @StackB @Succ) two one nilNat
-    checkEqB (mrAskBindDrop @Nat @StackB @Nat @compB) two one nilNat
+    checkEqB (mrAskBindDrop @Nat @StackB @Nat @(PureOp StackB Nat two)) two one nilNat
     checkEqB (msPutPut @Nat @StackB one two) two one nilNat
     checkEqB (msPutGet @Nat @StackB two) two one nilNat
     checkEqB (msGetPut @Nat @StackB) two one nilNat
@@ -192,7 +194,7 @@ main = do
     checkEqB (meCatchPure (type (\_ -> PureOp StackB Nat Zero)) two) two one nilNat
     checkEqB (meCatchThrow (type (\_ -> PureOp StackB Nat one)) True) two one nilNat
     checkEqB
-        (meCatchAssoc (type (\_ -> ErrorThrowOp Bool StackB Nat False)) (type (\_ -> PureOp StackB Nat three)) compB)
+        (meCatchAssoc (type (\_ -> ErrorThrowOp Bool StackB Nat False)) (type (\_ -> PureOp StackB Nat three)) (type (PureOp StackB Nat two)) (mPureW @StackB two))
         two
         one
         nilNat

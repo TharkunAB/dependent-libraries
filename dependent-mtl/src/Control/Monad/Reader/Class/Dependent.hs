@@ -3,6 +3,7 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE FunctionalDependencies #-}
 {-# LANGUAGE ListTuplePuns #-}
+{-# LANGUAGE StandaloneKindSignatures #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 
@@ -20,6 +21,7 @@ module Control.Monad.Reader.Class.Dependent (
     ReaderConstCont,
 
     -- * Lawful MonadReader capability class
+    LawfulMonadReaderCore (..),
     LawfulMonadReader (..),
     mAsk,
 
@@ -31,27 +33,32 @@ module Control.Monad.Reader.Class.Dependent (
 import Control.Monad.Lawful.Dependent (
     BindOp,
     LawfulMonad (..),
+    LawfulMonadCore (..),
     MonadEq,
+    MonadSpec,
     PureOp,
  )
 import Control.Monad.Trans.Except.Dependent (
     ExceptStep,
     ExceptT (..),
     ExceptTEq (..),
-    runExceptT (..),
+    ExceptTSpec (..),
+    UnExceptTSpec,
  )
 import Control.Monad.Trans.Identity.Dependent (
     IdentityStep,
     IdentityT (..),
     IdentityTEq (..),
-    runIdentityT (..),
+    IdentityTSpec (..),
+    UnIdentityTSpec,
  )
 import Control.Monad.Trans.Reader.Dependent (
     LocalOp,
     ReaderStep,
     ReaderT (..),
     ReaderTEq (..),
-    UnReaderT,
+    ReaderTSpec (..),
+    UnReaderTSpec,
     asks,
     local,
     localComp,
@@ -61,13 +68,15 @@ import Control.Monad.Trans.State.Dependent (
     StateStep,
     StateT (..),
     StateTEq (..),
-    UnStateT,
+    StateTSpec (..),
+    UnStateTSpec,
  )
 import Control.Monad.Trans.Writer.Dependent (
-    UnWriterT,
+    UnWriterTSpec,
     WriterStep,
     WriterT (..),
     WriterTEq (..),
+    WriterTSpec (..),
  )
 import Data.Category.Dependent (CompFun)
 import Data.Function.Dependent (id (..))
@@ -76,40 +85,46 @@ import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Prelude (Either (..))
 
 -- | Type-level bridge for 'mAsks' in reader-capable monad @m@.
-type family ReaderAsksOp (r :: Type) (m :: Type -> Type) (a :: Type) (g :: r %U -> a) :: m a
+type ReaderAsksOp :: forall (r :: Type) (m :: Type -> Type) (a :: Type) -> (r %U -> a) -> MonadSpec m a
+type family ReaderAsksOp r m a g
 
 -- | Type-level bridge for 'mAsk' defined as @asks id@.
-type ReaderAskOp :: forall (r :: Type) (m :: Type -> Type). m r
+type ReaderAskOp :: forall (r :: Type) (m :: Type -> Type). MonadSpec m r
 type ReaderAskOp @r @m = ReaderAsksOp r m r id
 
 -- | Type-level bridge for 'mLocal' in reader-capable monad @m@.
-type family
-    ReaderLocalOp (r :: Type) (m :: Type -> Type) (a :: Type) (f :: r %U -> r) (mx :: m a) ::
-        m a
+type ReaderLocalOp ::
+    forall (r :: Type) (m :: Type -> Type) (a :: Type) ->
+    (r %U -> r) ->
+    MonadSpec m a ->
+    MonadSpec m a
+type family ReaderLocalOp r m a f mx
 
 -- | Type-level map continuation @\x -> PureOp m r (f x)@.
-type ReaderMapCont :: forall (r :: Type) (m :: Type -> Type). (r %U -> r) -> r %U -> m r
+type ReaderMapCont :: forall (r :: Type) (m :: Type -> Type). (r %U -> r) -> r %U -> MonadSpec m r
 type ReaderMapCont @r @m f = \x -> PureOp m r (f x)
 
 -- | Constant continuation ignoring the environment value.
-type ReaderConstCont :: forall (r :: Type) (m :: Type -> Type) (a :: Type). m a -> r %U -> m a
+type ReaderConstCont :: forall (r :: Type) (m :: Type -> Type) (a :: Type). MonadSpec m a -> r %U -> MonadSpec m a
 type ReaderConstCont @r @m @a mx = \_ -> mx
 
--- | Lawful mtl-style reader capability class with verified laws.
-class (LawfulMonad m) => LawfulMonadReader (r :: Type) (m :: Type -> Type) | m -> r where
+-- | Computational mtl-style reader capability class without proof methods.
+class (LawfulMonadCore m) => LawfulMonadReaderCore (r :: Type) (m :: Type -> Type) | m -> r where
     -- | Project a value from the ambient read-only environment.
     mAsks :: forall a. (r -> a) -> m a
 
     -- | Run a computation under a locally transformed environment.
     mLocal :: forall a. (r -> r) -> m a -> m a
 
+-- | Lawful mtl-style reader capability class with verified laws.
+class (LawfulMonad m, LawfulMonadReaderCore r m) => LawfulMonadReader (r :: Type) (m :: Type -> Type) | m -> r where
     -- | Reader law: @local id mx == mx@.
-    mrLocalId :: forall a. forall (mx :: m a) -> MonadEq m a (ReaderLocalOp r m a id mx) mx
+    mrLocalId :: forall a. forall (mx :: MonadSpec m a) -> MonadEq m a (ReaderLocalOp r m a id mx) mx
 
     -- | Reader law: @local f (local g mx) == local (g . f) mx@.
     mrLocalComp ::
         forall a.
-        forall (f :: r %U -> r) (g :: r %U -> r) (mx :: m a) ->
+        forall (f :: r %U -> r) (g :: r %U -> r) (mx :: MonadSpec m a) ->
         MonadEq
             m
             a
@@ -132,20 +147,21 @@ class (LawfulMonad m) => LawfulMonadReader (r :: Type) (m :: Type -> Type) | m -
     -- | Reduction law: if @k (g env) == pure (h env)@ for every @env@, then @asks g >>= k == asks h@.
     mrAsksBindPure ::
         forall a b.
-        forall (g :: r %U -> a) (k :: a %U -> m b) (h :: r %U -> b) ->
+        forall (g :: r %U -> a) (k :: a %U -> MonadSpec m b) (h :: r %U -> b) ->
         (foreach (env :: r) -> MonadEq m b (k (g env)) (PureOp m b (h env))) ->
         MonadEq m b (BindOp m a b (ReaderAsksOp r m a g) k) (ReaderAsksOp r m b h)
 
     -- | Elimination law: if @k (g env) == my@ for every @env@, then @asks g >>= k == my@.
     mrAsksBindConst ::
         forall a b.
-        forall (g :: r %U -> a) (k :: a %U -> m b) (my :: m b) ->
+        forall (g :: r %U -> a) (k :: a %U -> MonadSpec m b) (my :: MonadSpec m b) ->
         (foreach (env :: r) -> MonadEq m b (k (g env)) my) ->
         MonadEq m b (BindOp m a b (ReaderAsksOp r m a g) k) my
 
 -- | Read the full ambient environment.
-mAsk :: forall r m. (LawfulMonadReader r m) => m r
+mAsk :: forall r m. (LawfulMonadReaderCore r m) => m r
 mAsk = mAsks id
+{-# INLINE mAsk #-}
 
 -- | Derived Reader law: @local f ask == ask >>= (pure . f)@.
 mrAskLocal ::
@@ -175,7 +191,7 @@ mrAskLocal =
 
 -- | Derived Reader law: @ask >>= (\_ -> mx) == mx@.
 mrAskBindDrop ::
-    forall r m a (mx :: m a).
+    forall r m a (mx :: MonadSpec m a).
     (LawfulMonadReader r m) =>
     MonadEq m a (BindOp m r a (ReaderAskOp @r @m) (ReaderConstCont @r @m @a mx)) mx
 mrAskBindDrop =
@@ -195,12 +211,16 @@ eqPure ::
     MonadEq m a (PureOp m a x) (PureOp m a y)
 eqPure Refl = mRefl (type (PureOp m a x))
 
-type instance ReaderAsksOp r (ReaderT r m) a g = MkReaderT (\env -> PureOp m a (g env))
+type instance ReaderAsksOp r (ReaderT r m) a g = MkReaderTSpec (\env -> PureOp m a (g env))
 type instance ReaderLocalOp r (ReaderT r m) a f mx = LocalOp @r @m @a f mx
 
-instance (LawfulMonad m) => LawfulMonadReader r (ReaderT r m) where
+instance (LawfulMonadCore m) => LawfulMonadReaderCore r (ReaderT r m) where
     mAsks = asks
+    {-# INLINE mAsks #-}
     mLocal = local
+    {-# INLINE mLocal #-}
+
+instance (LawfulMonad m) => LawfulMonadReader r (ReaderT r m) where
     mrLocalId @a mx = localId @r @m @a @mx
     mrLocalComp @a f g mx = localComp @r @m @a @f @g @mx
     mrAsksCong @a f g eq =
@@ -211,7 +231,7 @@ instance (LawfulMonad m) => LawfulMonadReader r (ReaderT r m) where
             ( \env ->
                 mTrans
                     (type (BindOp m a b (PureOp m a (g env)) (ReaderStep @r @m @a @b k env)))
-                    (type (UnReaderT (k (g env)) env))
+                    (type (UnReaderTSpec (k (g env)) env))
                     (type (PureOp m b (h env)))
                     (mLeftId (type (g env)) (type (ReaderStep @r @m @a @b k env)))
                     (case eq env of MkReaderTEq eqEnv -> eqEnv env)
@@ -221,22 +241,26 @@ instance (LawfulMonad m) => LawfulMonadReader r (ReaderT r m) where
             ( \env ->
                 mTrans
                     (type (BindOp m a b (PureOp m a (g env)) (ReaderStep @r @m @a @b k env)))
-                    (type (UnReaderT (k (g env)) env))
-                    (type (UnReaderT my env))
+                    (type (UnReaderTSpec (k (g env)) env))
+                    (type (UnReaderTSpec my env))
                     (mLeftId (type (g env)) (type (ReaderStep @r @m @a @b k env)))
                     (case eq env of MkReaderTEq eqEnv -> eqEnv env)
             )
 
 -- Lifting instance: IdentityT m
 
-type instance ReaderAsksOp r (IdentityT m) a g = MkIdentityT (ReaderAsksOp r m a g)
-type instance ReaderLocalOp r (IdentityT m) a f mx = MkIdentityT (ReaderLocalOp r m a f (runIdentityT mx))
+type instance ReaderAsksOp r (IdentityT m) a g = MkIdentityTSpec (ReaderAsksOp r m a g)
+type instance ReaderLocalOp r (IdentityT m) a f mx = MkIdentityTSpec (ReaderLocalOp r m a f (UnIdentityTSpec mx))
+
+instance (LawfulMonadReaderCore r m) => LawfulMonadReaderCore r (IdentityT m) where
+    mAsks g = MkIdentityT (mAsks g)
+    {-# INLINE mAsks #-}
+    mLocal f (MkIdentityT mx) = MkIdentityT (mLocal f mx)
+    {-# INLINE mLocal #-}
 
 instance (LawfulMonadReader r m) => LawfulMonadReader r (IdentityT m) where
-    mAsks g = MkIdentityT (mAsks g)
-    mLocal f (MkIdentityT mx) = MkIdentityT (mLocal f mx)
-    mrLocalId mx = MkIdentityTEq (mrLocalId (type (runIdentityT mx)))
-    mrLocalComp f g mx = MkIdentityTEq (mrLocalComp f g (type (runIdentityT mx)))
+    mrLocalId mx = MkIdentityTEq (mrLocalId (type (UnIdentityTSpec mx)))
+    mrLocalComp f g mx = MkIdentityTEq (mrLocalComp f g (type (UnIdentityTSpec mx)))
     mrAsksCong f g eq = MkIdentityTEq (mrAsksCong @r @m f g eq)
     mrLocalAsks f g = MkIdentityTEq (mrLocalAsks @r @m f g)
     mrAsksBindPure @a @b g k h eq =
@@ -252,7 +276,7 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (IdentityT m) where
             ( mrAsksBindConst
                 g
                 (type (IdentityStep @m @a @b k))
-                (type (runIdentityT my))
+                (type (UnIdentityTSpec my))
                 (\env -> case eq env of MkIdentityTEq e -> e)
             )
 
@@ -264,16 +288,20 @@ type StateAsksFn @r @a @s g st = \env -> '(g env, st)
 
 type instance
     ReaderAsksOp r (StateT s m) a g =
-        MkStateT (\st -> ReaderAsksOp r m (a, s) (StateAsksFn @r @a @s g st))
+        MkStateTSpec (\st -> ReaderAsksOp r m (a, s) (StateAsksFn @r @a @s g st))
 type instance
     ReaderLocalOp r (StateT s m) a f mx =
-        MkStateT (\st -> ReaderLocalOp r m (a, s) f (UnStateT mx st))
+        MkStateTSpec (\st -> ReaderLocalOp r m (a, s) f (UnStateTSpec mx st))
+
+instance (LawfulMonadReaderCore r m) => LawfulMonadReaderCore r (StateT s m) where
+    mAsks g = MkStateT (\st -> mAsks (\env -> (g env, st)))
+    {-# INLINE mAsks #-}
+    mLocal f (MkStateT run) = MkStateT (\st -> mLocal f (run st))
+    {-# INLINE mLocal #-}
 
 instance (LawfulMonadReader r m) => LawfulMonadReader r (StateT s m) where
-    mAsks g = MkStateT (\st -> mAsks (\env -> (g env, st)))
-    mLocal f (MkStateT run) = MkStateT (\st -> mLocal f (run st))
-    mrLocalId mx = MkStateTEq (\st -> mrLocalId (type (UnStateT mx st)))
-    mrLocalComp f g mx = MkStateTEq (\st -> mrLocalComp f g (type (UnStateT mx st)))
+    mrLocalId mx = MkStateTEq (\st -> mrLocalId (type (UnStateTSpec mx st)))
+    mrLocalComp f g mx = MkStateTEq (\st -> mrLocalComp f g (type (UnStateTSpec mx st)))
     mrAsksCong @a f g eq =
         MkStateTEq
             ( \st ->
@@ -315,7 +343,7 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (StateT s m) where
                 mrAsksBindConst
                     (type (StateAsksFn @r @a @s g st))
                     (type (StateStep @s @m @a @b k))
-                    (type (UnStateT my st))
+                    (type (UnStateTSpec my st))
                     (\env -> case eq env of MkStateTEq eqSt -> eqSt st)
             )
 
@@ -327,16 +355,20 @@ type ExceptAsksFn @e @r @a g = \env -> Right (g env)
 
 type instance
     ReaderAsksOp r (ExceptT e m) a g =
-        MkExceptT (ReaderAsksOp r m (Either e a) (ExceptAsksFn @e @r @a g))
+        MkExceptTSpec (ReaderAsksOp r m (Either e a) (ExceptAsksFn @e @r @a g))
 type instance
     ReaderLocalOp r (ExceptT e m) a f mx =
-        MkExceptT (ReaderLocalOp r m (Either e a) f (runExceptT mx))
+        MkExceptTSpec (ReaderLocalOp r m (Either e a) f (UnExceptTSpec mx))
+
+instance (LawfulMonadReaderCore r m) => LawfulMonadReaderCore r (ExceptT e m) where
+    mAsks g = MkExceptT (mAsks (\env -> Right (g env)))
+    {-# INLINE mAsks #-}
+    mLocal f (MkExceptT mx) = MkExceptT (mLocal f mx)
+    {-# INLINE mLocal #-}
 
 instance (LawfulMonadReader r m) => LawfulMonadReader r (ExceptT e m) where
-    mAsks g = MkExceptT (mAsks (\env -> Right (g env)))
-    mLocal f (MkExceptT mx) = MkExceptT (mLocal f mx)
-    mrLocalId mx = MkExceptTEq (mrLocalId (type (runExceptT mx)))
-    mrLocalComp f g mx = MkExceptTEq (mrLocalComp f g (type (runExceptT mx)))
+    mrLocalId mx = MkExceptTEq (mrLocalId (type (UnExceptTSpec mx)))
+    mrLocalComp f g mx = MkExceptTEq (mrLocalComp f g (type (UnExceptTSpec mx)))
     mrAsksCong @a f g eq =
         MkExceptTEq
             ( mrAsksCong
@@ -374,7 +406,7 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (ExceptT e m) where
             ( mrAsksBindConst
                 (type (ExceptAsksFn @e @r @a g))
                 (type (ExceptStep @e @m @a @b k))
-                (type (runExceptT my))
+                (type (UnExceptTSpec my))
                 (\env -> case eq env of MkExceptTEq e -> e)
             )
 
@@ -386,16 +418,20 @@ type WriterAsksFn @r @a @w g acc = \env -> '(g env, acc)
 
 type instance
     ReaderAsksOp r (WriterT w m) a g =
-        MkWriterT (\acc -> ReaderAsksOp r m (a, w) (WriterAsksFn @r @a @w g acc))
+        MkWriterTSpec (\acc -> ReaderAsksOp r m (a, w) (WriterAsksFn @r @a @w g acc))
 type instance
     ReaderLocalOp r (WriterT w m) a f mx =
-        MkWriterT (\acc -> ReaderLocalOp r m (a, w) f (UnWriterT mx acc))
+        MkWriterTSpec (\acc -> ReaderLocalOp r m (a, w) f (UnWriterTSpec mx acc))
+
+instance (LawfulMonadReaderCore r m) => LawfulMonadReaderCore r (WriterT w m) where
+    mAsks g = MkWriterT (\acc -> mAsks (\env -> (g env, acc)))
+    {-# INLINE mAsks #-}
+    mLocal f (MkWriterT run) = MkWriterT (\acc -> mLocal f (run acc))
+    {-# INLINE mLocal #-}
 
 instance (LawfulMonadReader r m) => LawfulMonadReader r (WriterT w m) where
-    mAsks g = MkWriterT (\acc -> mAsks (\env -> (g env, acc)))
-    mLocal f (MkWriterT run) = MkWriterT (\acc -> mLocal f (run acc))
-    mrLocalId mx = MkWriterTEq (\acc -> mrLocalId (type (UnWriterT mx acc)))
-    mrLocalComp f g mx = MkWriterTEq (\acc -> mrLocalComp f g (type (UnWriterT mx acc)))
+    mrLocalId mx = MkWriterTEq (\acc -> mrLocalId (type (UnWriterTSpec mx acc)))
+    mrLocalComp f g mx = MkWriterTEq (\acc -> mrLocalComp f g (type (UnWriterTSpec mx acc)))
     mrAsksCong @a f g eq =
         MkWriterTEq
             ( \acc ->
@@ -437,6 +473,6 @@ instance (LawfulMonadReader r m) => LawfulMonadReader r (WriterT w m) where
                 mrAsksBindConst
                     (type (WriterAsksFn @r @a @w g acc))
                     (type (WriterStep @w @m @a @b k))
-                    (type (UnWriterT my acc))
+                    (type (UnWriterTSpec my acc))
                     (\env -> case eq env of MkWriterTEq eqAcc -> eqAcc acc)
             )

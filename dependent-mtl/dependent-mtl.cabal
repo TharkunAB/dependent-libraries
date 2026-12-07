@@ -1,13 +1,14 @@
 cabal-version: 3.0
 name: dependent-mtl
-version: 0.2.1.1
+version: 0.3.0.0
 synopsis: Lawful mtl-style capability classes with verified effect laws for Dependent Haskell
 description:
-  Lawful mtl-style capability classes ('LawfulMonadReader', 'LawfulMonadState',
-  'LawfulMonadError', 'LawfulMonadWriter') built on 'dependent-transformers'.
-  Every capability class carries verified algebraic effect laws that lift
-  automatically through arbitrary stacks of 'IdentityT', 'ReaderT', 'StateT',
-  'ExceptT', and 'WriterT' without function extensionality.
+  Lawful mtl-style capability classes split into computational core superclasses
+  ('LawfulMonadReaderCore', 'LawfulMonadStateCore', 'LawfulMonadErrorCore',
+  'LawfulMonadWriterCore') and law-carrying subclasses ('LawfulMonadReader',
+  'LawfulMonadState', 'LawfulMonadError', 'LawfulMonadWriter') built on
+  'dependent-transformers'. Effect laws lift across stacks of 'IdentityT',
+  'ReaderT', 'StateT', 'ExceptT', and 'WriterT' without function extensionality.
 
 homepage: https://github.com/TharkunAB/dependent-libraries
 bug-reports: https://github.com/TharkunAB/dependent-libraries/issues
@@ -36,7 +37,7 @@ library
     base >=4.23 && <5,
     dependent-base >=0.1 && <0.2,
     dependent-math >=0.3 && <0.4,
-    dependent-transformers >=0.2 && <0.3,
+    dependent-transformers >=0.3 && <0.4,
 
 test-suite dependent-mtl-laws
   type: exitcode-stdio-1.0
@@ -49,4 +50,4 @@ test-suite dependent-mtl-laws
     dependent-base >=0.1 && <0.2,
     dependent-math >=0.3 && <0.4,
     dependent-mtl,
-    dependent-transformers >=0.2 && <0.3,
+    dependent-transformers >=0.3 && <0.4,

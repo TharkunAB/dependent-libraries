@@ -3,6 +3,7 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE FunctionalDependencies #-}
 {-# LANGUAGE ListTuplePuns #-}
+{-# LANGUAGE StandaloneKindSignatures #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 
@@ -20,6 +21,7 @@ module Control.Monad.Writer.Class.Dependent (
     WriterSeqCont,
 
     -- * Lawful MonadWriter capability class
+    LawfulMonadWriterCore (..),
     LawfulMonadWriter (..),
     mTell,
 
@@ -33,45 +35,53 @@ module Control.Monad.Writer.Class.Dependent (
 import Control.Monad.Lawful.Dependent (
     BindOp,
     LawfulMonad (..),
+    LawfulMonadCore (..),
     MonadEq,
+    MonadSpec,
     PureOp,
  )
 import Control.Monad.Trans.Except.Dependent (
     ExceptStep,
     ExceptT (..),
     ExceptTEq (..),
-    runExceptT (..),
+    ExceptTSpec (..),
+    UnExceptTSpec,
  )
 import Control.Monad.Trans.Identity.Dependent (
     IdentityStep,
     IdentityT (..),
     IdentityTEq (..),
-    runIdentityT (..),
+    IdentityTSpec (..),
+    UnIdentityTSpec,
  )
 import Control.Monad.Trans.Reader.Dependent (
     ReaderStep,
     ReaderT (..),
     ReaderTEq (..),
-    UnReaderT,
+    ReaderTSpec (..),
+    UnReaderTSpec,
  )
 import Control.Monad.Trans.State.Dependent (
     StateStep,
     StateT (..),
     StateTEq (..),
-    UnStateT,
+    StateTSpec (..),
+    UnStateTSpec,
  )
 import Control.Monad.Trans.Writer.Dependent (
     LawfulMonoid (..),
+    LawfulMonoidCore (..),
     ListenAccCont,
     ListenOp,
     MappendOp,
     MemptyOp,
     PassAccCont,
     PassOp,
-    UnWriterT,
+    UnWriterTSpec,
     WriterStep,
     WriterT (..),
     WriterTEq (..),
+    WriterTSpec (..),
     listen,
     pass,
     passPureId,
@@ -83,26 +93,30 @@ import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Prelude (Either (..))
 
 -- | Type-level bridge for 'mWriter' in writer-capable monad @m@.
-type family WriterOp (w :: Type) (m :: Type -> Type) (a :: Type) (x :: a) (w1 :: w) :: m a
+type WriterOp :: forall (w :: Type) (m :: Type -> Type) (a :: Type) -> a -> w -> MonadSpec m a
+type family WriterOp w m a x w1
 
 -- | Type-level bridge for 'mTell' defined as @writer ((), w1)@.
-type WriterTellOp :: forall (w :: Type) (m :: Type -> Type). w -> m ()
+type WriterTellOp :: forall (w :: Type) (m :: Type -> Type). w -> MonadSpec m ()
 type WriterTellOp @w @m w1 = WriterOp w m () '() w1
 
 -- | Type-level bridge for 'mListen' in writer-capable monad @m@.
-type family WriterListenOp (w :: Type) (m :: Type -> Type) (a :: Type) (mx :: m a) :: m (a, w)
+type WriterListenOp :: forall (w :: Type) (m :: Type -> Type) (a :: Type) -> MonadSpec m a -> MonadSpec m (a, w)
+type family WriterListenOp w m a mx
 
 -- | Type-level bridge for 'mPass' in writer-capable monad @m@.
-type family
-    WriterPassOp (w :: Type) (m :: Type -> Type) (a :: Type) (mx :: m (a, w %U -> w)) ::
-        m a
+type WriterPassOp ::
+    forall (w :: Type) (m :: Type -> Type) (a :: Type) ->
+    MonadSpec m (a, w %U -> w) ->
+    MonadSpec m a
+type family WriterPassOp w m a mx
 
 -- | Constant continuation ignoring @()@ for sequencing after 'mTell'.
-type WriterSeqCont :: forall (m :: Type -> Type) (a :: Type). m a -> () %U -> m a
+type WriterSeqCont :: forall (m :: Type -> Type) (a :: Type). MonadSpec m a -> () %U -> MonadSpec m a
 type WriterSeqCont @m @a mx = \_ -> mx
 
--- | Lawful mtl-style writer capability class with verified algebraic laws.
-class (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter (w :: Type) (m :: Type -> Type) | m -> w where
+-- | Computational mtl-style writer capability class without proof methods.
+class (LawfulMonoidCore w, LawfulMonadCore m) => LawfulMonadWriterCore (w :: Type) (m :: Type -> Type) | m -> w where
     -- | Emit a result value paired with a log entry.
     mWriter :: forall a. (a, w) -> m a
 
@@ -112,6 +126,8 @@ class (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter (w :: Type) (m :: Typ
     -- | Run a computation producing a log transformation and apply it to its local log.
     mPass :: forall a. m (a, w -> w) -> m a
 
+-- | Lawful mtl-style writer capability class with verified algebraic laws.
+class (LawfulMonoid w, LawfulMonad m, LawfulMonadWriterCore w m) => LawfulMonadWriter (w :: Type) (m :: Type -> Type) | m -> w where
     -- | Writer identity law: @writer (x, mempty) == pure x@.
     mwWriterMempty ::
         forall a.
@@ -121,14 +137,14 @@ class (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter (w :: Type) (m :: Typ
     -- | Binding after 'WriterOp' into a pure result preserves the emitted log.
     mwWriterBindPure ::
         forall a b.
-        forall (x :: a) (y :: b) (w1 :: w) (k :: a %U -> m b) ->
+        forall (x :: a) (y :: b) (w1 :: w) (k :: a %U -> MonadSpec m b) ->
         (k x :~: PureOp m b y) ->
         MonadEq m b (BindOp m a b (WriterOp w m a x w1) k) (WriterOp w m b y w1)
 
     -- | Binding after 'WriterOp' into another 'WriterOp' concatenates logs associatively.
     mwWriterBindWriter ::
         forall a b.
-        forall (x :: a) (y :: b) (k :: a %U -> m b) ->
+        forall (x :: a) (y :: b) (k :: a %U -> MonadSpec m b) ->
         foreach (w1 :: w) ->
         foreach (w2 :: w) ->
         (k x :~: WriterOp w m b y w2) ->
@@ -150,7 +166,7 @@ class (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter (w :: Type) (m :: Typ
     -- | Congruence of 'mPass' under 'MonadEq'.
     mwPassCong ::
         forall a.
-        forall (mx :: m (a, w %U -> w)) (my :: m (a, w %U -> w)) ->
+        forall (mx :: MonadSpec m (a, w %U -> w)) (my :: MonadSpec m (a, w %U -> w)) ->
         MonadEq m (a, w %U -> w) mx my ->
         MonadEq m a (WriterPassOp w m a mx) (WriterPassOp w m a my)
 
@@ -161,8 +177,9 @@ class (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter (w :: Type) (m :: Typ
         MonadEq m a (WriterPassOp w m a (PureOp m (a, w %U -> w) '(x, id))) (PureOp m a x)
 
 -- | Append log entry @w1@ onto the ambient writer log.
-mTell :: forall w m. (LawfulMonadWriter w m) => w -> m ()
+mTell :: forall w m. (LawfulMonadWriterCore w m) => w -> m ()
 mTell w1 = mWriter ((), w1)
+{-# INLINE mTell #-}
 
 -- | Derived Writer law: @tell mempty == pure ()@.
 mwTellMempty ::
@@ -218,57 +235,62 @@ mwListenTell w1 =
 
 -- | Transport the right-hand side of 'MonadEq' along a propositional equality.
 eqMonadEqR ::
-    forall m a (x :: m a) (y1 :: m a) (y2 :: m a).
+    forall m a (x :: MonadSpec m a) (y1 :: MonadSpec m a) (y2 :: MonadSpec m a).
     y1 :~: y2 ->
     MonadEq m a x y1 ->
     MonadEq m a x y2
 eqMonadEqR Refl eq = eq
 
--- | Congruence for 'UnWriterT' at accumulator @acc@.
+-- | Congruence for 'UnWriterTSpec' at accumulator @acc@.
 eqUnWriter ::
-    forall w m a (acc :: w) (u :: WriterT w m a) (v :: WriterT w m a).
+    forall w m a (acc :: w) (u :: WriterTSpec w m a) (v :: WriterTSpec w m a).
     u :~: v ->
-    UnWriterT u acc :~: UnWriterT v acc
+    UnWriterTSpec u acc :~: UnWriterTSpec v acc
 eqUnWriter Refl = Refl
 
--- | Congruence for 'runIdentityT'.
+-- | Congruence for 'UnIdentityTSpec'.
 eqUnIdentity ::
-    forall m a (u :: IdentityT m a) (v :: IdentityT m a).
+    forall m a (u :: IdentityTSpec m a) (v :: IdentityTSpec m a).
     u :~: v ->
-    runIdentityT u :~: runIdentityT v
+    UnIdentityTSpec u :~: UnIdentityTSpec v
 eqUnIdentity Refl = Refl
 
--- | Congruence for 'UnReaderT' at environment @env@.
+-- | Congruence for 'UnReaderTSpec' at environment @env@.
 eqUnReader ::
-    forall r m a (env :: r) (u :: ReaderT r m a) (v :: ReaderT r m a).
+    forall r m a (env :: r) (u :: ReaderTSpec r m a) (v :: ReaderTSpec r m a).
     u :~: v ->
-    UnReaderT u env :~: UnReaderT v env
+    UnReaderTSpec u env :~: UnReaderTSpec v env
 eqUnReader Refl = Refl
 
--- | Congruence for 'UnStateT' at state @st@.
+-- | Congruence for 'UnStateTSpec' at state @st@.
 eqUnState ::
-    forall s m a (st :: s) (u :: StateT s m a) (v :: StateT s m a).
+    forall s m a (st :: s) (u :: StateTSpec s m a) (v :: StateTSpec s m a).
     u :~: v ->
-    UnStateT u st :~: UnStateT v st
+    UnStateTSpec u st :~: UnStateTSpec v st
 eqUnState Refl = Refl
 
--- | Congruence for 'runExceptT'.
+-- | Congruence for 'UnExceptTSpec'.
 eqUnExcept ::
-    forall e m a (u :: ExceptT e m a) (v :: ExceptT e m a).
+    forall e m a (u :: ExceptTSpec e m a) (v :: ExceptTSpec e m a).
     u :~: v ->
-    runExceptT u :~: runExceptT v
+    UnExceptTSpec u :~: UnExceptTSpec v
 eqUnExcept Refl = Refl
 
 type instance
     WriterOp w (WriterT w m) a x w1 =
-        MkWriterT (\acc -> PureOp m (a, w) '(x, MappendOp w acc w1))
+        MkWriterTSpec (\acc -> PureOp m (a, w) '(x, MappendOp w acc w1))
 type instance WriterListenOp w (WriterT w m) a mx = ListenOp @w @m @a mx
 type instance WriterPassOp w (WriterT w m) a mx = PassOp @w @m @a mx
 
-instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) where
+instance (LawfulMonoidCore w, LawfulMonadCore m) => LawfulMonadWriterCore w (WriterT w m) where
     mWriter (x, w1) = MkWriterT (\acc -> mPure (x, wMappend acc w1))
+    {-# INLINE mWriter #-}
     mListen = listen
+    {-# INLINE mListen #-}
     mPass = pass
+    {-# INLINE mPass #-}
+
+instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) where
     mwWriterMempty @a x =
         MkWriterTEq
             ( \acc -> case wIdR @w acc of
@@ -281,7 +303,7 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
                     @m
                     @(b, w)
                     @(BindOp m (a, w) (b, w) (PureOp m (a, w) '(x, MappendOp w acc w1)) (WriterStep @w @m @a @b k))
-                    @(UnWriterT (k x) (MappendOp w acc w1))
+                    @(UnWriterTSpec (k x) (MappendOp w acc w1))
                     @(PureOp m (b, w) '(y, MappendOp w acc w1))
                     (eqUnWriter @w @m @b @(MappendOp w acc w1) @(k x) @(PureOp (WriterT w m) b y) eqK)
                     (mLeftId (type '(x, MappendOp w acc w1)) (type (WriterStep @w @m @a @b k)))
@@ -294,7 +316,7 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
                         @m
                         @(b, w)
                         @(BindOp m (a, w) (b, w) (PureOp m (a, w) '(x, MappendOp w acc w1)) (WriterStep @w @m @a @b k))
-                        @(UnWriterT (k x) (MappendOp w acc w1))
+                        @(UnWriterTSpec (k x) (MappendOp w acc w1))
                         @(PureOp m (b, w) '(y, MappendOp w (MappendOp w acc w1) w2))
                         (eqUnWriter @w @m @b @(MappendOp w acc w1) @(k x) @(WriterOp w (WriterT w m) b y w2) eqK)
                         (mLeftId (type '(x, MappendOp w acc w1)) (type (WriterStep @w @m @a @b k)))
@@ -317,8 +339,8 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
                 MkWriterTEq
                     ( \acc ->
                         mBindCongL
-                            (type (UnWriterT mx (MemptyOp w)))
-                            (type (UnWriterT my (MemptyOp w)))
+                            (type (UnWriterTSpec mx (MemptyOp w)))
+                            (type (UnWriterTSpec my (MemptyOp w)))
                             (type (PassAccCont @w @m @a acc))
                             (eq e)
                     )
@@ -326,14 +348,19 @@ instance (LawfulMonoid w, LawfulMonad m) => LawfulMonadWriter w (WriterT w m) wh
 
 -- Lifting instance: IdentityT m
 
-type instance WriterOp w (IdentityT m) a x w1 = MkIdentityT (WriterOp w m a x w1)
-type instance WriterListenOp w (IdentityT m) a mx = MkIdentityT (WriterListenOp w m a (runIdentityT mx))
-type instance WriterPassOp w (IdentityT m) a mx = MkIdentityT (WriterPassOp w m a (runIdentityT mx))
+type instance WriterOp w (IdentityT m) a x w1 = MkIdentityTSpec (WriterOp w m a x w1)
+type instance WriterListenOp w (IdentityT m) a mx = MkIdentityTSpec (WriterListenOp w m a (UnIdentityTSpec mx))
+type instance WriterPassOp w (IdentityT m) a mx = MkIdentityTSpec (WriterPassOp w m a (UnIdentityTSpec mx))
+
+instance (LawfulMonadWriterCore w m) => LawfulMonadWriterCore w (IdentityT m) where
+    mWriter p = MkIdentityT (mWriter p)
+    {-# INLINE mWriter #-}
+    mListen (MkIdentityT mx) = MkIdentityT (mListen mx)
+    {-# INLINE mListen #-}
+    mPass (MkIdentityT mx) = MkIdentityT (mPass mx)
+    {-# INLINE mPass #-}
 
 instance (LawfulMonadWriter w m) => LawfulMonadWriter w (IdentityT m) where
-    mWriter p = MkIdentityT (mWriter p)
-    mListen (MkIdentityT mx) = MkIdentityT (mListen mx)
-    mPass (MkIdentityT mx) = MkIdentityT (mPass mx)
     mwWriterMempty x = MkIdentityTEq (mwWriterMempty @w @m x)
     mwWriterBindPure @a @b x y w1 k eqK =
         MkIdentityTEq
@@ -357,23 +384,28 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (IdentityT m) where
     mwListenWriter x w1 = MkIdentityTEq (mwListenWriter @w @m x w1)
     mwListenPureCore x = MkIdentityTEq (mwListenPureCore @w @m x)
     mwPassCong mx my (MkIdentityTEq eq) =
-        MkIdentityTEq (mwPassCong (type (runIdentityT mx)) (type (runIdentityT my)) eq)
+        MkIdentityTEq (mwPassCong (type (UnIdentityTSpec mx)) (type (UnIdentityTSpec my)) eq)
     mwPassPureId x = MkIdentityTEq (mwPassPureId @w @m x)
 
 -- Lifting instance: ReaderT r m
 
-type instance WriterOp w (ReaderT r m) a x w1 = MkReaderT (\_ -> WriterOp w m a x w1)
+type instance WriterOp w (ReaderT r m) a x w1 = MkReaderTSpec (\_ -> WriterOp w m a x w1)
 type instance
     WriterListenOp w (ReaderT r m) a mx =
-        MkReaderT (\env -> WriterListenOp w m a (UnReaderT mx env))
+        MkReaderTSpec (\env -> WriterListenOp w m a (UnReaderTSpec mx env))
 type instance
     WriterPassOp w (ReaderT r m) a mx =
-        MkReaderT (\env -> WriterPassOp w m a (UnReaderT mx env))
+        MkReaderTSpec (\env -> WriterPassOp w m a (UnReaderTSpec mx env))
+
+instance (LawfulMonadWriterCore w m) => LawfulMonadWriterCore w (ReaderT r m) where
+    mWriter p = MkReaderT (\_ -> mWriter p)
+    {-# INLINE mWriter #-}
+    mListen (MkReaderT f) = MkReaderT (\env -> mListen (f env))
+    {-# INLINE mListen #-}
+    mPass (MkReaderT f) = MkReaderT (\env -> mPass (f env))
+    {-# INLINE mPass #-}
 
 instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ReaderT r m) where
-    mWriter p = MkReaderT (\_ -> mWriter p)
-    mListen (MkReaderT f) = MkReaderT (\env -> mListen (f env))
-    mPass (MkReaderT f) = MkReaderT (\env -> mPass (f env))
     mwWriterMempty x = MkReaderTEq (\_ -> mwWriterMempty @w @m x)
     mwWriterBindPure @a @b x y w1 k eqK =
         MkReaderTEq
@@ -399,7 +431,7 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ReaderT r m) where
     mwListenWriter x w1 = MkReaderTEq (\_ -> mwListenWriter @w @m x w1)
     mwListenPureCore x = MkReaderTEq (\_ -> mwListenPureCore @w @m x)
     mwPassCong mx my (MkReaderTEq eq) =
-        MkReaderTEq (\env -> mwPassCong (type (UnReaderT mx env)) (type (UnReaderT my env)) (eq env))
+        MkReaderTEq (\env -> mwPassCong (type (UnReaderTSpec mx env)) (type (UnReaderTSpec my env)) (eq env))
     mwPassPureId x = MkReaderTEq (\_ -> mwPassPureId @w @m x)
 
 -- Lifting instance: StateT s m
@@ -411,7 +443,7 @@ type family StateListenPair (a :: Type) (s :: Type) (w :: Type) (p :: ((a, s), w
 -- | Continuation reassociating 'mListen' results inside 'StateT'.
 type StateListenCont ::
     forall (m :: Type -> Type) (a :: Type) (s :: Type) (w :: Type).
-    ((a, s), w) %U -> m ((a, w), s)
+    ((a, s), w) %U -> MonadSpec m ((a, w), s)
 type StateListenCont @m @a @s @w = \p -> PureOp m ((a, w), s) (StateListenPair a s w p)
 
 -- | Reassociate @((a, w -> w), s)@ into @((a, s), w -> w)@ for 'mPass' on 'StateT'.
@@ -424,25 +456,30 @@ type family
 -- | Continuation reassociating 'mPass' inputs inside 'StateT'.
 type StatePassCont ::
     forall (m :: Type -> Type) (a :: Type) (s :: Type) (w :: Type).
-    ((a, w %U -> w), s) %U -> m ((a, s), w %U -> w)
+    ((a, w %U -> w), s) %U -> MonadSpec m ((a, s), w %U -> w)
 type StatePassCont @m @a @s @w = \p -> PureOp m ((a, s), w %U -> w) (StatePassPair a s w p)
 
 type instance
     WriterOp w (StateT s m) a x w1 =
-        MkStateT (\st -> WriterOp w m (a, s) '(x, st) w1)
+        MkStateTSpec (\st -> WriterOp w m (a, s) '(x, st) w1)
 type instance
     WriterListenOp w (StateT s m) a mx =
-        MkStateT (\st -> BindOp m ((a, s), w) ((a, w), s) (WriterListenOp w m (a, s) (UnStateT mx st)) (StateListenCont @m @a @s @w))
+        MkStateTSpec (\st -> BindOp m ((a, s), w) ((a, w), s) (WriterListenOp w m (a, s) (UnStateTSpec mx st)) (StateListenCont @m @a @s @w))
 type instance
     WriterPassOp w (StateT s m) a mx =
-        MkStateT (\st -> WriterPassOp w m (a, s) (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateT mx st) (StatePassCont @m @a @s @w)))
+        MkStateTSpec (\st -> WriterPassOp w m (a, s) (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateTSpec mx st) (StatePassCont @m @a @s @w)))
 
-instance (LawfulMonadWriter w m) => LawfulMonadWriter w (StateT s m) where
+instance (LawfulMonadWriterCore w m) => LawfulMonadWriterCore w (StateT s m) where
     mWriter (x, w1) = MkStateT (\st -> mWriter ((x, st), w1))
+    {-# INLINE mWriter #-}
     mListen (MkStateT f) =
         MkStateT (\st -> mBind (mListen (f st)) (\((x, st'), wLog) -> mPure ((x, wLog), st')))
+    {-# INLINE mListen #-}
     mPass (MkStateT f) =
         MkStateT (\st -> mPass (mBind (f st) (\((x, g), st') -> mPure ((x, st'), g))))
+    {-# INLINE mPass #-}
+
+instance (LawfulMonadWriter w m) => LawfulMonadWriter w (StateT s m) where
     mwWriterMempty x =
         MkStateTEq (\st -> mwWriterMempty @w @m (type '(x, st)))
     mwWriterBindPure @a @b x y w1 k eqK =
@@ -500,11 +537,11 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (StateT s m) where
         MkStateTEq
             ( \st ->
                 mwPassCong
-                    (type (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateT mx st) (StatePassCont @m @a @s @w)))
-                    (type (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateT my st) (StatePassCont @m @a @s @w)))
+                    (type (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateTSpec mx st) (StatePassCont @m @a @s @w)))
+                    (type (BindOp m ((a, w %U -> w), s) ((a, s), w %U -> w) (UnStateTSpec my st) (StatePassCont @m @a @s @w)))
                     ( mBindCongL
-                        (type (UnStateT mx st))
-                        (type (UnStateT my st))
+                        (type (UnStateTSpec mx st))
+                        (type (UnStateTSpec my st))
                         (type (StatePassCont @m @a @s @w))
                         (eq st)
                     )
@@ -534,7 +571,7 @@ type family ExceptListenPair (e :: Type) (a :: Type) (w :: Type) (p :: (Either e
 -- | Continuation reassociating 'mListen' results inside 'ExceptT'.
 type ExceptListenCont ::
     forall (m :: Type -> Type) (e :: Type) (a :: Type) (w :: Type).
-    (Either e a, w) %U -> m (Either e (a, w))
+    (Either e a, w) %U -> MonadSpec m (Either e (a, w))
 type ExceptListenCont @m @e @a @w = \p -> PureOp m (Either e (a, w)) (ExceptListenPair e a w p)
 
 -- | Reassociate @Either e (a, w -> w)@ into @(Either e a, w -> w)@ for 'mPass' on 'ExceptT'.
@@ -548,19 +585,20 @@ type family
 -- | Continuation reassociating 'mPass' inputs inside 'ExceptT'.
 type ExceptPassCont ::
     forall (m :: Type -> Type) (e :: Type) (a :: Type) (w :: Type).
-    Either e (a, w %U -> w) %U -> m (Either e a, w %U -> w)
+    Either e (a, w %U -> w) %U -> MonadSpec m (Either e a, w %U -> w)
 type ExceptPassCont @m @e @a @w = \res -> PureOp m (Either e a, w %U -> w) (ExceptPassPair e a w res)
 
-type instance WriterOp w (ExceptT e m) a x w1 = MkExceptT (WriterOp w m (Either e a) (Right x) w1)
+type instance WriterOp w (ExceptT e m) a x w1 = MkExceptTSpec (WriterOp w m (Either e a) (Right x) w1)
 type instance
     WriterListenOp w (ExceptT e m) a mx =
-        MkExceptT (BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (runExceptT mx)) (ExceptListenCont @m @e @a @w))
+        MkExceptTSpec (BindOp m (Either e a, w) (Either e (a, w)) (WriterListenOp w m (Either e a) (UnExceptTSpec mx)) (ExceptListenCont @m @e @a @w))
 type instance
     WriterPassOp w (ExceptT e m) a mx =
-        MkExceptT (WriterPassOp w m (Either e a) (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT mx) (ExceptPassCont @m @e @a @w)))
+        MkExceptTSpec (WriterPassOp w m (Either e a) (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (UnExceptTSpec mx) (ExceptPassCont @m @e @a @w)))
 
-instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
+instance (LawfulMonadWriterCore w m) => LawfulMonadWriterCore w (ExceptT e m) where
     mWriter (x, w1) = MkExceptT (mWriter (Right x, w1))
+    {-# INLINE mWriter #-}
     mListen (MkExceptT mx) =
         MkExceptT
             ( mBind
@@ -570,6 +608,7 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
                     Right x -> mPure (Right (x, wLog))
                 )
             )
+    {-# INLINE mListen #-}
     mPass (MkExceptT mx) =
         MkExceptT
             ( mPass
@@ -581,6 +620,9 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
                     )
                 )
             )
+    {-# INLINE mPass #-}
+
+instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
     mwWriterMempty @a x =
         MkExceptTEq (mwWriterMempty @w @m @(Either e a) (type (Right x)))
     mwWriterBindPure @a @b x y w1 k eqK =
@@ -633,11 +675,11 @@ instance (LawfulMonadWriter w m) => LawfulMonadWriter w (ExceptT e m) where
     mwPassCong @a mx my (MkExceptTEq eq) =
         MkExceptTEq
             ( mwPassCong
-                (type (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT mx) (ExceptPassCont @m @e @a @w)))
-                (type (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (runExceptT my) (ExceptPassCont @m @e @a @w)))
+                (type (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (UnExceptTSpec mx) (ExceptPassCont @m @e @a @w)))
+                (type (BindOp m (Either e (a, w %U -> w)) (Either e a, w %U -> w) (UnExceptTSpec my) (ExceptPassCont @m @e @a @w)))
                 ( mBindCongL
-                    (type (runExceptT mx))
-                    (type (runExceptT my))
+                    (type (UnExceptTSpec mx))
+                    (type (UnExceptTSpec my))
                     (type (ExceptPassCont @m @e @a @w))
                     eq
                 )
