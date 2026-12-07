@@ -21,12 +21,13 @@ import Data.List.Dependent.All qualified as All
 import Data.List.Env.Dependent qualified as Env
 import Data.List.NonEmpty.Dependent (NonEmpty (..))
 import Data.List.Thinning.Dependent qualified as Thin
-import Data.Nat.Dependent (LE (..), Nat (..), maxNat (..), plus (..))
+import Data.Nat.Dependent (LE (..), LTNat, Nat (..), maxNat (..), minus (..), natToInt, plus (..))
 import Data.Nat.Order.Dependent qualified as NatOrd
 import Data.Relation.Dependent qualified as Rel
 import Data.Relation.Rewriting.Dependent qualified as Rw
 import Data.Relation.WellFounded.Dependent qualified as Wf
 import Data.Sigma.Dependent (Sigma (Pair))
+import Data.Tuple (fst (..), snd (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import Data.Vec.Dependent (Vec (..))
 import LatticeFixtures (
@@ -40,7 +41,7 @@ import LatticeFixtures (
     stepFlagsUp (..),
     stepTier (..),
  )
-import Prelude hiding ((||))
+import Prelude hiding (fst, snd, (||))
 
 checkIso :: Bool
 checkIso =
@@ -782,12 +783,97 @@ checkLatticeOrder =
                    )
      in boolOk && natOk
 
+{-# TOTAL minusLeSelf #-}
+minusLeSelf :: foreach (n :: Nat) -> foreach (k :: Nat) -> LE (minus n k) n
+minusLeSelf Zero _ = LEZero
+minusLeSelf (Succ n) Zero = NatOrd.leRefl (Succ n)
+minusLeSelf (Succ n) (Succ k) = NatOrd.leSuccR (minusLeSelf n k)
+
+{-# TOTAL ack #-}
+ack :: foreach (m :: Nat) -> foreach (n :: Nat) -> Nat
+ack m0 n0 =
+    Wf.measureLex2Rec @fst @snd
+        (\(m, _) -> Reveal m Refl)
+        (\(_, n) -> Reveal n Refl)
+        ( \(m, n) ih -> case m of
+            Zero -> Succ n
+            Succ m' -> case n of
+                Zero ->
+                    ih (m', Succ Zero) (Wf.LexMeasureL (NatOrd.leToLtSucc (NatOrd.leRefl m')))
+                Succ n' ->
+                    case ih (Succ m', n') (Wf.LexMeasureR Refl (NatOrd.leToLtSucc (NatOrd.leRefl n'))) of
+                        r -> ih (m', r) (Wf.LexMeasureL (NatOrd.leToLtSucc (NatOrd.leRefl m')))
+        )
+        (m0, n0)
+
+{-# TOTAL divModNat #-}
+divModNat :: foreach (n :: Nat) -> foreach (d :: Nat) -> LTNat Zero d -> (Nat, Nat)
+divModNat _ Zero lt = absurd (NatOrd.notLtZero lt)
+divModNat n0 (Succ k) _ =
+    Wf.measureRec @id
+        (\n -> Reveal n Refl)
+        ( \n ih -> case NatOrd.decLE (Succ k) n of
+            No _ -> (Zero, n)
+            Yes le -> case n of
+                Zero -> absurd (NatOrd.notLtZero le)
+                Succ n' ->
+                    case ih (minus n' k) (NatOrd.leToLtSucc (minusLeSelf n' k)) of
+                        (q, r) -> (Succ q, r)
+        )
+        n0
+
+{-# TOTAL gcdNat #-}
+gcdNat :: foreach (a :: Nat) -> foreach (b :: Nat) -> Nat
+gcdNat a0 b0 =
+    Wf.measureSumRec @fst @snd
+        (\(a, _) -> Reveal a Refl)
+        (\(_, b) -> Reveal b Refl)
+        ( \(a, b) ih -> case a of
+            Zero -> b
+            Succ a' -> case b of
+                Zero -> Succ a'
+                Succ b' -> case NatOrd.decLE (Succ a') (Succ b') of
+                    Yes _ ->
+                        ih
+                            (Succ a', minus b' a')
+                            (NatOrd.addLtL (Succ a') (NatOrd.leToLtSucc (minusLeSelf b' a')))
+                    No _ ->
+                        ih
+                            (minus a' b', Succ b')
+                            (NatOrd.addLtR (Succ a') (NatOrd.leToLtSucc (minusLeSelf a' b')) (Succ b'))
+        )
+        (a0, b0)
+
 checkWellFounded :: Bool
 checkWellFounded =
     let one :: Nat
         one = Succ Zero
+        two :: Nat
+        two = Succ one
         three :: Nat
-        three = Succ (Succ one)
+        three = Succ two
+        four :: Nat
+        four = Succ three
+        five :: Nat
+        five = Succ four
+        seven :: Nat
+        seven = plus three four
+        eight :: Nat
+        eight = Succ seven
+        nine :: Nat
+        nine = Succ eight
+        ten :: Nat
+        ten = plus five five
+        eleven :: Nat
+        eleven = Succ ten
+        twelve :: Nat
+        twelve = Succ eleven
+        fourteen :: Nat
+        fourteen = plus seven seven
+        fifteen :: Nat
+        fifteen = Succ fourteen
+        twentyOne :: Nat
+        twentyOne = plus fourteen seven
         xs0 :: [Nat]
         xs0 = [Zero, one, three]
         -- Prove LE Zero n for all n via strong induction on Nat (halving/decrementing)
@@ -810,14 +896,70 @@ checkWellFounded =
                     _ : rest -> case ih rest (NatOrd.leToLtSucc (NatOrd.leRefl (size rest))) of
                         LEZero -> LEZero
                 )
+        lexIndProof :: foreach (p :: (Nat, Nat)) -> LE Zero (fst p)
+        lexIndProof =
+            Wf.measureLex2Ind @fst @snd @(\p -> LE Zero (fst p))
+                (\(m, _) -> Reveal m Refl)
+                (\(_, n) -> Reveal n Refl)
+                ( \(m, n) ih -> case m of
+                    Zero -> LEZero
+                    Succ m' -> case n of
+                        Zero -> case ih (m', Zero) (Wf.LexMeasureL (NatOrd.leToLtSucc (NatOrd.leRefl m'))) of
+                            LEZero -> LEZero
+                        Succ n' -> case ih (Succ m', n') (Wf.LexMeasureR Refl (NatOrd.leToLtSucc (NatOrd.leRefl n'))) of
+                            LEZero -> LEZero
+                )
+        sumIndProof :: foreach (p :: (Nat, Nat)) -> LE Zero (plus (fst p) (snd p))
+        sumIndProof =
+            Wf.measureSumInd @fst @snd @(\p -> LE Zero (plus (fst p) (snd p)))
+                (\(m, _) -> Reveal m Refl)
+                (\(_, n) -> Reveal n Refl)
+                ( \(m, n) ih -> case m of
+                    Zero -> LEZero
+                    Succ m' -> case ih (m', n) (NatOrd.addLtR (Succ m') (NatOrd.leToLtSucc (NatOrd.leRefl m')) n) of
+                        LEZero -> LEZero
+                )
         accStepOk = case Wf.accStep (Wf.wfNat three) (LESucc (LESucc (LESucc LEZero))) of
             Wf.Acc _ -> True
         invOk = case Wf.measureWf @size (\xs -> Reveal (size xs) Refl) [Zero, three] of
             Wf.Acc _ -> True
+        lexWfOk = case Wf.measureLex2Wf @id (\p -> Reveal p Refl) (two, three) of
+            Wf.Acc _ -> True
+        sumWfOk = case Wf.measureSumWf @fst @snd (\(m, _) -> Reveal m Refl) (\(_, n) -> Reveal n Refl) (two, three) of
+            Wf.Acc _ -> True
+        ackOk =
+            natToInt (ack Zero Zero) == 1
+                && natToInt (ack one two) == 4
+                && natToInt (ack two two) == 7
+                && natToInt (ack two three) == 9
+                && natToInt (ack three two) == 29
+        posThree :: LTNat Zero (Succ (Succ (Succ Zero)))
+        posThree = NatOrd.ltZeroSucc
+        posFour :: LTNat Zero (Succ (Succ (Succ (Succ Zero))))
+        posFour = NatOrd.ltZeroSucc
+        divModOk =
+            (case divModNat Zero three posThree of (q, r) -> natToInt q == 0 && natToInt r == 0)
+                && (case divModNat seven three posThree of (q, r) -> natToInt q == 2 && natToInt r == 1)
+                && (case divModNat nine three posThree of (q, r) -> natToInt q == 3 && natToInt r == 0)
+                && (case divModNat eleven four posFour of (q, r) -> natToInt q == 2 && natToInt r == 3)
+        gcdOk =
+            natToInt (gcdNat Zero five) == 5
+                && natToInt (gcdNat five Zero) == 5
+                && natToInt (gcdNat twelve eight) == 4
+                && natToInt (gcdNat twentyOne fourteen) == 7
+                && natToInt (gcdNat fifteen ten) == 5
+                && natToInt (gcdNat seven five) == 1
      in (case zeroLeAll three of LEZero -> True)
             && (case listMeasureProof xs0 of LEZero -> True)
+            && (case lexIndProof (two, three) of LEZero -> True)
+            && (case sumIndProof (two, three) of LEZero -> True)
             && accStepOk
             && invOk
+            && lexWfOk
+            && sumWfOk
+            && ackOk
+            && divModOk
+            && gcdOk
 
 checkEnv :: Bool
 checkEnv =
