@@ -28,6 +28,7 @@ import Data.Relation.Dependent qualified as Rel
 import Data.Relation.Rewriting.Dependent qualified as Rw
 import Data.Relation.WellFounded.Dependent qualified as Wf
 import Data.Sigma.Dependent (Sigma (Pair))
+import Data.Syntax.DeBruijn.Dependent qualified as DB
 import Data.Tuple (fst (..), snd (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import Data.Vec.Dependent (Vec (..))
@@ -1168,9 +1169,75 @@ checkIntWordOrderStrictness = do
                 ]
     and <$> sequence (intChecks ++ wordChecks)
 
+data SampleTag = TagLam | TagApp | TagLit
+    deriving (Eq, Show)
+
+eqSampleTag :: foreach (a :: SampleTag) -> foreach (b :: SampleTag) -> Maybe (a :~: b)
+eqSampleTag TagLam TagLam = Just Refl
+eqSampleTag TagApp TagApp = Just Refl
+eqSampleTag TagLit TagLit = Just Refl
+eqSampleTag _ _ = Nothing
+
+checkDeBruijn :: Bool
+checkDeBruijn =
+    let n0 = Zero
+        n1 = Succ n0
+        n2 = Succ n1
+        s0 :: Fin (Succ (Succ Zero))
+        s0 = FZ
+        s1 :: Fin (Succ (Succ Zero))
+        s1 = FS FZ
+        tVar0 :: DB.Tm (Succ (Succ Zero)) SampleTag
+        tVar0 = DB.DVar s0 n0
+        tVar1 :: DB.Tm (Succ (Succ Zero)) SampleTag
+        tVar1 = DB.DVar s1 n1
+        tLam :: DB.Tm (Succ (Succ Zero)) SampleTag
+        tLam = DB.DCon TagLam [DB.AUnder (DB.AOne (DB.DCon TagApp [DB.AOne tVar0, DB.AOne tVar1]))]
+        r1 :: DB.Repl (Succ (Succ Zero)) SampleTag
+        r1 = VCons (DB.DCon TagLit []) (VCons tVar0 VNil)
+        r2 :: DB.Repl (Succ (Succ Zero)) SampleTag
+        r2 = VCons tVar1 (VCons (DB.DCon TagLit []) VNil)
+        t1Closed :: DB.Tm1 SampleTag
+        t1Closed = DB.DCon TagLit []
+        t1Lam :: DB.Tm1 SampleTag
+        t1Lam = DB.DCon TagLam [DB.AUnder (DB.AOne (DB.DVar FZ n1))]
+        lawsOk =
+            (case DB.lookupShiftVecTm n0 s1 r1 of Refl -> True)
+                && (case DB.lookupSubstVecTm n0 r1 s1 r2 of Refl -> True)
+                && (case DB.substShiftTm n1 r1 tLam of Refl -> True)
+                && (case DB.shiftShiftTm n0 n1 LEZero tLam of Refl -> True)
+                && (case DB.shiftSubstTm n0 n1 LEZero r1 tLam of Refl -> True)
+                && (case DB.shiftInstTm n0 n1 LEZero r1 tLam of Refl -> True)
+                && (case DB.substSubstTm n0 n1 LEZero r1 r2 tLam of Refl -> True)
+                && (case DB.shiftParams1With @('DB.DCon 'TagLit '[]) (\_ -> Refl) n0 [t1Closed] t1Lam of Refl -> True)
+                && (case DB.substSubstParams1With @('DB.DCon 'TagLit '[]) (\_ _ -> Refl) n0 (DB.singleRepl t1Closed) [t1Closed] t1Lam of Refl -> True)
+                && (case DB.eqTm eqSampleTag (DB.substParams1 [t1Closed] (DB.DVar FZ n0)) t1Closed of Just Refl -> True; Nothing -> False)
+        eqOk =
+            (case DB.eqTm eqSampleTag tLam tLam of Just Refl -> True; Nothing -> False)
+                && (case DB.eqTm eqSampleTag tLam tVar0 of Nothing -> True; Just _ -> False)
+        frShifted :: DB.FreshTm (Succ (Succ Zero)) SampleTag Zero (DB.shiftTm Zero tLam)
+        frShifted = DB.freshShiftedTm n0 tLam
+        frR1 :: DB.FreshRepl (Succ (Succ Zero)) SampleTag Zero (DB.shiftRepl Zero r1)
+        frR1 = DB.freshShiftedRepl n0 r1
+        freshOk =
+            (case DB.freshDecisionTm n2 tLam of DB.FreshYes _ -> True; DB.FreshNo _ -> False)
+                && (case DB.freshDecisionTm n0 tLam of DB.FreshNo _ -> True; DB.FreshYes _ -> False)
+                && (case DB.adjacentShiftTm frShifted of Refl -> True)
+                && (case DB.freshIndepTm @r1 @r2 frShifted of Refl -> True)
+                && (case DB.freshShiftTm n1 frShifted of DB.FrCon _ -> True; _ -> False)
+                && (case DB.freshSubstTm n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam) NatOrd.ltZeroSucc frR1 frShifted of DB.FrCon _ -> True; _ -> False)
+                && (case DB.freshDecisionTm n0 (DB.substTm n1 r1 (DB.shiftTm n0 tLam)) of DB.FreshNo _ -> True; DB.FreshYes _ -> False)
+                && ( case DB.freshDecisionTm n0 (DB.substTm n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam)) of
+                        DB.FreshYes p -> case DB.unsubstFreshTm n0 n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam) NatOrd.ltZeroSucc p of
+                            DB.FrCon _ -> True
+                            _ -> False
+                        DB.FreshNo _ -> False
+                   )
+     in lawsOk && eqOk && freshOk
+
 main :: IO ()
 main = do
     strictOrdersOk <- checkIntWordOrderStrictness
-    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv
+    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn
         then pure ()
         else fail "dependent-math test suite failed"

@@ -37,6 +37,7 @@ library
     Data.Relation.Dependent
     Data.Relation.Rewriting.Dependent
     Data.Relation.WellFounded.Dependent
+    Data.Syntax.DeBruijn.Dependent
 
   hs-source-dirs: src
   default-language: GHC2024
