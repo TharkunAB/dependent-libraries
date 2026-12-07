@@ -12,6 +12,7 @@ import ToposLaws (checkToposTheory)
 import Data.Algebra.Dependent qualified as Alg
 import Data.Bool.Dependent ((||) (..))
 import Data.Category.Dependent qualified as Cat
+import Data.Codec.PrefixBit.Dependent qualified as BitCodec
 import Data.Decision (Dec (..), Not, absurd)
 import Data.Fin.Dependent (Fin (..))
 import Data.Iso.Dependent qualified as Iso
@@ -1235,9 +1236,65 @@ checkDeBruijn =
                    )
      in lawsOk && eqOk && freshOk
 
+checkPrefixBit :: Bool
+checkPrefixBit =
+    let n0 = Zero
+        n1 = Succ n0
+        n2 = Succ n1
+        n3 = Succ n2
+        n5 = Succ (Succ n3)
+        n9 = plus n5 (Succ n3)
+        xs = [n0, n1, n5, n9]
+        unaryOk =
+            (case BitCodec.natUnaryRoundTrip n0 of Refl -> True)
+                && (case BitCodec.natUnaryRoundTrip n5 of Refl -> True)
+                && BitCodec.decodeNatUnary (BitCodec.encodeNatUnary n5) == Just n5
+                && BitCodec.lenBits (BitCodec.encodeNatUnary n5) == BitCodec.natUnaryLen n5
+        binOk =
+            (case BitCodec.natBinRoundTrip n0 of Refl -> True)
+                && (case BitCodec.natBinRoundTrip n1 of Refl -> True)
+                && (case BitCodec.natBinRoundTrip n5 of Refl -> True)
+                && (case BitCodec.natBinRoundTrip n9 of Refl -> True)
+                && BitCodec.decodeNatBin (BitCodec.encodeNatBin n9) == Just n9
+                && BitCodec.lenBits (BitCodec.encodeNatBin n9) == BitCodec.natBinLen n9
+                && BitCodec.natBinLen n9 == Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+        natListOk =
+            (case BitCodec.natListRoundTrip xs of Refl -> True)
+                && BitCodec.decodeNatList (BitCodec.encodeNatList xs) == Just xs
+        genListOk =
+            case BitCodec.lenEncodeListAcc
+                @BitCodec.natUnaryLen
+                @BitCodec.encodeNatUnaryAcc
+                (\n -> Reveal (BitCodec.natUnaryLen n) Refl)
+                (\n r -> Reveal (BitCodec.encodeNatUnaryAcc n r) Refl)
+                BitCodec.lenEncodeNatUnaryAcc
+                xs
+                [] of
+                Refl ->
+                    case BitCodec.decodeListAtFuel
+                        @BitCodec.natUnaryLen
+                        @BitCodec.encodeNatUnaryAcc
+                        @BitCodec.decodeNatUnaryAt
+                        (\n -> Reveal (BitCodec.natUnaryLen n) Refl)
+                        (\n r -> Reveal (BitCodec.encodeNatUnaryAcc n r) Refl)
+                        BitCodec.decodeNatUnaryAtFuel
+                        xs
+                        (BitCodec.listBitLen BitCodec.natUnaryLen xs)
+                        []
+                        (NatOrd.leRefl (BitCodec.listBitLen BitCodec.natUnaryLen xs)) of
+                        Refl ->
+                            BitCodec.decodeFinish
+                                ( BitCodec.decodeListAt
+                                    BitCodec.decodeNatUnaryAt
+                                    (BitCodec.listBitLen BitCodec.natUnaryLen xs)
+                                    (BitCodec.encodeListAcc BitCodec.encodeNatUnaryAcc xs [])
+                                )
+                                == Just xs
+     in unaryOk && binOk && natListOk && genListOk
+
 main :: IO ()
 main = do
     strictOrdersOk <- checkIntWordOrderStrictness
-    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn
+    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit
         then pure ()
         else fail "dependent-math test suite failed"

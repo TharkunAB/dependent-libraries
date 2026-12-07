@@ -28,6 +28,7 @@ library
     Data.Category.Sheaf.Dependent
     Data.Category.Topos.Dependent
     Data.Category.Yoneda.Dependent
+    Data.Codec.PrefixBit.Dependent
     Data.Iso.Dependent
     Data.Lattice.FixedPoint.Dependent
     Data.Lattice.Order.Dependent
