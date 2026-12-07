@@ -479,5 +479,37 @@ checkDependentSuite =
             == 42
             && case (depUpper, depLower, depTitle, depFst, depSnd) of
                 (Refl, Refl, Refl, Refl, Refl) -> True
+            && ( case ( NP.eqNatSound two two Refl
+                      , NP.eqNatComplete two two Refl
+                      , NP.eqNatReflects two two
+                      , NP.eqNatReflects two three
+                      , NP.eqNatMaybe two two
+                      , NP.eqNatMaybe two three
+                      , NP.decEqNat two two
+                      , NP.decEqNat two three
+                      , NP.eqNatPlusL two Zero three
+                      , NP.eqNatLTFalse two three (LESucc (LESucc (LESucc LEZero)))
+                      ) of
+                    (Refl, Refl, OfTrue Refl, OfFalse _, Just Refl, Nothing, Yes Refl, No _, Refl, Refl) -> True
+                    _ -> False
+               )
+            && ( let xs :: [Nat]
+                     xs = [Zero, two, three]
+                     tbl :: LA.NatTable (LA.Found xs)
+                     tbl = LA.buildFoundTable xs
+                     at1 :: Maybe (LA.Found xs (Succ Zero))
+                     at1 = LA.lookupAt xs (Succ Zero)
+                     nt1 :: Maybe (LA.Found xs (Succ Zero))
+                     nt1 = LA.lookupNT tbl (Succ Zero)
+                     nt3 :: Maybe (LA.Found xs three)
+                     nt3 = LA.lookupNT tbl three
+                     cps1 = LA.lookupNTWith tbl (Succ Zero) False (\(LA.Found x _) -> x == two)
+                     cps3 = LA.lookupNTWith tbl three True (\_ -> False)
+                  in case (at1, nt1, nt3) of
+                        (Just (LA.Found x1 p1), Just (LA.Found x2 p2), Nothing) ->
+                            case LA.lookupUnique p1 p2 of
+                                Refl -> x1 == two && x2 == two && cps1 && cps3
+                        _ -> False
+               )
             && withEvidence cPair show
             == "42"

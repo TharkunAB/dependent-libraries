@@ -7,6 +7,14 @@ module Data.Nat.Dependent.Properties (
     congFirst,
     succInjective,
     eqNatRefl,
+    eqNatSound,
+    eqNatComplete,
+    eqNatFalseNeq,
+    eqNatReflects,
+    eqNatMaybe,
+    decEqNat,
+    eqNatPlusL,
+    eqNatLTFalse,
     plusZero,
     plusSucc,
     plusAssoc,
@@ -31,12 +39,12 @@ module Data.Nat.Dependent.Properties (
     compareNatTrans,
 ) where
 
-import Data.Decision (Dec (No, Yes))
-import Data.Nat.Dependent (LE (..), Nat (..), compareNat (..), eqNat (..), minus (..), mul (..), plus (..))
+import Data.Decision (Dec (No, Yes), Not, Reflects (..), reflectsToDec)
+import Data.Nat.Dependent (LE (..), LTNat, Nat (..), compareNat (..), eqNat (..), minus (..), mul (..), plus (..))
 import Data.Ord.Dependent (flipOrdering (..))
 import Data.Type.Equality.Dependent (cong, sym, trans, (:~:) (Refl))
 import GHC.Matchability (U)
-import Prelude (Bool (True), Ordering (..))
+import Prelude (Bool (..), Maybe (..), Ordering (..))
 
 -- | Equal naturals have equal successors.
 congSucc :: forall (m :: Nat) (n :: Nat). m :~: n -> Succ m :~: Succ n
@@ -56,6 +64,64 @@ succInjective Refl = Refl
 eqNatRefl :: foreach (n :: Nat) -> eqNat n n :~: True
 eqNatRefl Zero = Refl
 eqNatRefl (Succ n) = eqNatRefl n
+
+-- | Soundness of Boolean natural-number equality.
+eqNatSound :: foreach (m :: Nat) -> foreach (n :: Nat) -> eqNat m n :~: True -> m :~: n
+eqNatSound Zero Zero Refl = Refl
+eqNatSound (Succ m) (Succ n) eq = case eqNatSound m n eq of Refl -> Refl
+
+-- | Completeness of Boolean natural-number equality.
+eqNatComplete :: foreach (m :: Nat) -> foreach (n :: Nat) -> m :~: n -> eqNat m n :~: True
+eqNatComplete m _ Refl = eqNatRefl m
+
+-- | Refute equality from a 'False' result of 'eqNat'.
+eqNatFalseNeq :: foreach (m :: Nat) -> foreach (n :: Nat) -> eqNat m n :~: False -> Not (m :~: n)
+eqNatFalseNeq m _ eq Refl = case eqNatRefl m of
+    Refl -> case eq of {}
+
+eqNatReflectsFrom ::
+    foreach (m :: Nat) ->
+    foreach (n :: Nat) ->
+    foreach (b :: Bool) ->
+    eqNat m n :~: b ->
+    Reflects (m :~: n) b
+eqNatReflectsFrom m n True eq = OfTrue (eqNatSound m n eq)
+eqNatReflectsFrom m n False eq = OfFalse (eqNatFalseNeq m n eq)
+
+-- | Build a Boolean reflection witness for 'eqNat'.
+eqNatReflects :: foreach (m :: Nat) -> foreach (n :: Nat) -> Reflects (m :~: n) (eqNat m n)
+eqNatReflects m n = eqNatReflectsFrom m n (eqNat m n) Refl
+
+eqNatMaybeFrom ::
+    foreach (m :: Nat) ->
+    foreach (n :: Nat) ->
+    foreach (b :: Bool) ->
+    eqNat m n :~: b ->
+    Maybe (m :~: n)
+eqNatMaybeFrom m n True eq = Just (eqNatSound m n eq)
+eqNatMaybeFrom _ _ False _ = Nothing
+
+-- | Test propositional equality on 'Nat' in one pass without intermediate 'Maybe' allocation.
+eqNatMaybe :: foreach (m :: Nat) -> foreach (n :: Nat) -> Maybe (m :~: n)
+eqNatMaybe m n = eqNatMaybeFrom m n (eqNat m n) Refl
+
+-- | Decide equality on 'Nat' by Boolean reflection over 'eqNat'.
+decEqNat :: foreach (m :: Nat) -> foreach (n :: Nat) -> Dec (m :~: n)
+decEqNat m n = reflectsToDec (eqNat m n) (eqNatReflects m n)
+
+-- | Cancel a common left addend under 'eqNat'.
+eqNatPlusL ::
+    foreach (k :: Nat) ->
+    foreach (m :: Nat) ->
+    foreach (n :: Nat) ->
+    eqNat (plus k m) (plus k n) :~: eqNat m n
+eqNatPlusL Zero _ _ = Refl
+eqNatPlusL (Succ k) m n = eqNatPlusL k m n
+
+-- | Strictly ordered naturals yield 'False' under 'eqNat'.
+eqNatLTFalse :: foreach (m :: Nat) -> foreach (n :: Nat) -> LTNat m n -> eqNat m n :~: False
+eqNatLTFalse Zero (Succ _) _ = Refl
+eqNatLTFalse (Succ m) (Succ n) (LESucc lt) = eqNatLTFalse m n lt
 
 -- | Right identity of 'plus'.
 plusZero :: foreach (m :: Nat) -> plus m Zero :~: m

@@ -25,6 +25,14 @@ module Data.List.Dependent.All (
 
     -- * Positional list lookup
     Lookup (..),
+    Found (..),
+    lookupAt,
+    ShiftNat (..),
+    NatTable (..),
+    lookupNTWith,
+    lookupNT,
+    mapNT,
+    buildFoundTable,
     lookupUnique,
     lookupMap,
     lookupAppendL,
@@ -59,7 +67,7 @@ import Data.List.Dependent (map (..), size (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 import GHC.Matchability (Matchability)
-import Prelude ((++) (..))
+import Prelude (Maybe (..), (++) (..))
 
 -- | Evidence that predicate @p@ holds for every element of a list.
 type All :: forall {a} {m :: Matchability}. (a %m -> Type) -> [a] -> Type
@@ -219,6 +227,65 @@ data Lookup (xs :: [a]) (i :: Nat) (x :: a) where
         forall {a} {y :: a} {xs :: [a]} {i :: Nat} {x :: a}.
         Lookup xs i x ->
         Lookup (y : xs) (Succ i) x
+
+-- | Existential witness that pairs the retained element at index @i@ with its 'Lookup' proof.
+data Found (xs :: [a]) (i :: Nat) where
+    Found ::
+        forall {a} {xs :: [a]} {i :: Nat}.
+        foreach (x :: a) ->
+        Lookup xs i x ->
+        Found xs i
+
+-- | Look up the retained element and positional proof at index @i@.
+lookupAt :: forall {a}. foreach (xs :: [a]) -> foreach (i :: Nat) -> Maybe (Found xs i)
+lookupAt [] _ = Nothing
+lookupAt (x : _) Zero = Just (Found x LHere)
+lookupAt (_ : xs) (Succ i) = case lookupAt xs i of
+    Nothing -> Nothing
+    Just (Found x p) -> Just (Found x (LThere p))
+
+-- | Shift a 'Nat'-indexed family by one position for 'NatTable'.
+type ShiftNat :: (Nat -> Type) -> Nat -> Type
+newtype ShiftNat p n = MkShiftNat (p (Succ n))
+
+-- | Pure algebraic table of shared 'Nat'-indexed values with zero-allocation CPS lookup.
+type NatTable :: (Nat -> Type) -> Type
+data NatTable p where
+    NTNil :: forall {p :: Nat -> Type}. NatTable p
+    NTCons :: forall {p :: Nat -> Type}. p Zero -> NatTable (ShiftNat p) -> NatTable p
+
+-- | Look up index @i@ in a 'NatTable' with continuation passing and zero intermediate allocation.
+lookupNTWith ::
+    forall {p :: Nat -> Type} {r :: Type}.
+    NatTable p ->
+    foreach (i :: Nat) ->
+    r ->
+    (p i -> r) ->
+    r
+lookupNTWith NTNil _ z _ = z
+lookupNTWith (NTCons x _) Zero _ k = k x
+lookupNTWith (NTCons _ rest) (Succ i) z k = lookupNTWith rest i z (\(MkShiftNat y) -> k y)
+
+-- | Look up index @i@ in a 'NatTable'.
+lookupNT :: forall {p :: Nat -> Type}. NatTable p -> foreach (i :: Nat) -> Maybe (p i)
+lookupNT tbl i = lookupNTWith tbl i Nothing Just
+
+-- | Apply a natural transformation to every entry of a 'NatTable'.
+mapNT ::
+    forall {p :: Nat -> Type} {q :: Nat -> Type}.
+    (forall (n :: Nat). p n -> q n) ->
+    NatTable p ->
+    NatTable q
+mapNT _ NTNil = NTNil
+mapNT f (NTCons x rest) = NTCons (f x) (mapNT (\(MkShiftNat y) -> MkShiftNat (f y)) rest)
+
+-- | Precompute a shared table of 'Found' proofs for every position of @xs@.
+buildFoundTable :: forall {a}. foreach (xs :: [a]) -> NatTable (Found xs)
+buildFoundTable [] = NTNil
+buildFoundTable (x : xs) =
+    NTCons
+        (Found x LHere)
+        (mapNT (\(Found y p) -> MkShiftNat (Found y (LThere p))) (buildFoundTable xs))
 
 -- | Positional lookup at a given index determines the element uniquely.
 lookupUnique ::

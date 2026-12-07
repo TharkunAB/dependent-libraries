@@ -37,7 +37,7 @@ module Data.Decision (
 import Data.Fin.Dependent (Fin (..))
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), eqNat (..))
 import Data.Type.Equality.Dependent (Matchability, cong, cong2, (:~:) (Refl))
 import Data.Vec.Dependent (Vec (..))
 import Data.Void (Void, absurd)
@@ -178,13 +178,29 @@ instance DecEq Ordering where
     decEq GT EQ = No (\case {})
     decEq GT GT = Yes Refl
 
+eqNatReflLocal :: foreach (n :: Nat) -> eqNat n n :~: True
+eqNatReflLocal Zero = Refl
+eqNatReflLocal (Succ n) = eqNatReflLocal n
+
+eqNatSoundLocal :: foreach (m :: Nat) -> foreach (n :: Nat) -> eqNat m n :~: True -> m :~: n
+eqNatSoundLocal Zero Zero Refl = Refl
+eqNatSoundLocal (Succ m) (Succ n) eq = case eqNatSoundLocal m n eq of Refl -> Refl
+
+eqNatFalseNeqLocal :: foreach (m :: Nat) -> foreach (n :: Nat) -> eqNat m n :~: False -> Not (m :~: n)
+eqNatFalseNeqLocal m _ eq Refl = case eqNatReflLocal m of
+    Refl -> case eq of {}
+
+decEqNatFrom ::
+    foreach (m :: Nat) ->
+    foreach (n :: Nat) ->
+    foreach (b :: Bool) ->
+    eqNat m n :~: b ->
+    Dec (m :~: n)
+decEqNatFrom m n True eq = Yes (eqNatSoundLocal m n eq)
+decEqNatFrom m n False eq = No (eqNatFalseNeqLocal m n eq)
+
 instance DecEq Nat where
-    decEq Zero Zero = Yes Refl
-    decEq Zero (Succ _) = No (\case {})
-    decEq (Succ _) Zero = No (\case {})
-    decEq (Succ m) (Succ n) = case decEq m n of
-        Yes eq -> Yes (cong Succ eq)
-        No notE -> No (\case Refl -> notE Refl)
+    decEq m n = decEqNatFrom m n (eqNat m n) Refl
 
 instance DecEq (Fin n) where
     decEq FZ FZ = Yes Refl
