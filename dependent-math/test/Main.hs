@@ -1220,20 +1220,28 @@ checkDeBruijn =
         frShifted = DB.freshShiftedTm n0 tLam
         frR1 :: DB.FreshRepl (Succ (Succ Zero)) SampleTag Zero (DB.shiftRepl Zero r1)
         frR1 = DB.freshShiftedRepl n0 r1
+        isFreshYes :: forall b p. DB.FreshDecision b p -> Bool
+        isFreshYes (DB.FreshYes _) = True
+        isFreshYes (DB.FreshNo _) = False
+        isFreshNo :: forall b p. DB.FreshDecision b p -> Bool
+        isFreshNo (DB.FreshNo _) = True
+        isFreshNo (DB.FreshYes _) = False
+        withFreshYes :: forall p. DB.FreshDecision True p -> (p -> Bool) -> Bool
+        withFreshYes (DB.FreshYes p) k = k p
         freshOk =
-            (case DB.freshDecisionTm n2 tLam of DB.FreshYes _ -> True; DB.FreshNo _ -> False)
-                && (case DB.freshDecisionTm n0 tLam of DB.FreshNo _ -> True; DB.FreshYes _ -> False)
+            isFreshYes (DB.freshDecisionTm n2 tLam)
+                && isFreshNo (DB.freshDecisionTm n0 tLam)
                 && (case DB.adjacentShiftTm frShifted of Refl -> True)
                 && (case DB.freshIndepTm @r1 @r2 frShifted of Refl -> True)
                 && (case DB.freshShiftTm n1 frShifted of DB.FrCon _ -> True; _ -> False)
                 && (case DB.freshSubstTm n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam) NatOrd.ltZeroSucc frR1 frShifted of DB.FrCon _ -> True; _ -> False)
-                && (case DB.freshDecisionTm n0 (DB.substTm n1 r1 (DB.shiftTm n0 tLam)) of DB.FreshNo _ -> True; DB.FreshYes _ -> False)
-                && ( case DB.freshDecisionTm n0 (DB.substTm n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam)) of
-                        DB.FreshYes p -> case DB.unsubstFreshTm n0 n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam) NatOrd.ltZeroSucc p of
-                            DB.FrCon _ -> True
-                            _ -> False
-                        DB.FreshNo _ -> False
-                   )
+                && isFreshNo (DB.freshDecisionTm n0 (DB.substTm n1 r1 (DB.shiftTm n0 tLam)))
+                && withFreshYes
+                    (DB.freshDecisionTm n0 (DB.substTm n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam)))
+                    ( \p -> case DB.unsubstFreshTm n0 n1 (DB.shiftRepl n0 r1) (DB.shiftTm n0 tLam) NatOrd.ltZeroSucc p of
+                        DB.FrCon _ -> True
+                        _ -> False
+                    )
      in lawsOk && eqOk && freshOk
 
 checkPrefixBit :: Bool
