@@ -15,6 +15,7 @@ import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), compareNat (..))
 import Data.Nat.Dependent.Properties qualified as NP
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (Reveal))
 import Data.Type.Ord (OrderingI (..))
 import Data.Type.Ord.Dependent.Axioms qualified as Ax
 import GHC.List (List)
@@ -58,12 +59,6 @@ symbolTrans = Ax.cmpSymbolTrans @a @b @c Refl Refl
 -- function, so the caller gives a runtime decision for it and its
 -- antisymmetry law.
 
--- | The result of a comparison as runtime evidence.
-data OrdW (o :: Ordering) where
-    LTW :: OrdW LT
-    EQW :: OrdW EQ
-    GTW :: OrdW GT
-
 -- | Evidence that a comparison did not give 'GT'.
 data NotGT (o :: Ordering) where
     IsLT :: NotGT LT
@@ -82,20 +77,20 @@ data Inserted cmp s x y where
 -- | Insertion keeps a list sorted, for each comparator with antisymmetry.
 insertSorted ::
     forall k (cmp :: k %U -> k %U -> Ordering) (s :: k -> Type) (x :: k) (y :: k).
-    (forall u v. s u -> s v -> OrdW (cmp u v)) ->
+    (forall u v. s u -> s v -> Inspect (cmp u v)) ->
     (forall u v. cmp u v :~: GT -> cmp v u :~: LT) ->
     s x ->
     SortedFrom cmp s y ->
     Inserted cmp s x y
 insertSorted decide flipGT sx l = case l of
     Last sy -> case decide sx sy of
-        LTW -> NewHead (Next sx IsLT l)
-        EQW -> NewHead (Next sx IsEQ l)
-        GTW -> case flipGT @x @y Refl of Refl -> OldHead (Next sy IsLT (Last sx))
+        Reveal LT Refl -> NewHead (Next sx IsLT l)
+        Reveal EQ Refl -> NewHead (Next sx IsEQ l)
+        Reveal GT Refl -> case flipGT @x @y Refl of Refl -> OldHead (Next sy IsLT (Last sx))
     Next sy yz rest -> case decide sx sy of
-        LTW -> NewHead (Next sx IsLT l)
-        EQW -> NewHead (Next sx IsEQ l)
-        GTW -> case insertSorted decide (\ @u @v -> flipGT @u @v) sx rest of
+        Reveal LT Refl -> NewHead (Next sx IsLT l)
+        Reveal EQ Refl -> NewHead (Next sx IsEQ l)
+        Reveal GT Refl -> case insertSorted decide (\ @u @v -> flipGT @u @v) sx rest of
             NewHead r -> case flipGT @x @y Refl of Refl -> OldHead (Next sy IsLT r)
             OldHead r -> OldHead (Next sy yz r)
 
@@ -107,17 +102,17 @@ insertedToList :: (forall u. s u -> r) -> Inserted cmp s x y -> List r
 insertedToList f (NewHead l) = sortedToList f l
 insertedToList f (OldHead l) = sortedToList f l
 
-decideNat :: SNat a -> SNat b -> OrdW (CmpNat a b)
+decideNat :: SNat a -> SNat b -> Inspect (CmpNat a b)
 decideNat a b = withKnownNat a $ withKnownNat b $ case cmpNat a b of
-    LTI -> LTW
-    EQI -> EQW
-    GTI -> GTW
+    LTI -> Reveal LT Refl
+    EQI -> Reveal EQ Refl
+    GTI -> Reveal GT Refl
 
-decideSymbol :: SSymbol a -> SSymbol b -> OrdW (CmpSymbol a b)
+decideSymbol :: SSymbol a -> SSymbol b -> Inspect (CmpSymbol a b)
 decideSymbol a b = withKnownSymbol a $ withKnownSymbol b $ case cmpSymbol a b of
-    LTI -> LTW
-    EQI -> EQW
-    GTI -> GTW
+    LTI -> Reveal LT Refl
+    EQI -> Reveal EQ Refl
+    GTI -> Reveal GT Refl
 
 insertNat :: Inserted CmpNat SNat 3 1
 insertNat =

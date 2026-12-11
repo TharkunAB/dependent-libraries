@@ -460,18 +460,14 @@ checkLimits =
 -- 2-object discrete index category for testing general rightAdjointPreservesLimit
 data TwoIdx = IdxL | IdxR
 
-data STwoIdx (i :: TwoIdx) where
-    SIdxL :: STwoIdx 'IdxL
-    SIdxR :: STwoIdx 'IdxR
-
 class KnownTwoIdx (i :: TwoIdx) where
-    twoIdxSing :: STwoIdx i
+    twoIdxSpec :: Inspect i
 
 instance KnownTwoIdx 'IdxL where
-    twoIdxSing = SIdxL
+    twoIdxSpec = Reveal IdxL Refl
 
 instance KnownTwoIdx 'IdxR where
-    twoIdxSing = SIdxR
+    twoIdxSpec = Reveal IdxR Refl
 
 data TwoCat (a :: TwoIdx) (b :: TwoIdx) where
     TwoIdL :: TwoCat 'IdxL 'IdxL
@@ -489,9 +485,9 @@ type instance MorEq TwoCat a b f g = (f :~: g)
 type instance Fun.CatObj TwoCat i = KnownTwoIdx i
 
 instance Fun.GenCat TwoCat where
-    idSpec @a = case twoIdxSing @a of
-        SIdxL -> Reveal TwoIdL Refl
-        SIdxR -> Reveal TwoIdR Refl
+    idSpec @a = case twoIdxSpec @a of
+        Reveal IdxL Refl -> Reveal TwoIdL Refl
+        Reveal IdxR Refl -> Reveal TwoIdR Refl
     compSpec TwoIdL TwoIdL = Reveal TwoIdL Refl
     compSpec TwoIdR TwoIdR = Reveal TwoIdR Refl
     eqRefl = Fun.MkEqMor Refl
@@ -519,16 +515,16 @@ type instance Fun.FunctorExtra PairDiag TwoCat Yon.SetoidHom = ()
 
 instance Fun.GenFunctor PairDiag TwoCat Yon.SetoidHom where
     fExtraDict = Fun.Dict
-    fObjDict @i = case twoIdxSing @i of
-        SIdxL -> Fun.Dict
-        SIdxR -> Fun.Dict
+    fObjDict @i = case twoIdxSpec @i of
+        Reveal IdxL Refl -> Fun.Dict
+        Reveal IdxR Refl -> Fun.Dict
     fMapSpec TwoIdL = Fun.idSpec @_ @Yon.SetoidHom
     fMapSpec TwoIdR = Fun.idSpec @_ @Yon.SetoidHom
     fMapCong TwoIdL TwoIdL (Fun.MkEqMor Refl) = Fun.eqRefl
     fMapCong TwoIdR TwoIdR (Fun.MkEqMor Refl) = Fun.eqRefl
-    fMapId @a = case twoIdxSing @a of
-        SIdxL -> Fun.eqRefl
-        SIdxR -> Fun.eqRefl
+    fMapId @a = case twoIdxSpec @a of
+        Reveal IdxL Refl -> Fun.eqRefl
+        Reveal IdxR Refl -> Fun.eqRefl
     fMapComp TwoIdL TwoIdL = case Fun.idSpec @_ @Yon.SetoidHom of
         Reveal idX Refl -> Fun.eqSym (Fun.idLeftE idX)
     fMapComp TwoIdR TwoIdR = case Fun.idSpec @_ @Yon.SetoidHom of
@@ -560,9 +556,9 @@ checkRaplGeneralLimit =
             let pairCone :: Lim.Cone TwoCat Yon.SetoidHom PairDiag (PairLimTag p1 p2)
                 pairCone =
                     Lim.MkCone
-                        ( \ @j -> case twoIdxSing @j of
-                            SIdxL -> Reveal p1 Refl
-                            SIdxR -> Reveal p2 Refl
+                        ( \ @j -> case twoIdxSpec @j of
+                            Reveal IdxL Refl -> Reveal p1 Refl
+                            Reveal IdxR Refl -> Reveal p2 Refl
                         )
                         ( \ @_ @_ k -> case k of
                             TwoIdL -> Fun.idLeftE p1
@@ -580,9 +576,9 @@ checkRaplGeneralLimit =
                                             Lim.MkProductMediator (Reveal u Refl) eq1 eq2 uniq ->
                                                 Lim.MkConeMediator
                                                     (Reveal u Refl)
-                                                    ( \ @j -> case twoIdxSing @j of
-                                                        SIdxL -> eq1
-                                                        SIdxR -> eq2
+                                                    ( \ @j -> case twoIdxSpec @j of
+                                                        Reveal IdxL Refl -> eq1
+                                                        Reveal IdxR Refl -> eq2
                                                     )
                                                     (\v eqV -> uniq v (eqV @'IdxL) (eqV @'IdxR))
                         )
@@ -606,9 +602,9 @@ checkRaplGeneralLimit =
                                     uniqOk =
                                         case uniq
                                             Yon.SetoidId
-                                            ( \ @j -> case twoIdxSing @j of
-                                                SIdxL -> case rLeg @'IdxL of Reveal rl Refl -> Fun.idRightE rl
-                                                SIdxR -> case rLeg @'IdxR of Reveal rr Refl -> Fun.idRightE rr
+                                            ( \ @j -> case twoIdxSpec @j of
+                                                Reveal IdxL Refl -> case rLeg @'IdxL of Reveal rl Refl -> Fun.idRightE rl
+                                                Reveal IdxR Refl -> case rLeg @'IdxR of Reveal rr Refl -> Fun.idRightE rr
                                             ) of
                                             Fun.MkEqMor (Yon.MkSetoidHomEq eqU) ->
                                                 case eqU testPair of
