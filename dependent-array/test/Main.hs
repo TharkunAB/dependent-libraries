@@ -57,7 +57,7 @@ import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Text.UTF8.Dependent qualified as Utf8
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import Data.Vec.Dependent (Vec (..))
-import Data.Word (Word8)
+import Data.Word (Word64, Word8)
 import Prelude
 
 assertBool :: String -> Bool -> IO ()
@@ -577,6 +577,8 @@ main = do
     assertBool "ByteSlice toAsciiString" (Bytes.toAsciiString bsCat == "helloworld")
     let bsMid = Bytes.sliceBytes (3 :: Nat) (4 :: Nat) (LESucc (LESucc (LESucc (LESucc (LESucc (LESucc (LESucc LEZero))))))) bsCat
     assertBool "ByteSlice zero-copy slice" (Bytes.toAsciiString bsMid == "lowo")
+    assertBool "ByteSlice empty FNV-1a" (Bytes.hashBytes Bytes.emptyBytes == fromIntegral (0xCBF29CE484222325 :: Word64))
+    assertBool "ByteSlice nonzero-offset FNV-1a" (Bytes.hashBytes bsMid == fromIntegral (0xCE3DD1AD7119B4CA :: Word64))
     assertBool "ByteSlice copySliceBytes eq" (Bytes.copySliceBytes bsMid == bsMid && Bytes.hashBytes (Bytes.copySliceBytes bsMid) == Bytes.hashBytes bsMid)
     case Bytes.splitAtBytes (5 :: Nat) bsCat of
         (bL, bR) -> do
@@ -618,6 +620,7 @@ main = do
             assertBool "Utf8Text multibyte charLength == 4" (Utf8.charLengthUtf8 uTxt == 4)
             assertBool "Utf8Text multibyte not ASCII" (not (Utf8.isAsciiUtf8 uTxt))
             assertBool "Utf8Text multibyte round-trip" (Utf8.toStringUtf8 uTxt == sampleUnicode)
+            assertBool "Utf8Text multibyte FNV-1a" (Utf8.hashUtf8 uTxt == fromIntegral (0x7D17253EC8E59879 :: Word64))
             assertBool "Utf8Text validateUtf8 accepts valid multibyte" (case Utf8.validateUtf8 (Utf8.asByteSliceUtf8 uTxt) of Just u2 -> u2 == uTxt; Nothing -> False)
     -- RFC 3629 invalid byte sequences must all be rejected by validateUtf8
     let assertInvalidUtf8 label bs =

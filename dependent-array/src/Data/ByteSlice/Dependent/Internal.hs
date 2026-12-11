@@ -1,6 +1,7 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE ExtendedLiterals #-}
 {-# LANGUAGE LinearTypes #-}
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE RoleAnnotations #-}
@@ -79,6 +80,7 @@ import GHC.Exts (
     timesWord#,
     unsafeFreezeByteArray#,
     word2Int#,
+    word64ToWord#,
     word8ToWord#,
     writeWord8Array#,
     xor#,
@@ -350,14 +352,15 @@ hashBytesLoop# ba# off# len# i# h#
     | 1# <- i# <# len# =
         let b# = word8ToWord# (indexWord8Array# ba# (off# +# i#))
             h1# = xor# h# b#
-            h2# = timesWord# h1# 1099511628211##
+            h2# = timesWord# h1# (word64ToWord# 0x100000001B3#Word64)
          in hashBytesLoop# ba# off# len# (i# +# 1#) h2#
     | otherwise = h#
 
--- | Compute a 64-bit FNV-1a hash over a byte slice in an unboxed 'Word#' loop.
+-- | Hash the bytes with 64-bit FNV-1a and return the low bits that fit in a
+-- 'Word'. A 32-bit target returns the low 32 bits of the hash.
 hashBytes :: ByteSlice n -> Word
 hashBytes (UnsafeMkByteSlice off# len# ba#) =
-    W# (hashBytesLoop# ba# off# len# 0# 14695981039346656037##)
+    W# (hashBytesLoop# ba# off# len# 0# (word64ToWord# 0xCBF29CE484222325#Word64))
 
 -- | Allocate a linearly owned mutable byte buffer filled with an initial byte.
 allocMByteBuffer ::

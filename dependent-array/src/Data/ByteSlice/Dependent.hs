@@ -5,8 +5,8 @@
 {- | Length-indexed zero-copy byte slices ('ByteSlice') and linear mutable byte
 buffers ('MByteBuffer') backed by 'ByteArray#' and 'MutableByteArray#', with
 O(1) zero-copy slicing, native 'compareByteArrays#' equality and ordering,
-unboxed FNV-1a hashing, zero runtime bounds checks, and zero-copy safe
-freezing.
+64-bit FNV-1a hashes reduced to the target word width, zero runtime bounds
+checks, and safe zero-copy freezing.
 -}
 module Data.ByteSlice.Dependent (
     -- * Byte slice and buffer types

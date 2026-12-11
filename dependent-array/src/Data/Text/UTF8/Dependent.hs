@@ -368,7 +368,8 @@ isPrefixOfUtf8
             _ -> False
 {-# INLINE isPrefixOfUtf8 #-}
 
--- | Compute a 64-bit FNV-1a hash over the UTF-8 bytes.
+-- | Hash the UTF-8 bytes with 'hashBytes'. The 'Word' result keeps the low
+-- bits of the 64-bit FNV-1a hash that fit in the target word.
 hashUtf8 :: Utf8Text n -> Word
 hashUtf8 (UnsafeMkUtf8Text bs) = hashBytes bs
 {-# INLINE hashUtf8 #-}
