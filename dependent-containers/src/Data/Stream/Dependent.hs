@@ -1,12 +1,18 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE GAcoDTs #-}
 {-# LANGUAGE ListTuplePuns #-}
 
 {- | Lazy streams and finite observations. A producer may fail to supply a
 cell or an element. The compiler's ordinary totality verdicts apply to finite
 inputs. They do not certify an infinite stream or bisimulation.
+
+Use 'hd' to observe the first element. Use 'tl' to drop the first cell
+without forcing its element.
 -}
 module Data.Stream.Dependent (
     Stream,
+    hd (..),
+    tl (..),
     headS (..),
     tailS (..),
     takeS (..),
@@ -35,25 +41,20 @@ import Data.Type.Equality.Dependent (cong2, (:~:) (Refl))
 import Prelude ()
 
 -- | A stream with a lazy element and a lazy tail.
-data Stream a = Stream a (Stream a)
-
--- | Observe the first element.
-headS :: Stream a -> a
-headS (Stream x _) = x
-
--- | Drop the first cell without forcing its element.
-tailS :: Stream a -> Stream a
-tailS (Stream _ xs) = xs
+data Stream a where
+    Stream :: a -> Stream a -> Stream a
+    hd :: Stream a -> a
+    tl :: Stream a -> Stream a
 
 -- | Take a finite prefix. The list spine depends only on the length.
 takeS :: Nat -> Stream a -> [a]
 takeS Zero _ = []
-takeS (Succ n) xs = headS xs : takeS n (tailS xs)
+takeS (Succ n) xs = hd xs : takeS n (tl xs)
 
 -- | Observe the element at a zero-based position.
 nthS :: Nat -> Stream a -> a
-nthS Zero xs = headS xs
-nthS (Succ n) xs = nthS n (tailS xs)
+nthS Zero xs = hd xs
+nthS (Succ n) xs = nthS n (tl xs)
 
 -- | Use each step to supply an element and the next state.
 unfoldS :: (s -> (a, s)) -> s -> Stream a
@@ -76,6 +77,14 @@ mapS f (Stream x xs) = Stream (f x) (mapS f xs)
 zipWithS :: (a -> b -> c) -> Stream a -> Stream b -> Stream c
 zipWithS f (Stream x xs) (Stream y ys) = Stream (f x y) (zipWithS f xs ys)
 
+-- | Compatibility name for 'hd'.
+headS :: Stream a -> a
+headS xs = hd xs
+
+-- | Compatibility name for 'tl'.
+tailS :: Stream a -> Stream a
+tailS xs = tl xs
+
 -- | The zero-length prefix is empty.
 takeSZero :: forall {a}. forall (xs :: Stream a) -> takeS Zero xs :~: '[]
 takeSZero _ = Refl
@@ -84,25 +93,25 @@ takeSZero _ = Refl
 takeSSucc ::
     forall {a}.
     forall (n :: Nat) (xs :: Stream a) ->
-    takeS (Succ n) xs :~: (headS xs ': takeS n (tailS xs))
+    takeS (Succ n) xs :~: (hd xs ': takeS n (tl xs))
 takeSSucc _ _ = Refl
 
 -- | The element at zero is the head.
-nthSZero :: forall {a}. forall (xs :: Stream a) -> nthS Zero xs :~: headS xs
+nthSZero :: forall {a}. forall (xs :: Stream a) -> nthS Zero xs :~: hd xs
 nthSZero _ = Refl
 
 -- | A successor position is the preceding position in the tail.
-nthSSucc :: forall {a}. forall (n :: Nat) (xs :: Stream a) -> nthS (Succ n) xs :~: nthS n (tailS xs)
+nthSSucc :: forall {a}. forall (n :: Nat) (xs :: Stream a) -> nthS (Succ n) xs :~: nthS n (tl xs)
 nthSSucc _ _ = Refl
 
 -- | Evidence that two streams have equal heads and related tails.
 data Bisim (xs :: Stream a) (ys :: Stream a) where
     Bisim ::
-        headS xs :~: headS ys -> Bisim (tailS xs) (tailS ys) -> Bisim xs ys
+        hd xs :~: hd ys -> Bisim (tl xs) (tl ys) -> Bisim xs ys
 
 -- | Relate a stream to itself. Each step supplies one reflexive equality.
 bisimRefl :: forall {a}. forall (xs :: Stream a) -> Bisim xs xs
-bisimRefl xs = Bisim Refl (bisimRefl (tailS xs))
+bisimRefl xs = Bisim Refl (bisimRefl (tl xs))
 
 -- | A bisimulation supplies equality of prefixes of any finite length.
 bisimTake ::

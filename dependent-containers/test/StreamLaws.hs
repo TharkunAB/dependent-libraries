@@ -16,14 +16,14 @@ streamLaws = do
         odds = S.iterateS (+ 2) (1 :: Int)
         three = Succ (Succ (Succ Zero))
         lazyHead = S.unfoldS (\b -> (if b then (1 :: Int) else error "stream head", True)) False
-    assert "unfold projections" (S.headS naturals == 0 && S.headS (S.tailS naturals) == 1)
+    assert "unfold projections" (S.hd naturals == 0 && S.hd (S.tl naturals) == 1)
     assert "iterate index" (S.nthS three odds == 7)
     assert "repeat prefix" (S.takeS three (S.repeatS True) == [True, True, True])
     assert "mapped and zipped prefix"
         (S.takeS three (S.zipWithS (,) odds (S.mapS (+ 10) naturals)) == [(1, 10), (3, 11), (5, 12)])
     assert "zero prefix is lazy" (S.takeS Zero (error "unused stream" :: S.Stream Int) == [])
-    assert "tail leaves the first head unevaluated" (S.headS (S.tailS lazyHead) == 1)
-    result <- try @ErrorCall (evaluate (S.headS lazyHead))
+    assert "tail leaves the first head unevaluated" (S.hd (S.tl lazyHead) == 1)
+    result <- try @ErrorCall (evaluate (S.hd lazyHead))
     case result of
         Left _ -> checkEvidence naturals
         Right _ -> error "Expected the first stream head to fail"
