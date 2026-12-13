@@ -795,6 +795,9 @@ checkThinning =
         neq02 = NatOrd.NeqLt NatOrd.ltZeroSucc
         neq13 :: NatOrd.Neq (Succ Zero) (Succ (Succ (Succ Zero)))
         neq13 = NatOrd.neqSucc neq02
+        hasIndex :: Thin.ThickNeq x r -> Bool
+        hasIndex (Thin.TNJust _) = True
+        hasIndex Thin.TNNothing = False
         u3Ok =
             (case NatOrd.neqDec zero two of Just _ -> True; Nothing -> False)
                 && (case NatOrd.neqDec one one of Nothing -> True; Just _ -> False)
@@ -802,8 +805,8 @@ checkThinning =
                 && (case Thin.neqShift one neq02 of NatOrd.NeqLt _ -> True; _ -> False)
                 && (case Thin.neqShifted one two of NatOrd.NeqLt _ -> True; _ -> False)
                 && (case Thin.neqThick neq02 of Thin.Thicked Refl -> True)
-                && (case Thin.thickNeq two one (LESucc LEZero :: NatOrd.LTNat Zero (Succ (Succ Zero))) (NatOrd.NeqLt NatOrd.ltZeroSucc) of Thin.TNJust _ -> True; _ -> False)
-                && (case Thin.thickNeq two two (LESucc LEZero :: NatOrd.LTNat Zero (Succ (Succ Zero))) neq02 of Thin.TNNothing -> True; _ -> False)
+                && hasIndex (Thin.thickNeq two one (LESucc LEZero :: NatOrd.LTNat Zero (Succ (Succ Zero))) (NatOrd.NeqLt NatOrd.ltZeroSucc))
+                && not (hasIndex (Thin.thickNeq two two (LESucc LEZero :: NatOrd.LTNat Zero (Succ (Succ Zero))) neq02))
                 && (case Thin.adjacentShiftVar neq02 of Refl -> True)
                 && (case Thin.neqThickShiftSucc zero two neq02 of Refl -> True)
                 && (case Thin.neqShiftBelow zero one three LEZero neq13 of NatOrd.NeqLt _ -> True; _ -> False)
@@ -895,20 +898,23 @@ checkLatticeOrder =
                 && ( let o1 = NatOrd.FinNat n1
                          o2 = NatOrd.FinNat n2
                          oInf = NatOrd.Infty
+                         finiteBound :: NatOrd.NatInfLE a b -> Bool
+                         finiteBound (NatOrd.NatInfLEFin _) = True
+                         finiteBound NatOrd.NatInfLEInfty = False
                          le12 = NatOrd.NatInfLEFin (LESucc LEZero)
                          lt12 = NatOrd.NatInfLTFin (LESucc (LESucc LEZero))
                       in NatOrd.plusNatInf o1 oInf == NatOrd.Infty
                             && NatOrd.maxNatInf o1 o2 == o2
-                            && (case NatOrd.natInfLERefl oInf of NatOrd.NatInfLEInfty -> True; _ -> False)
+                            && not (finiteBound (NatOrd.natInfLERefl oInf))
                             && (case NatOrd.natInfLETrans le12 NatOrd.NatInfLEInfty of NatOrd.NatInfLEInfty -> True)
                             && (case NatOrd.natInfLEAntisym (NatOrd.natInfLERefl o1) (NatOrd.natInfLERefl o1) of Refl -> True)
                             && (case NatOrd.natInfLTToLE lt12 of NatOrd.NatInfLEFin _ -> True)
                             && (case NatOrd.natInfLTLETrans lt12 NatOrd.NatInfLEInfty of NatOrd.NatInfLTInfty -> True)
                             && (case NatOrd.natInfLELTTrans (LESucc LEZero) lt12 of NatOrd.NatInfLTFin _ -> True)
                             && (case NatOrd.natInfLTTrans NatOrd.ltZeroSucc lt12 of NatOrd.NatInfLTFin _ -> True)
-                            && (case NatOrd.natInfMaxLub o1 o2 le12 (NatOrd.natInfLERefl o2) of NatOrd.NatInfLEFin _ -> True; _ -> False)
+                            && finiteBound (NatOrd.natInfMaxLub o1 o2 le12 (NatOrd.natInfLERefl o2))
                             && (case NatOrd.natInfMaxLtLub n1 n2 NatOrd.NatInfLTInfty NatOrd.NatInfLTInfty of NatOrd.NatInfLTInfty -> True)
-                            && (case NatOrd.natInfPlusMono o2 le12 (NatOrd.natInfLERefl o1) of NatOrd.NatInfLEFin _ -> True; _ -> False)
+                            && finiteBound (NatOrd.natInfPlusMono o2 le12 (NatOrd.natInfLERefl o1))
                    )
      in boolOk && natOk
 
