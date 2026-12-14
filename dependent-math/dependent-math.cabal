@@ -20,6 +20,7 @@ build-type: Simple
 library
   exposed-modules:
     Data.Algebra.Dependent
+    Data.Automata.ECTA.Dependent
     Data.Category.Adjunction.Dependent
     Data.Category.Dependent
     Data.Category.Functor.Dependent
