@@ -13,7 +13,8 @@ the logic-agnostic flat DAG Edinburgh LF checker ("Data.Logic.LF.Dag.Dependent")
     unfolding ('unfoldObj', 'unfoldFam').
   * Soundness bridge ('checkLFDagToLF') proving that every flat DAG accepted
     by 'checkLFDag' unfolds to a declarative 'HasLFType' derivation in
-    "Data.Logic.LF.Properties.Dependent" for ANY 'LFSig' (with zero edits to "LFSyntax").
+    "Data.Logic.LF.Properties.Dependent" for any 'LFSig' (with zero edits to
+    "Data.Logic.LF.Dependent").
   * Exact O(log n) bijective-base-2 bit-length and lossless round-trip
     ('lfDagBitLenExact', 'lfDagBitsRoundTrip').
 

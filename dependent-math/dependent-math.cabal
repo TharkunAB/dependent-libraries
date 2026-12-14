@@ -1,13 +1,15 @@
 cabal-version: 3.0
 name: dependent-math
 version: 0.4.1.0
-synopsis: Relations, algebra, automata, lambda/combinator calculi, and category theory
+synopsis: Relations, algebra, automata, lambda/combinator calculi, logic, and categories
 description:
   Certified isomorphisms and embeddings, binary relation and total-order
   bundles, algebraic structures and homomorphisms, finite equality-constrained
   tree automata, de Bruijn lambda calculus and Tromp BLC, unified combinator
-  and Iota calculi, retained value witnesses, and setoid-enriched categorical
-  foundations built on @dependent-base@.
+  and Iota calculi, Hilbert/substructural logic, Edinburgh LF tree and DAG
+  proof checkers, Goedel System T normalization and confluence, retained value
+  witnesses, and setoid-enriched categorical foundations built on
+  @dependent-base@.
 
 homepage: https://github.com/TharkunAB/dependent-libraries
 bug-reports: https://github.com/TharkunAB/dependent-libraries/issues
@@ -93,6 +95,7 @@ test-suite dependent-math-laws
     CategoryLaws
     CombLambdaLaws
     LatticeFixtures
+    LogicLaws
     ToposLaws
 
   hs-source-dirs: test

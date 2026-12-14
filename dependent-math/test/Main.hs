@@ -45,6 +45,7 @@ import LatticeFixtures (
     stepFlagsUp (..),
     stepTier (..),
  )
+import LogicLaws (checkLogicLaws)
 import ToposLaws (checkToposTheory)
 import Prelude hiding (fst, snd, (||))
 
@@ -1314,6 +1315,6 @@ checkPrefixBit =
 main :: IO ()
 main = do
     strictOrdersOk <- checkIntWordOrderStrictness
-    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws
+    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws && checkLogicLaws
         then pure ()
         else fail "dependent-math test suite failed"
