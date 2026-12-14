@@ -7,11 +7,12 @@
 module Main (main) where
 
 import CategoryLaws (checkCategoryTheory)
+import CombLambdaLaws (checkCombLambdaLaws)
 import Control.Exception (ErrorCall, evaluate, try)
-import ToposLaws (checkToposTheory)
 import Data.Algebra.Dependent qualified as Alg
 import Data.Bool.Dependent ((||) (..))
 import Data.Category.Dependent qualified as Cat
+import Data.Category.Limits.Dependent qualified as Lim
 import Data.Codec.PrefixBit.Dependent qualified as BitCodec
 import Data.Decision (Dec (..), Not, absurd)
 import Data.Fin.Dependent (Fin (..))
@@ -44,6 +45,7 @@ import LatticeFixtures (
     stepFlagsUp (..),
     stepTier (..),
  )
+import ToposLaws (checkToposTheory)
 import Prelude hiding (fst, snd, (||))
 
 checkIso :: Bool
@@ -238,6 +240,9 @@ checkNatOrder =
             && (case NatOrd.tri two two of NatOrd.TriEq Refl -> True; _ -> False)
             && (case NatOrd.dich two three of NatOrd.DichLe _ -> True; NatOrd.DichGt _ -> False)
             && (case NatOrd.dich four two of NatOrd.DichGt _ -> True; NatOrd.DichLe _ -> False)
+            && (case NatOrd.dichR two three of NatOrd.DichLeR _ -> True; NatOrd.DichGtR _ -> False)
+            && (case NatOrd.dichR four two of NatOrd.DichGtR _ -> True; NatOrd.DichLeR _ -> False)
+            && (case Lim.leMinGlb (NatOrd.leRefl two) (NatOrd.leSuccR (NatOrd.leRefl two)) of LESucc (LESucc LEZero) -> True; _ -> False)
             && (case NatOrd.decNeq two three of Yes _ -> True; No _ -> False)
             && (case NatOrd.decNeq two two of No _ -> True; Yes _ -> False)
             && (case NatOrd.addZeroL Zero (Refl :: plus Zero Zero :~: Zero) of Refl -> True)
@@ -1309,6 +1314,6 @@ checkPrefixBit =
 main :: IO ()
 main = do
     strictOrdersOk <- checkIntWordOrderStrictness
-    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit
+    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws
         then pure ()
         else fail "dependent-math test suite failed"
