@@ -30,7 +30,20 @@ library
     Data.Category.Topos.Dependent
     Data.Category.Yoneda.Dependent
     Data.Codec.PrefixBit.Dependent
+    Data.Combinator.Bracket.Dependent
+    Data.Combinator.Confluence.Dependent
+    Data.Combinator.Dependent
+    Data.Combinator.Elimination.Dependent
+    Data.Combinator.Iota.Dependent
+    Data.Combinator.Iota.Properties.Dependent
+    Data.Combinator.Nontrivial.Dependent
+    Data.Combinator.Properties.Dependent
+    Data.Combinator.Tag.Dependent
     Data.Iso.Dependent
+    Data.Lambda.Binary.Dependent
+    Data.Lambda.Binary.Properties.Dependent
+    Data.Lambda.Dependent
+    Data.Lambda.Substitution.Dependent
     Data.Lattice.FixedPoint.Dependent
     Data.Lattice.Order.Dependent
     Data.List.Env.Dependent
