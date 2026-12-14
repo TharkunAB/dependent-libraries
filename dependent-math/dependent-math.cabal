@@ -50,6 +50,16 @@ library
     Data.Lattice.Order.Dependent
     Data.List.Env.Dependent
     Data.List.Thinning.Dependent
+    Data.Logic.Hilbert.Bracket.Dependent
+    Data.Logic.Hilbert.Certificate.Dependent
+    Data.Logic.Hilbert.Certificate.Properties.Dependent
+    Data.Logic.Hilbert.Dependent
+    Data.Logic.Hilbert.Detachment.Dependent
+    Data.Logic.Hilbert.FiniteModels.Dependent
+    Data.Logic.Hilbert.OnePoint.Dependent
+    Data.Logic.Hilbert.OnePoint.LinearBasis.Dependent
+    Data.Logic.Hilbert.Substructural.Dependent
+    Data.Logic.Hilbert.Substructural.Properties.Dependent
     Data.Nat.Order.Dependent
     Data.Relation.Dependent
     Data.Relation.Rewriting.Dependent
