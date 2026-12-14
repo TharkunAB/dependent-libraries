@@ -5,8 +5,8 @@
 {-# LANGUAGE LambdaCase #-}
 
 {- | Peano natural number order algebra ('LE', 'LTNat'), constructive
-trichotomy ('Tri') and dichotomy ('Dich'), constructive apartness ('Neq'),
-and additive order monotonicity laws.
+trichotomy ('Tri') and dichotomy ('Dich', 'DichR'), constructive apartness
+('Neq'), and additive order monotonicity laws.
 -}
 module Data.Nat.Order.Dependent (
     -- * Re-exported Peano order relations and core laws
@@ -43,6 +43,8 @@ module Data.Nat.Order.Dependent (
     triGtToLt,
     Dich (..),
     dich,
+    DichR (..),
+    dichR,
 
     -- * Constructive apartness
     Neq (..),
@@ -206,6 +208,21 @@ dich m n = case tri m n of
     TriLt lt -> DichLe (ltToLe lt)
     TriEq Refl -> DichLe (leRefl m)
     TriGt _ eq le -> DichGt (triGtToLt eq le)
+
+-- | Constructive dichotomy view that retains the proof of @LE m n@.
+data DichR (m :: Nat) (n :: Nat) where
+    DichLeR :: forall {m :: Nat} {n :: Nat}. foreach (mn :: LE m n) -> DichR m n
+    DichGtR :: forall {m :: Nat} {n :: Nat}. LTNat n m -> DichR m n
+
+-- | Compare two runtime Peano naturals via 'DichR', retaining the proof of @LE m n@.
+dichR :: foreach (m :: Nat) -> foreach (n :: Nat) -> DichR m n
+dichR Zero _ = DichLeR LEZero
+dichR (Succ _) Zero = DichGtR (LESucc LEZero)
+dichR (Succ m) (Succ n) = dichRSucc (dichR m n)
+
+dichRSucc :: forall {m :: Nat} {n :: Nat}. DichR m n -> DichR (Succ m) (Succ n)
+dichRSucc (DichLeR mn) = DichLeR (LESucc mn)
+dichRSucc (DichGtR nm) = DichGtR (LESucc nm)
 
 -- | Constructive apartness witness between two Peano naturals.
 data Neq (m :: Nat) (n :: Nat) where

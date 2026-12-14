@@ -122,6 +122,7 @@ module Data.Category.Limits.Dependent (
     minNat (..),
     MinLeftLE,
     MinRightLE,
+    leMinGlb,
     natMeetProduct,
     maxNat (..),
     MaxLeftLE,
@@ -2741,6 +2742,7 @@ preToLE :: forall {n :: Nat}. foreach (m :: Nat) -> PreorderMor LE m n -> LE m n
 preToLE mv PreId = leReflSpec mv
 preToLE _ (PreStep mn) = mn
 
+-- | A lower bound of two naturals is at most their minimum.
 leMinGlb :: forall {x :: Nat} {m :: Nat} {n :: Nat}. LE x m -> LE x n -> LE x (minNat m n)
 leMinGlb LEZero _ = LEZero
 leMinGlb (LESucc xm) (LESucc xn) = LESucc (leMinGlb xm xn)
