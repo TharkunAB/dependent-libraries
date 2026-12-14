@@ -64,6 +64,11 @@ library
     Data.Logic.LF.Dag.Properties.Dependent
     Data.Logic.LF.Dependent
     Data.Logic.LF.Properties.Dependent
+    Data.Logic.SystemT.Confluence.Dependent
+    Data.Logic.SystemT.Dependent
+    Data.Logic.SystemT.Open.Dependent
+    Data.Logic.SystemT.Relation.Dependent
+    Data.Logic.SystemT.StrongNormalization.Dependent
     Data.Nat.Order.Dependent
     Data.Relation.Dependent
     Data.Relation.Rewriting.Dependent
