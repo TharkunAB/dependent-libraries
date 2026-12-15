@@ -1,5 +1,12 @@
 # Revision history for dependent-gpu
 
+## 0.2.1.0 -- 2026-12-15
+
+* Add pure total `Data.GPU.Hybrid` hybrid neural-symbolic `DeltaLoopedTP`
+  module and `examples/HybridNeuralSymbolic.hs` benchmark.
+* Expand `dependent-gpu/README.md` with a `runViaGoI` user guide and update the
+  root `README.md` module catalog.
+
 ## 0.2.0.0 -- 2026-12-15
 
 * Add pure total `Data.GPU.Emit.AVX512` 16-wide AVX-512 + OpenMP C emitter and
