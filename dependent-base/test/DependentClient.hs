@@ -33,7 +33,7 @@ import Data.Vec.Dependent.Properties qualified as VP
 import Prelude.Dependent
 import Prelude qualified as P
 
--- 1. First-class dependent (.) ergonomics & PLFH-NOTES regressions
+-- 1. First-class dependent (.) ergonomics regressions
 
 zeros :: foreach (n :: Nat) -> Vec Nat n
 zeros Zero = VNil
@@ -87,7 +87,7 @@ data SizedVec a = SizedVec
 extractSizedItems :: foreach (v :: SizedVec a) -> Vec a (vecLen v)
 extractSizedItems (SizedVec _ xs) = xs
 
--- Abstract and concrete dependent composition + PLFH composeLeft + local where
+-- Abstract and concrete dependent composition + composeLeft + local where
 depAbstract ::
     forall
         a

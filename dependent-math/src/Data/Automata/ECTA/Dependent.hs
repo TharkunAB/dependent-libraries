@@ -71,7 +71,7 @@ A reflexive pair requires that its path exists.
 -}
 data PathEquality = EqualPaths Path Path
 
-{- | Build the equality requirements of a class as in CFTA.
+{- | Build the path equality requirements for an equivalence class of paths.
 A class with fewer than two distinct paths adds no requirements. For any
 other class, compare its first path with each different member.
 -}
