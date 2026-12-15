@@ -6,6 +6,7 @@ on:
     paths:
       - 'dependent-*/**'
       - 'cabal.project'
+      - 'cabal.project.accelerate'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -33,7 +34,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            build-essential curl libgmp-dev libnuma-dev libtinfo6 xz-utils
+            build-essential curl libffi-dev libgmp-dev libnuma-dev libtinfo6 xz-utils
           aws --version
           curl -fsSL https://downloads.haskell.org/~cabal/cabal-install-3.16.1.0/cabal-install-3.16.1.0-x86_64-linux-ubuntu24_04.tar.xz \
             | sudo tar -xJ -C /usr/local/bin cabal
@@ -71,7 +72,7 @@ jobs:
           path: |
             ~/.cabal/store
             ~/.cabal/packages
-          key: cabal-store-${{ env.GHC_RELEASE_TAG }}-${{ hashFiles('cabal.project', 'dependent-*/*.cabal') }}
+          key: cabal-store-${{ env.GHC_RELEASE_TAG }}-${{ hashFiles('cabal.project', 'cabal.project.accelerate', 'dependent-*/*.cabal') }}
           restore-keys: |
             cabal-store-${{ env.GHC_RELEASE_TAG }}-
 
@@ -88,22 +89,42 @@ jobs:
             --haddock-quickjump \
             --haddock-html-location="${HADDOCK_BASE_URL}"
 
+      - name: Build Haddock documentation for dependent-accelerate (-f-ptx)
+        run: |
+          set -euo pipefail
+          cabal --project-file=cabal.project.accelerate \
+            haddock dependent-accelerate \
+            --builddir=dist-newstyle-accelerate \
+            --constraint="dependent-accelerate -ptx" \
+            -w /home/runner/.local/dependent-ghc/bin/ghc \
+            --with-haddock=/home/runner/.local/dependent-ghc/bin/haddock \
+            --haddock-hyperlink-source \
+            --haddock-quickjump \
+            --haddock-html-location="${HADDOCK_BASE_URL}"
+
       - name: Stage and verify generated Haddock trees
         run: |
           set -euo pipefail
           rm -rf _docs_stage && mkdir -p _docs_stage
-          for pkg_dir in dependent-base dependent-math dependent-containers dependent-linear dependent-array dependent-transformers dependent-mtl dependent-stm; do
-            cabal_file="${pkg_dir}/${pkg_dir}.cabal"
+          stage_pkg() {
+            local pkg_dir="$1"
+            local build_dir="$2"
+            local cabal_file="${pkg_dir}/${pkg_dir}.cabal"
+            local ver pkg_id doc_src
             ver=$(sed -n 's/^[Vv]ersion:[[:space:]]*//p' "$cabal_file" | head -n 1 | tr -d '\r')
             pkg_id="${pkg_dir}-${ver}"
-            doc_src=$(find dist-newstyle/build -type d -path "*/${pkg_id}/doc/html/${pkg_dir}" | head -n 1)
+            doc_src=$(find "${build_dir}/build" -type d -path "*/${pkg_id}/doc/html/${pkg_dir}" | head -n 1)
             if [[ -z "$doc_src" || ! -f "${doc_src}/index.html" ]]; then
               echo "Missing Haddock HTML output for ${pkg_id}" >&2
               exit 1
             fi
             cp -R "$doc_src" "_docs_stage/${pkg_id}"
             echo "Staged ${pkg_id} ($(find "_docs_stage/${pkg_id}" -type f | wc -l) files)"
+          }
+          for pkg_dir in dependent-base dependent-math dependent-containers dependent-linear dependent-array dependent-transformers dependent-mtl dependent-stm; do
+            stage_pkg "$pkg_dir" dist-newstyle
           done
+          stage_pkg dependent-accelerate dist-newstyle-accelerate
           if grep -rn --include='*.html' 'file://' _docs_stage/; then
             echo "Found local file:// links in generated Haddock HTML" >&2
             exit 1

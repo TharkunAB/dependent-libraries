@@ -1,0 +1,68 @@
+cabal-version: 3.0
+name: dependent-accelerate
+version: 0.1.0.0
+synopsis: Shape-indexed, law-checked GPU and CPU arrays over Accelerate
+description:
+  @dependent-accelerate@ wraps @accelerate@ with zero-overhead @-XDependentTypes@
+  shape indices ('DVec', 'DMat', 'DScalar'), bounds-checked device indices
+  ('FinExp'), non-emptiness witnesses ('NonEmpty'), and algebraic associativity
+  and monoid law witnesses ('AssocOp', 'MonoidOp') for parallel CPU
+  (@accelerate-llvm-native@) and NVIDIA GPU (@accelerate-llvm-ptx@) reductions.
+
+homepage: https://github.com/TharkunAB/dependent-libraries
+bug-reports: https://github.com/TharkunAB/dependent-libraries/issues
+license: BSD-3-Clause
+license-file: LICENSE
+author: Matthias Pall Gissurarson
+maintainer: mpg@mpg.is
+copyright: 2026 Tharkun AB and Matthias Pall Gissurarson
+category: Accelerate, Data Structures, Dependent Types, Parallelism
+build-type: Simple
+extra-doc-files: README.md
+
+source-repository head
+  type: git
+  location: https://github.com/TharkunAB/dependent-libraries.git
+  subdir: dependent-accelerate
+
+flag ptx
+  description: Enable the NVIDIA CUDA PTX backend via accelerate-llvm-ptx.
+  default: True
+  manual: True
+
+library
+  exposed-modules:
+    Data.Array.Accelerate.Dependent
+    Data.Array.Accelerate.Dependent.Backend
+    Data.Array.Accelerate.Dependent.Laws
+    Data.Array.Accelerate.Dependent.Matrix
+    Data.Array.Accelerate.Dependent.Types
+
+  hs-source-dirs: src
+  default-language: GHC2024
+  ghc-options: -Wall
+  build-depends:
+    accelerate >=1.4 && <1.5,
+    accelerate-llvm-native >=1.4 && <1.5,
+    base >=4.23 && <5,
+
+  if flag(ptx)
+    cpp-options: -DDEPENDENT_ACCELERATE_PTX
+    build-depends:
+      accelerate-llvm-ptx >=1.4 && <1.5,
+      cuda >=0.10 && <0.14,
+
+test-suite dependent-accelerate-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  hs-source-dirs: test
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -threaded
+    -rtsopts
+
+  build-depends:
+    accelerate >=1.4 && <1.5,
+    base >=4.23 && <5,
+    dependent-accelerate,
