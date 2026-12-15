@@ -47,6 +47,7 @@ library
     Data.Lambda.Binary.Dependent
     Data.Lambda.Binary.Properties.Dependent
     Data.Lambda.Dependent
+    Data.Lambda.Scott.Dependent
     Data.Lambda.Substitution.Dependent
     Data.Lattice.FixedPoint.Dependent
     Data.Lattice.Order.Dependent
