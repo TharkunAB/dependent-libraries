@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-math
-version: 0.5.0.0
+version: 0.5.1.0
 synopsis: Relations, algebra, matrices, combinatory logic, realizability, and categories
 description:
   Certified isomorphisms and embeddings, binary relation and total-order
@@ -9,10 +9,14 @@ description:
   calculus, Tromp BLC, Scott encodings, unified combinator and Iota calculi,
   total/substructural/exponential combinatory algebras, Geometry of Interaction
   token machines and Lafont interaction combinators, Hilbert/substructural,
-  Edinburgh LF, Goedel System T, and intuitionistic adjoint logic, retained
-  value witnesses, slice categories, triposes, realizability assemblies, CwFs,
-  realizability toposes, and setoid-enriched categorical foundations built on
+  Edinburgh LF, Goedel System T, and intuitionistic/dual/HOL/non-computable
+  adjoint logic with universe-level stratification, retained value witnesses,
+  slice categories, triposes, realizability assemblies, CwFs, realizability
+  toposes, and setoid-enriched categorical foundations built on
   @dependent-base@.
+
+extra-doc-files:
+  CHANGELOG.md
 
 homepage: https://github.com/TharkunAB/dependent-libraries
 bug-reports: https://github.com/TharkunAB/dependent-libraries/issues
@@ -161,6 +165,7 @@ test-suite dependent-math-laws
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+    AdjointLayersLaws
     AdjointRealizabilityLaws
     CategoryLaws
     CombinatoryLinearLaws

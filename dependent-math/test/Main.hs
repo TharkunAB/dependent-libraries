@@ -6,6 +6,7 @@
 
 module Main (main) where
 
+import AdjointLayersLaws (checkAdjointLayersLaws)
 import AdjointRealizabilityLaws (checkAdjointRealizabilityLaws)
 import CategoryLaws (checkCategoryTheory)
 import CombLambdaLaws (checkCombLambdaLaws)
@@ -1317,6 +1318,6 @@ checkPrefixBit =
 main :: IO ()
 main = do
     strictOrdersOk <- checkIntWordOrderStrictness
-    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws && checkLogicLaws && checkCombinatoryLinearLaws && checkAdjointRealizabilityLaws
+    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws && checkLogicLaws && checkCombinatoryLinearLaws && checkAdjointRealizabilityLaws && checkAdjointLayersLaws
         then pure ()
         else fail "dependent-math test suite failed"

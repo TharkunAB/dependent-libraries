@@ -1,0 +1,139 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE ListTuplePuns #-}
+
+module AdjointLayersLaws (checkAdjointLayersLaws) where
+
+import Data.Logic.Adjoint.Dual.Dependent qualified as Dual
+import Data.Logic.Adjoint.HOL.Dependent qualified as HOL
+import Data.Logic.Adjoint.Level.Dependent qualified as Lvl
+import Data.Logic.Adjoint.Mode.Dependent qualified as AdjMode
+import Data.Logic.Adjoint.NonComputable.Dependent qualified as NC
+import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality.Dependent ((:~:) (Refl))
+import Data.Void (Void)
+
+checkProductModeTheory :: Bool
+checkProductModeTheory =
+    let prodMT = AdjMode.prodModeTheory AdjMode.lnlModeTheory AdjMode.affineModeTheory
+        pLL = AdjMode.MkProdMode AdjMode.ModeL AdjMode.AffL
+        geUL :: AdjMode.ProdGe AdjMode.LNLGe AdjMode.AffGe (AdjMode.MkProdMode AdjMode.ModeU AdjMode.AffU) (AdjMode.MkProdMode AdjMode.ModeL AdjMode.AffL)
+        geUL = AdjMode.MkProdGe AdjMode.LNLGeUL AdjMode.AffGeUL
+        geRefl :: AdjMode.ProdGe AdjMode.LNLGe AdjMode.AffGe (AdjMode.MkProdMode AdjMode.ModeU AdjMode.AffU) (AdjMode.MkProdMode AdjMode.ModeU AdjMode.AffU)
+        geRefl = AdjMode.mtRefl prodMT
+        geReflOk = case geRefl of AdjMode.MkProdGe _ _ -> True
+        pBoth = AdjMode.MkStructPerm True True
+        pWeak = AdjMode.MkStructPerm True False
+        inBothWeak :: AdjMode.InPerm AdjMode.SRWeak (AdjMode.permAnd (AdjMode.MkStructPerm True True) (AdjMode.MkStructPerm True False))
+        inBothWeak =
+            AdjMode.inPermAndIntro
+                (AdjMode.InPermWeak :: AdjMode.InPerm AdjMode.SRWeak (AdjMode.MkStructPerm True True))
+                (AdjMode.InPermWeak :: AdjMode.InPerm AdjMode.SRWeak (AdjMode.MkStructPerm True False))
+        permOk =
+            AdjMode.permAnd AdjMode.permBoth AdjMode.permWeak == AdjMode.permWeak
+                && (case inBothWeak of AdjMode.InPermWeak -> True)
+                && (case AdjMode.inPermAndFst pBoth pWeak inBothWeak of AdjMode.InPermWeak -> True)
+                && (case AdjMode.inPermAndSnd pBoth pWeak inBothWeak of AdjMode.InPermWeak -> True)
+        ctxOk =
+            let g1 = AdjMode.CtxGeCons AdjMode.LNLGeUL AdjMode.CtxGeNil
+                g2 = AdjMode.CtxGeCons AdjMode.AffGeUL AdjMode.CtxGeNil
+                gProd ::
+                    AdjMode.CtxGe
+                        (AdjMode.ProdGe AdjMode.LNLGe AdjMode.AffGe)
+                        (AdjMode.MkProdMode AdjMode.ModeL AdjMode.AffL)
+                        '[AdjMode.MkModeAnn (AdjMode.MkProdMode AdjMode.ModeU AdjMode.AffU) Zero]
+                gProd = AdjMode.ctxGeProd [AdjMode.MkModeAnn (AdjMode.MkProdMode AdjMode.ModeU AdjMode.AffU) Zero] g1 g2
+             in case (AdjMode.ctxGeProdFst gProd, AdjMode.ctxGeProdSnd gProd) of
+                    (AdjMode.CtxGeCons _ AdjMode.CtxGeNil, AdjMode.CtxGeCons _ AdjMode.CtxGeNil) ->
+                        case AdjMode.prodGeFst geUL of
+                            AdjMode.LNLGeUL -> case AdjMode.prodGeSnd geUL of
+                                AdjMode.AffGeUL -> AdjMode.prodFst pLL == AdjMode.ModeL && AdjMode.prodSnd pLL == AdjMode.AffL
+     in geReflOk && permOk && ctxOk
+
+checkDualAndHOL :: Bool
+checkDualAndHOL =
+    let dualOk =
+            (case Dual.lkDualModeTheory of Dual.MkDualModeTheory{} -> True)
+                && (case Dual.llDualModeTheory of Dual.MkDualModeTheory{} -> True)
+                && (case Dual.ghostModeTheory of Dual.MkDualModeTheory{} -> True)
+                && (case Dual.ghostKappaHom of Dual.MkDualModeHom{} -> True)
+                && (case Dual.ghostEraseHom of Dual.MkDualModeHom{} -> True)
+                && (case Dual.ghostEraseIdem Dual.GMU0 of Refl -> True)
+                && (case Dual.ghostKappaAfterErase Dual.GML0 of Refl -> True)
+                && const True Dual.lemma92ForcedShape
+                && const True Dual.rigidNoCriticalPair
+                && const True Dual.prop926LevelsCollapse
+        holOk =
+            (case HOL.holDualModeTheory of Dual.MkDualModeTheory{} -> True)
+                && (case HOL.holLKEmbedHom of Dual.MkDualModeHom{} -> True)
+                && const True HOL.holCProofIrrel
+                && const True HOL.holSoundness
+                && const True HOL.holCalcConsistent
+                && const True HOL.holNoHerbelinCollapse
+                && (case HOL.linDrinkerWithEps of _ -> True)
+                && const True HOL.linDrinkerNoEps
+                && (case HOL.holTripos of _ -> True)
+                && (case HOL.holHyperdoctrine of _ -> True)
+                && (case HOL.intTriposModeTheory of AdjMode.MkModeTheory{} -> True)
+                && (case HOL.setPropTriposBridge of HOL.MkTriposALBridge{} -> True)
+                && (case HOL.sierpinskiTriposBridge of HOL.MkTriposALBridge{} -> True)
+                && (case HOL.combTermTriposBridge of HOL.MkTriposALBridge{} -> True)
+                && (case HOL.skTriposBridge of HOL.MkTriposALBridge{} -> True)
+     in dualOk && holOk
+
+checkLevelAndNonComputable :: Bool
+checkLevelAndNonComputable =
+    let u0 = Lvl.L0
+        u1 = Lvl.LUp u0
+        uMax = Lvl.LMax u0 u1
+        lvlOk =
+            ( case Lvl.decLevelLe u0 u1 of
+                Lvl.DecLevelLeYes _ _ -> True
+                Lvl.DecLevelLeNo _ _ -> False
+            )
+                && ( case Lvl.decLevelLe u1 u0 of
+                        Lvl.DecLevelLeNo _ _ -> True
+                        Lvl.DecLevelLeYes _ _ -> False
+                   )
+                && ( case Lvl.decLevelEq uMax u1 of
+                        Lvl.DecLevelEqYes Refl _ _ -> True
+                        Lvl.DecLevelEqNo _ -> False
+                   )
+                && const True Lvl.levelLeNotUpSelf
+                && const True Lvl.noHookHoweSigmaInSameUniv
+                && const True Lvl.levelGapNoCompat
+                && ( case Lvl.checkModePBoundary (Lvl.MPProd Lvl.MPBool Lvl.MPNat) of
+                        Just (Lvl.MkSomeStratified _ _) -> True
+                        Nothing -> False
+                   )
+                && const True Lvl.noHurkensCrossing
+        ncOk =
+            let _logCons :: NC.NCTerm '[] NC.MLogical NC.TYVoid -> Void
+                _logCons = NC.logicalConsistent
+                _logNe :: NC.NCTerm '[] NC.MLogical (NC.TYBoolEq True False) -> Void
+                _logNe = NC.logicalTrueNeFalse
+                _ncCons :: NC.NCTerm '[] NC.MNonComputable NC.TYVoid -> Void
+                _ncCons = NC.nonComputableConsistentDirect
+                _ncNe :: NC.NCTerm '[] NC.MNonComputable (NC.TYBoolEq True False) -> Void
+                _ncNe = NC.nonComputableTrueNeFalseDirect
+             in (case NC.fullModeTheory of AdjMode.MkModeTheory{} -> True)
+                    && (case NC.ncDualModeTheory of Dual.MkDualModeTheory{} -> True)
+                    && (case NC.holToNCDualHom of Dual.MkDualModeHom{} -> True)
+                    && (case NC.ncDualEraseHom of Dual.MkDualModeHom{} -> True)
+                    && (case NC.ncDualForgetHom of Dual.MkDualModeHom{} -> True)
+                    && (case NC.extractTrueEq of Refl -> True)
+                    && (case NC.extractFalseEq of Refl -> True)
+                    && (case NC.ncSemLEM NC.NCPropFalse of Refl -> True)
+                    && (case NC.ncSemHilbertEpsHit False of Refl -> True)
+                    && (case NC.logicalBoolCanonicity NC.NCTrue of _ -> True)
+                    && const True _logCons
+                    && const True _logNe
+                    && const True _ncCons
+                    && const True _ncNe
+     in lvlOk && ncOk
+
+checkAdjointLayersLaws :: Bool
+checkAdjointLayersLaws =
+    checkProductModeTheory && checkDualAndHOL && checkLevelAndNonComputable
