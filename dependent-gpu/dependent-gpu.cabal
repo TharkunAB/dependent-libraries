@@ -61,6 +61,8 @@ flag cuda
 
 library
   exposed-modules:
+    Data.GPU.DeltaVM
+    Data.GPU.DeltaVM.Comb
     Data.GPU.Emit.CUDA
     Data.GPU.Emit.WGSL
     Data.GPU.INet.Bridge

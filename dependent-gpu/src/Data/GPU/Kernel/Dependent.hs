@@ -54,6 +54,10 @@ module Data.GPU.Kernel.Dependent (
     inetSmallLoopKernel,
     inetCoopLoopKernel,
     inetGatherRootsKernel,
+
+    -- * Certified DeltaNet Looped Transformer VM kernel
+    DeltaVMCtx,
+    deltaLoopedVMKernel,
 ) where
 
 import Data.Kind (Type)
@@ -2236,4 +2240,301 @@ inetGatherRootsKernel =
                             )
                         ]
                     )
+            }
+
+--------------------------------------------------------------------------------
+-- Certified DeltaNet Looped Transformer VM Kernel
+--------------------------------------------------------------------------------
+
+{- Note [DeltaNet Looped Transformer GPU Kernel]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+`deltaLoopedVMKernel` executes `B` independent hybrid Looped Transformer +
+orthogonal-key DeltaNet fast-weight RAM instances in parallel on a GPU using
+only 3 storage buffers (well within WebGPU 1.0's 8-buffer minimum):
+
+  * `buf_0` (`params`, ReadOnly u32, length 4):
+      `[batchSize, dk, ticks, wTableStride]` where `dk = 9 + m` is the VM
+      alphabet and DeltaNet column count (`bosTok = dk - 1`) and
+      `wTableStride = dk * dk`.
+  * `buf_1` (`weights`, ReadOnly u32, length `3 * wTableStride`):
+      The three analytically compiled `dk x dk` 2-ary `TCatMLP2` matrices
+      `wRoleTag`, `wSpCheck`, and `wStatusAct` concatenated in row-major order.
+  * `buf_2` (`state`, ReadWrite u32, length `(8 + 3 * dk) * B`):
+      Structure-of-arrays (SoA) layout `state[row * B + b]` for coalesced
+      stride-1 memory transactions across batch instances `b` in `0 .. B - 1`:
+        rows `0 .. 7`           = persistent 8-slot register bus `regs[0..7]`
+        rows `8 + r * dk + c`   = DeltaNet fast-weight matrix entry `S[r, c]`
+                                  for `r in {0, 1, 2}` and `c in 0 .. dk - 1`.
+
+Each tick executes the exact hybrid architecture:
+  1. Orthogonal-key DeltaNet matrix-vector retrieval `S e_{curPort}`,
+     `S e_{pred(sp)}`, and `S e_{sp}` in one coalesced pass over `c = 0 .. dk-1`.
+  2. 8-slot bus assembly (`bosTok`, `curPort`, `w1`, `w2`, `status`, `sp`,
+     `pRole`, `topTag`) using exact signed-to-bounded clamping.
+  3. 6-layer analytical `LoopedTProgram` controller: 3 causal `PosPrev`
+     right-shifts aligning `pRole`, `sp`, and `status` with `topTag` at slot 7,
+     followed by 3 `TCatMLP2` lookups in `wRoleTag`, `wSpCheck`, `wStatusAct`.
+  4. Register latch (`nextPort`, `nextStatus`, `nextSp`) and exact gated rank-1
+     DeltaNet fast-weight update
+       `S' = (1 - beta) * S + beta * (S + (v - S k) k^T)`
+     in 32-bit two's-complement modular arithmetic (bit-exact with signed
+     integers for all bounded VM payloads).
+-}
+
+type N3 = Succ N2
+
+-- | Storage buffer context for 'deltaLoopedVMKernel' (3 buffers: params, weights, state).
+type DeltaVMCtx =
+    VCons
+        (MkBinding ReadOnly TyU32)
+        ( VCons
+            (MkBinding ReadOnly TyU32)
+            (VCons (MkBinding ReadWrite TyU32) VNil)
+        )
+
+clampFinExpr ::
+    forall {k :: Nat} {ctx :: BufferCtx k}.
+    GPUExpr ctx TyU32 ->
+    GPUExpr ctx TyU32 ->
+    GPUExpr ctx TyU32 ->
+    GPUExpr ctx TyU32
+clampFinExpr x dk bos =
+    ESelectU32
+        (EGe x (ELitU32Hex "0x80000000"))
+        (ELitU32 nat0)
+        (ESelectU32 (EGe x dk) bos x)
+
+clampTagExpr ::
+    forall {k :: Nat} {ctx :: BufferCtx k}.
+    GPUExpr ctx TyU32 ->
+    GPUExpr ctx TyU32
+clampTagExpr x =
+    ESelectU32
+        (EGe x (ELitU32Hex "0x80000000"))
+        (ELitU32 nat0)
+        (ESelectU32 (EGe x (ELitU32 nat4)) (ELitU32 nat4) x)
+
+roleToTagExpr ::
+    forall {k :: Nat} {ctx :: BufferCtx k}.
+    GPUExpr ctx TyU32 ->
+    GPUExpr ctx TyU32
+roleToTagExpr r =
+    ESelectU32
+        (EEq r (ELitU32 nat3))
+        (ELitU32 nat1)
+        ( ESelectU32
+            (EEq r (ELitU32 nat4))
+            (ELitU32 nat2)
+            ( ESelectU32
+                (EEq r (ELitU32 nat6))
+                (ELitU32 nat3)
+                (ESelectU32 (EEq r (ELitU32 nat7)) (ELitU32 nat4) (ELitU32 nat0))
+            )
+        )
+
+{- | Portable batch compute kernel executing @B@ independent certified
+@DeltaLoopedTP@ instances (6-layer @LoopedTProgram@ controller + gated rank-1
+@DeltaNetMem@ fast-weight RAM) in parallel on GPU.
+-}
+deltaLoopedVMKernel :: KernelSpec N64 N3 DeltaVMCtx
+deltaLoopedVMKernel =
+    let hParams = BHere
+        hWeights = BThere BHere
+        hState = BThere (BThere BHere)
+        eBatch = EVar "batch"
+        eDk = EVar "dk"
+        eTicks = EVar "ticks"
+        eWStride = EVar "wStride"
+        eW2Off = EVar "w2Off"
+        eBos = EVar "bosTok"
+        eCur = EVar "curPort"
+        eSt = EVar "status"
+        eSp = EVar "sp"
+        eSpPrev = EVar "spPrev"
+        eR0Base = EVar "r0Base"
+        eR1Base = EVar "r1Base"
+        eR2Base = EVar "r2Base"
+        eAct = EVar "act"
+        ePRole = EVar "pRole"
+        eTopTag = EVar "topTag"
+        eW1 = EVar "w1"
+        eW2 = EVar "w2"
+        eBeta = EVar "beta"
+        eOneMinusBeta = EVar "oneMinusBeta"
+        eD0 = EVar "d0"
+        eD1 = EVar "d1"
+        eD2 = EVar "d2"
+        eTick = EVar "tick"
+        eCol = EVar "col"
+        eUCol = EVar "ucol"
+     in MkKernel
+            { kernelEntry = "delta_looped_vm"
+            , kernelWorkgroup = wg64
+            , kernelWorkgroupNZ = IsNonZero
+            , kernelBindings =
+                VCons
+                    (MkBinding ReadOnly TyU32)
+                    ( VCons
+                        (MkBinding ReadOnly TyU32)
+                        (VCons (MkBinding ReadWrite TyU32) VNil)
+                    )
+            , kernelShared = NoShared
+            , kernelBody =
+                seqAll
+                    [ SLetU32 "batch" (EReadBuf ReadFromRO hParams (ELitU32 nat0))
+                    , SIf
+                        (ELt EGidX eBatch)
+                        ( seqAll
+                            [ SLetU32 "dk" (EReadBuf ReadFromRO hParams (ELitU32 nat1))
+                            , SLetU32 "ticks" (EReadBuf ReadFromRO hParams (ELitU32 nat2))
+                            , SLetU32 "wStride" (EReadBuf ReadFromRO hParams (ELitU32 nat3))
+                            , SLetU32 "w2Off" (EAdd eWStride eWStride)
+                            , SLetU32 "bosTok" (ESub eDk (ELitU32 nat1))
+                            , SLetU32 "dkBatch" (EMul eDk eBatch)
+                            , SLetU32 "r0Base" (EAdd (EMul (ELitU32 nat8) eBatch) EGidX)
+                            , SLetU32 "r1Base" (EAdd eR0Base (EVar "dkBatch"))
+                            , SLetU32 "r2Base" (EAdd eR1Base (EVar "dkBatch"))
+                            , SVarU32 "curPort" (EReadBuf ReadFromRW hState (EAdd eBatch EGidX))
+                            , SVarU32 "status" (EReadBuf ReadFromRW hState (EAdd (EMul (ELitU32 nat4) eBatch) EGidX))
+                            , SVarU32 "sp" (EReadBuf ReadFromRW hState (EAdd (EMul (ELitU32 nat5) eBatch) EGidX))
+                            , SVarU32 "tick" (ELitU32 nat0)
+                            , SWhile
+                                (ELt eTick eTicks)
+                                ( seqAll
+                                    [ SLetU32 "spPrev" (ESelectU32 (ELt (ELitU32 nat0) eSp) (ESub eSp (ELitU32 nat1)) (ELitU32 nat0))
+                                    , -- 1. Exact orthogonal-key DeltaNet reads: S * e_{curPort}, S * e_{spPrev}, S * e_{sp}
+                                      SVarU32 "cell0" (ELitU32 nat0)
+                                    , SVarU32 "cell1" (ELitU32 nat0)
+                                    , SVarU32 "cell2" (ELitU32 nat0)
+                                    , SVarU32 "stk0" (ELitU32 nat0)
+                                    , SVarU32 "old0" (ELitU32 nat0)
+                                    , SVarU32 "old1" (ELitU32 nat0)
+                                    , SVarU32 "old2" (ELitU32 nat0)
+                                    , SVarU32 "col" (ELitU32 nat0)
+                                    , SVarU32 "idx0" eR0Base
+                                    , SVarU32 "idx1" eR1Base
+                                    , SVarU32 "idx2" eR2Base
+                                    , SWhile
+                                        (ELt eCol eDk)
+                                        ( seqAll
+                                            [ SLetU32 "s0" (EReadBuf ReadFromRW hState (EVar "idx0"))
+                                            , SLetU32 "s1" (EReadBuf ReadFromRW hState (EVar "idx1"))
+                                            , SLetU32 "s2" (EReadBuf ReadFromRW hState (EVar "idx2"))
+                                            , SLetU32 "kc" (ESelectU32 (EEq eCol eCur) (ELitU32 nat1) (ELitU32 nat0))
+                                            , SLetU32 "ks" (ESelectU32 (EEq eCol eSpPrev) (ELitU32 nat1) (ELitU32 nat0))
+                                            , SLetU32 "kw" (ESelectU32 (EEq eCol eSp) (ELitU32 nat1) (ELitU32 nat0))
+                                            , SAssignU32 "cell0" (EAdd (EVar "cell0") (EMul (EVar "s0") (EVar "kc")))
+                                            , SAssignU32 "cell1" (EAdd (EVar "cell1") (EMul (EVar "s1") (EVar "kc")))
+                                            , SAssignU32 "cell2" (EAdd (EVar "cell2") (EMul (EVar "s2") (EVar "kc")))
+                                            , SAssignU32 "stk0" (EAdd (EVar "stk0") (EMul (EVar "s0") (EVar "ks")))
+                                            , SAssignU32 "old0" (EAdd (EVar "old0") (EMul (EVar "s0") (EVar "kw")))
+                                            , SAssignU32 "old1" (EAdd (EVar "old1") (EMul (EVar "s1") (EVar "kw")))
+                                            , SAssignU32 "old2" (EAdd (EVar "old2") (EMul (EVar "s2") (EVar "kw")))
+                                            , SAssignU32 "idx0" (EAdd (EVar "idx0") eBatch)
+                                            , SAssignU32 "idx1" (EAdd (EVar "idx1") eBatch)
+                                            , SAssignU32 "idx2" (EAdd (EVar "idx2") eBatch)
+                                            , SAssignU32 "col" (EAdd eCol (ELitU32 nat1))
+                                            ]
+                                        )
+                                    , -- 2. Assemble 8-slot injected register bus (goiInjectReadsWith)
+                                      SLetU32 "w1" (clampFinExpr (EVar "cell1") eDk eBos)
+                                    , SLetU32 "w2" (clampFinExpr (EVar "cell2") eDk eBos)
+                                    , SLetU32 "pRole" (clampFinExpr (EVar "cell0") eDk eBos)
+                                    , SLetU32 "topTag" (clampTagExpr (EVar "stk0"))
+                                    , -- 3. 6-layer analytical LoopedTProgram controller:
+                                      --    L1..L3: three causal PosPrev right-shifts aligning pRole, sp, status at slot 7
+                                      SLetU32 "sh1_5" eSt
+                                    , SLetU32 "sh1_6" eSp
+                                    , SLetU32 "sh1_7" ePRole
+                                    , SLetU32 "sh2_6" (EVar "sh1_5")
+                                    , SLetU32 "sh2_7" (EVar "sh1_6")
+                                    , SLetU32 "sh3_7" (EVar "sh2_6")
+                                    , --    L4..L6: three compiled TCatMLP2 lookup matrices (wRoleTag, wSpCheck, wStatusAct)
+                                      SLetU32 "km" (EReadBuf ReadFromRO hWeights (EAdd (EMul (EVar "sh1_7") eDk) eTopTag))
+                                    , SLetU32 "rawAct" (EReadBuf ReadFromRO hWeights (EAdd eWStride (EAdd (EMul (EVar "km") eDk) (EVar "sh2_7"))))
+                                    , SLetU32 "act" (EReadBuf ReadFromRO hWeights (EAdd eW2Off (EAdd (EMul (EVar "sh3_7") eDk) (EVar "rawAct"))))
+                                    , -- 4. Register latch (goiLatchRegs)
+                                      SLetU32
+                                        "nextPort"
+                                        ( ESelectU32
+                                            (EOr (EEq eAct (ELitU32 nat3)) (EEq eAct (ELitU32 nat4)))
+                                            eW1
+                                            (ESelectU32 (EEq eAct (ELitU32 nat5)) eW2 eCur)
+                                        )
+                                    , SLetU32
+                                        "nextStatus"
+                                        ( ESelectU32
+                                            (EEq eAct (ELitU32 nat1))
+                                            (ELitU32 nat1)
+                                            ( ESelectU32
+                                                (EEq eAct (ELitU32 nat2))
+                                                (ELitU32 nat2)
+                                                (ESelectU32 (EAnd (EGe eAct (ELitU32 nat3)) (ELt eAct (ELitU32 nat6))) (ELitU32 nat0) eSt)
+                                            )
+                                        )
+                                    , SLetU32 "spSucc" (ESelectU32 (ELt (EAdd eSp (ELitU32 nat1)) eDk) (EAdd eSp (ELitU32 nat1)) eBos)
+                                    , SLetU32
+                                        "nextSp"
+                                        ( ESelectU32
+                                            (EEq eAct (ELitU32 nat3))
+                                            (EVar "spSucc")
+                                            (ESelectU32 (EOr (EEq eAct (ELitU32 nat4)) (EEq eAct (ELitU32 nat5))) eSpPrev eSp)
+                                        )
+                                    , -- 5. Exact gated rank-1 DeltaNet update: S' = (1 - beta) * S + beta * (S + (v - S k) k^T)
+                                      SLetU32 "beta" (ESelectU32 (EEq eAct (ELitU32 nat3)) (ELitU32 nat1) (ELitU32 nat0))
+                                    , SLetU32 "oneMinusBeta" (ESub (ELitU32 nat1) eBeta)
+                                    , SLetU32 "wTag" (roleToTagExpr ePRole)
+                                    , SLetU32 "d0" (ESub (EVar "wTag") (EVar "old0"))
+                                    , SLetU32 "d1" (ESub (ELitU32 nat0) (EVar "old1"))
+                                    , SLetU32 "d2" (ESub (ELitU32 nat0) (EVar "old2"))
+                                    , SVarU32 "ucol" (ELitU32 nat0)
+                                    , SVarU32 "ui0" eR0Base
+                                    , SVarU32 "ui1" eR1Base
+                                    , SVarU32 "ui2" eR2Base
+                                    , SWhile
+                                        (ELt eUCol eDk)
+                                        ( seqAll
+                                            [ SLetU32 "kw" (ESelectU32 (EEq eUCol eSp) (ELitU32 nat1) (ELitU32 nat0))
+                                            , SLetU32 "m0" (EReadBuf ReadFromRW hState (EVar "ui0"))
+                                            , SLetU32 "m1" (EReadBuf ReadFromRW hState (EVar "ui1"))
+                                            , SLetU32 "m2" (EReadBuf ReadFromRW hState (EVar "ui2"))
+                                            , SWriteBuf
+                                                WriteToRW
+                                                hState
+                                                (EVar "ui0")
+                                                (EAdd (EMul eOneMinusBeta (EVar "m0")) (EMul eBeta (EAdd (EVar "m0") (EMul eD0 (EVar "kw")))))
+                                            , SWriteBuf
+                                                WriteToRW
+                                                hState
+                                                (EVar "ui1")
+                                                (EAdd (EMul eOneMinusBeta (EVar "m1")) (EMul eBeta (EAdd (EVar "m1") (EMul eD1 (EVar "kw")))))
+                                            , SWriteBuf
+                                                WriteToRW
+                                                hState
+                                                (EVar "ui2")
+                                                (EAdd (EMul eOneMinusBeta (EVar "m2")) (EMul eBeta (EAdd (EVar "m2") (EMul eD2 (EVar "kw")))))
+                                            , SAssignU32 "ui0" (EAdd (EVar "ui0") eBatch)
+                                            , SAssignU32 "ui1" (EAdd (EVar "ui1") eBatch)
+                                            , SAssignU32 "ui2" (EAdd (EVar "ui2") eBatch)
+                                            , SAssignU32 "ucol" (EAdd eUCol (ELitU32 nat1))
+                                            ]
+                                        )
+                                    , SAssignU32 "curPort" (EVar "nextPort")
+                                    , SAssignU32 "status" (EVar "nextStatus")
+                                    , SAssignU32 "sp" (EVar "nextSp")
+                                    , SAssignU32 "tick" (EAdd eTick (ELitU32 nat1))
+                                    ]
+                                )
+                            , -- Commit final persistent 8-slot register bus
+                              SWriteBuf WriteToRW hState EGidX eBos
+                            , SWriteBuf WriteToRW hState (EAdd eBatch EGidX) eCur
+                            , SWriteBuf WriteToRW hState (EAdd (EMul (ELitU32 nat2) eBatch) EGidX) (ELitU32 nat0)
+                            , SWriteBuf WriteToRW hState (EAdd (EMul (ELitU32 nat3) eBatch) EGidX) (ELitU32 nat0)
+                            , SWriteBuf WriteToRW hState (EAdd (EMul (ELitU32 nat4) eBatch) EGidX) eSt
+                            , SWriteBuf WriteToRW hState (EAdd (EMul (ELitU32 nat5) eBatch) EGidX) eSp
+                            , SWriteBuf WriteToRW hState (EAdd (EMul (ELitU32 nat6) eBatch) EGidX) (ELitU32 nat0)
+                            , SWriteBuf WriteToRW hState (EAdd (EMul (ELitU32 nat7) eBatch) EGidX) (ELitU32 nat0)
+                            ]
+                        )
+                    ]
             }

@@ -1000,3 +1000,150 @@ int cuda_run_inet(
     cuda_inet_destroy(p);
     return rc;
 }
+
+/* --------------------------------------------------------------------------
+ * Reusable Compiled DeltaNet Looped Transformer VM Handle
+ * -------------------------------------------------------------------------- */
+
+typedef struct CudaDeltaVMProg {
+    CudaCtx *c;
+    CUmodule mod;
+    CUfunction fn;
+    CUevent ev0;
+    CUevent ev1;
+    CUdeviceptr d_params;
+    CUdeviceptr d_weights;
+    uint64_t cap_weights;
+    CUdeviceptr d_state;
+    uint64_t cap_state;
+} CudaDeltaVMProg;
+
+static int cuda_dvm_ensure(CudaCtx *c, CUdeviceptr *ptr, uint64_t *cap, uint64_t need) {
+    if (need == 0) need = 4;
+    if (*ptr && *cap >= need) return 0;
+    if (*ptr) {
+        c->cuMemFree(*ptr);
+        *ptr = 0;
+        *cap = 0;
+    }
+    if (c->cuMemAlloc(ptr, (size_t)need) != 0) return -1;
+    *cap = need;
+    return 0;
+}
+
+void cuda_dvm_destroy(CudaDeltaVMProg *p) {
+    if (!p) return;
+    CudaCtx *c = p->c;
+    if (p->d_state) c->cuMemFree(p->d_state);
+    if (p->d_weights) c->cuMemFree(p->d_weights);
+    if (p->d_params) c->cuMemFree(p->d_params);
+    if (p->ev1 && c->cuEventDestroy) c->cuEventDestroy(p->ev1);
+    if (p->ev0 && c->cuEventDestroy) c->cuEventDestroy(p->ev0);
+    if (p->mod && c->cuModuleUnload) c->cuModuleUnload(p->mod);
+    free(p);
+}
+
+CudaDeltaVMProg *cuda_dvm_compile(
+    CudaCtx *c,
+    const char *cuda_src,
+    const char *entry,
+    double *out_compile_ms
+) {
+    if (!c || !cuda_src || !entry) return NULL;
+    double t0 = cuda_now_ms();
+    char *ptx = compile_cuda_to_ptx(cuda_src, c->sm_major, c->sm_minor);
+    if (!ptx) {
+        fprintf(stderr, "cuda_shim: nvcc --ptx failed for DeltaVM kernel\n");
+        return NULL;
+    }
+
+    CudaDeltaVMProg *p = (CudaDeltaVMProg *)calloc(1, sizeof(CudaDeltaVMProg));
+    if (!p) {
+        free(ptx);
+        return NULL;
+    }
+    p->c = c;
+
+    if (c->cuModuleLoadData(&p->mod, ptx) != 0 ||
+        c->cuModuleGetFunction(&p->fn, p->mod, entry) != 0) {
+        fprintf(stderr, "cuda_shim: cuModuleLoadData/GetFunction failed for DeltaVM kernel\n");
+        free(ptx);
+        cuda_dvm_destroy(p);
+        return NULL;
+    }
+    free(ptx);
+
+    if (c->cuMemAlloc(&p->d_params, 16) != 0) {
+        cuda_dvm_destroy(p);
+        return NULL;
+    }
+    if (c->cuEventCreate) {
+        c->cuEventCreate(&p->ev0, 0);
+        c->cuEventCreate(&p->ev1, 0);
+    }
+    if (out_compile_ms) *out_compile_ms = cuda_now_ms() - t0;
+    return p;
+}
+
+int cuda_dvm_exec(
+    CudaDeltaVMProg *p,
+    uint32_t batch,
+    uint32_t dk,
+    uint32_t ticks,
+    uint32_t w_stride,
+    const uint32_t *weights,
+    uint32_t w_len,
+    uint32_t *state_io,
+    uint32_t state_len,
+    double *out_gpu_ms,
+    double *out_e2e_ms
+) {
+    if (!p || !weights || !state_io || batch == 0 || dk == 0 || w_len == 0 || state_len == 0) {
+        return -1;
+    }
+    CudaCtx *c = p->c;
+    uint64_t w_bytes = (uint64_t)w_len * 4u;
+    uint64_t s_bytes = (uint64_t)state_len * 4u;
+    if (cuda_dvm_ensure(c, &p->d_weights, &p->cap_weights, w_bytes) != 0 ||
+        cuda_dvm_ensure(c, &p->d_state, &p->cap_state, s_bytes) != 0) {
+        return -2;
+    }
+
+    double t0 = cuda_now_ms();
+    uint32_t params[4] = { batch, dk, ticks, w_stride };
+    if (c->cuMemcpyHtoD(p->d_params, params, 16) != 0 ||
+        c->cuMemcpyHtoD(p->d_weights, weights, (size_t)w_bytes) != 0 ||
+        c->cuMemcpyHtoD(p->d_state, state_io, (size_t)s_bytes) != 0) {
+        return -3;
+    }
+
+    uint32_t len_p = 4u;
+    uint32_t len_w = w_len;
+    uint32_t len_s = state_len;
+    void *args[6] = {
+        &p->d_params, &len_p,
+        &p->d_weights, &len_w,
+        &p->d_state, &len_s
+    };
+    uint32_t grid_x = (batch + 63u) / 64u;
+    double tg0 = cuda_now_ms();
+    if (p->ev0 && p->ev1 && c->cuEventRecord) c->cuEventRecord(p->ev0, NULL);
+    int rc = c->cuLaunchKernel(p->fn, grid_x, 1, 1, 64, 1, 1, 0, NULL, args, NULL);
+    if (rc != 0) return -4;
+    if (p->ev0 && p->ev1 && c->cuEventRecord && c->cuEventSynchronize && c->cuEventElapsedTime) {
+        c->cuEventRecord(p->ev1, NULL);
+        c->cuEventSynchronize(p->ev1);
+        float ms_f = 0.0f;
+        c->cuEventElapsedTime(&ms_f, p->ev0, p->ev1);
+        if (out_gpu_ms) *out_gpu_ms = (double)ms_f;
+    } else {
+        c->cuCtxSynchronize();
+        if (out_gpu_ms) *out_gpu_ms = cuda_now_ms() - tg0;
+    }
+
+    if (c->cuMemcpyDtoH(state_io, p->d_state, (size_t)s_bytes) != 0) {
+        return -5;
+    }
+    if (out_e2e_ms) *out_e2e_ms = cuda_now_ms() - t0;
+    return 0;
+}

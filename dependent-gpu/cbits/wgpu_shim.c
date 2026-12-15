@@ -1189,3 +1189,226 @@ int wgpu_run_inet(
     wgpu_inet_destroy(p);
     return rc;
 }
+
+/* --------------------------------------------------------------------------
+ * Reusable Compiled DeltaNet Looped Transformer VM Handle
+ * -------------------------------------------------------------------------- */
+
+typedef struct WgpuDeltaVMProg {
+    WgpuCtx *ctx;
+    WGPUShaderModule shader;
+    WGPUComputePipeline pipe;
+    WGPUBindGroupLayout bgl;
+    WGPUBuffer d_params;
+    WGPUBuffer d_weights;
+    uint64_t cap_weights;
+    WGPUBuffer d_state;
+    uint64_t cap_state;
+    WGPUBuffer st_state;
+    uint64_t cap_st_state;
+    WGPUBindGroup bg;
+} WgpuDeltaVMProg;
+
+static void wgpu_dvm_release_bg(WgpuDeltaVMProg *p) {
+    if (p->bg) {
+        wgpuBindGroupRelease(p->bg);
+        p->bg = NULL;
+    }
+}
+
+void wgpu_dvm_destroy(WgpuDeltaVMProg *p) {
+    if (!p) return;
+    wgpu_dvm_release_bg(p);
+    if (p->st_state) wgpuBufferRelease(p->st_state);
+    if (p->d_state) wgpuBufferRelease(p->d_state);
+    if (p->d_weights) wgpuBufferRelease(p->d_weights);
+    if (p->d_params) wgpuBufferRelease(p->d_params);
+    if (p->bgl) wgpuBindGroupLayoutRelease(p->bgl);
+    if (p->pipe) wgpuComputePipelineRelease(p->pipe);
+    if (p->shader) wgpuShaderModuleRelease(p->shader);
+    free(p);
+}
+
+WgpuDeltaVMProg *wgpu_dvm_compile(
+    WgpuCtx *ctx,
+    const char *wgsl_src,
+    const char *entry,
+    double *out_compile_ms
+) {
+    if (!ctx || !wgsl_src || !entry) return NULL;
+    double t0 = now_ms();
+
+    WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
+    wgsl.code = sv_from_cstr(wgsl_src);
+    WGPUShaderModuleDescriptor sm_desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    sm_desc.nextInChain = &wgsl.chain;
+    WGPUShaderModule shader = wgpuDeviceCreateShaderModule(ctx->device, &sm_desc);
+    if (!shader) return NULL;
+
+    WGPUComputePipelineDescriptor pipe_desc = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    pipe_desc.compute.module = shader;
+    pipe_desc.compute.entryPoint = sv_from_cstr(entry);
+    WGPUComputePipeline pipe = wgpuDeviceCreateComputePipeline(ctx->device, &pipe_desc);
+    if (!pipe) {
+        wgpuShaderModuleRelease(shader);
+        return NULL;
+    }
+
+    WgpuDeltaVMProg *p = (WgpuDeltaVMProg *)calloc(1, sizeof(WgpuDeltaVMProg));
+    if (!p) {
+        wgpuComputePipelineRelease(pipe);
+        wgpuShaderModuleRelease(shader);
+        return NULL;
+    }
+    p->ctx = ctx;
+    p->shader = shader;
+    p->pipe = pipe;
+    p->bgl = wgpuComputePipelineGetBindGroupLayout(pipe, 0);
+
+    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    bd.size = 16;
+    bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+    p->d_params = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    if (!p->bgl || !p->d_params) {
+        wgpu_dvm_destroy(p);
+        return NULL;
+    }
+
+    if (out_compile_ms) *out_compile_ms = now_ms() - t0;
+    return p;
+}
+
+static int wgpu_dvm_ensure(WgpuDeltaVMProg *p, uint64_t w_bytes, uint64_t s_bytes) {
+    WgpuCtx *ctx = p->ctx;
+    int rebind = 0;
+
+    if (w_bytes < 4) w_bytes = 4;
+    if (s_bytes < 4) s_bytes = 4;
+
+    if (!p->d_weights || p->cap_weights < w_bytes) {
+        wgpu_dvm_release_bg(p);
+        if (p->d_weights) wgpuBufferRelease(p->d_weights);
+        WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+        bd.size = w_bytes;
+        bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+        p->d_weights = wgpuDeviceCreateBuffer(ctx->device, &bd);
+        if (!p->d_weights) { p->cap_weights = 0; return -1; }
+        p->cap_weights = w_bytes;
+        rebind = 1;
+    }
+
+    if (!p->d_state || p->cap_state < s_bytes) {
+        wgpu_dvm_release_bg(p);
+        if (p->d_state) wgpuBufferRelease(p->d_state);
+        WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+        bd.size = s_bytes;
+        bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
+        p->d_state = wgpuDeviceCreateBuffer(ctx->device, &bd);
+        if (!p->d_state) { p->cap_state = 0; return -1; }
+        p->cap_state = s_bytes;
+        rebind = 1;
+    }
+
+    if (!p->st_state || p->cap_st_state < s_bytes) {
+        if (p->st_state) wgpuBufferRelease(p->st_state);
+        WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+        bd.size = s_bytes;
+        bd.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
+        p->st_state = wgpuDeviceCreateBuffer(ctx->device, &bd);
+        if (!p->st_state) { p->cap_st_state = 0; return -1; }
+        p->cap_st_state = s_bytes;
+    }
+
+    if (rebind || !p->bg) {
+        wgpu_dvm_release_bg(p);
+        WGPUBindGroupEntry entries[3];
+        memset(entries, 0, sizeof(entries));
+        entries[0].binding = 0; entries[0].buffer = p->d_params;  entries[0].size = 16;
+        entries[1].binding = 1; entries[1].buffer = p->d_weights; entries[1].size = p->cap_weights;
+        entries[2].binding = 2; entries[2].buffer = p->d_state;   entries[2].size = p->cap_state;
+        WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        bgd.layout = p->bgl;
+        bgd.entryCount = 3;
+        bgd.entries = entries;
+        p->bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
+        if (!p->bg) return -2;
+    }
+    return 0;
+}
+
+int wgpu_dvm_exec(
+    WgpuDeltaVMProg *p,
+    uint32_t batch,
+    uint32_t dk,
+    uint32_t ticks,
+    uint32_t w_stride,
+    const uint32_t *weights,
+    uint32_t w_len,
+    uint32_t *state_io,
+    uint32_t state_len,
+    double *out_gpu_ms,
+    double *out_e2e_ms
+) {
+    if (!p || !weights || !state_io || batch == 0 || dk == 0 || w_len == 0 || state_len == 0) {
+        return -1;
+    }
+    WgpuCtx *ctx = p->ctx;
+    uint64_t w_bytes = (uint64_t)w_len * 4u;
+    uint64_t s_bytes = (uint64_t)state_len * 4u;
+    if (wgpu_dvm_ensure(p, w_bytes, s_bytes) != 0) {
+        return -2;
+    }
+
+    double t0 = now_ms();
+    uint32_t params[4] = { batch, dk, ticks, w_stride };
+    wgpuQueueWriteBuffer(ctx->queue, p->d_params, 0, params, 16);
+    wgpuQueueWriteBuffer(ctx->queue, p->d_weights, 0, weights, (size_t)w_bytes);
+    wgpuQueueWriteBuffer(ctx->queue, p->d_state, 0, state_io, (size_t)s_bytes);
+
+    double tg0 = now_ms();
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(ctx->device, NULL);
+    WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, NULL);
+    wgpuComputePassEncoderSetPipeline(pass, p->pipe);
+    wgpuComputePassEncoderSetBindGroup(pass, 0, p->bg, 0, NULL);
+    wgpuComputePassEncoderDispatchWorkgroups(pass, (batch + 63u) / 64u, 1, 1);
+    wgpuComputePassEncoderEnd(pass);
+    wgpuComputePassEncoderRelease(pass);
+    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
+    wgpuCommandEncoderRelease(enc);
+    wgpuQueueSubmit(ctx->queue, 1, &cmd);
+    wgpuCommandBufferRelease(cmd);
+    wgpuDevicePoll(ctx->device, 1, NULL);
+    double tg1 = now_ms();
+    if (out_gpu_ms) *out_gpu_ms = tg1 - tg0;
+
+    WGPUCommandEncoder enc2 = wgpuDeviceCreateCommandEncoder(ctx->device, NULL);
+    wgpuCommandEncoderCopyBufferToBuffer(enc2, p->d_state, 0, p->st_state, 0, s_bytes);
+    WGPUCommandBuffer cmd2 = wgpuCommandEncoderFinish(enc2, NULL);
+    wgpuCommandEncoderRelease(enc2);
+    wgpuQueueSubmit(ctx->queue, 1, &cmd2);
+    wgpuCommandBufferRelease(cmd2);
+    wgpuDevicePoll(ctx->device, 1, NULL);
+
+    MapState ms = { 0, 0 };
+    WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowSpontaneous;
+    cb.callback = on_map;
+    cb.userdata1 = &ms;
+    wgpuBufferMapAsync(p->st_state, WGPUMapMode_Read, 0, (size_t)s_bytes, cb);
+    wgpuDevicePoll(ctx->device, 1, NULL);
+
+    int rc = 0;
+    if (!ms.ok) {
+        rc = -3;
+    } else {
+        const void *mapped = wgpuBufferGetConstMappedRange(p->st_state, 0, (size_t)s_bytes);
+        if (mapped) {
+            memcpy(state_io, mapped, (size_t)s_bytes);
+        } else {
+            rc = -4;
+        }
+        wgpuBufferUnmap(p->st_state);
+    }
+    if (out_e2e_ms) *out_e2e_ms = now_ms() - t0;
+    return rc;
+}

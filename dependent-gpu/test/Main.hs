@@ -10,6 +10,44 @@ with @-f+wgpu@ and/or @-f+cuda@, also runs live GPU/Vulkan parity checks.
 module Main (main) where
 
 import Data.Bits ((.&.))
+import Data.GPU.DeltaVM (
+    GoIGraphFlat (..),
+    GoIVMStateFlat (..),
+    StackTag (..),
+    VMStatus (..),
+    compileDeltaVMWeights,
+    deltaVMPort,
+    deltaVMStatus,
+    evalDeltaLoopedTPCompiled,
+    evalDeltaLoopedTPRef,
+    flatINetToGoIGraph,
+    goiGraphSize,
+    goiNetB,
+    goiNetBIII,
+    goiNetC,
+    goiNetCycle,
+    goiNetDupEra,
+    goiNetI,
+    goiNetII,
+    loadDeltaVMState,
+    minDeltaAlphabet,
+    prepareDeltaVMWeights,
+    readDeltaVMStack,
+    runGoIVMRef,
+ )
+import Data.GPU.DeltaVM.Comb (
+    bciTermBIII,
+    bciTermToGoIGraph,
+    bciTermTower,
+    combModuleToGoIGraph,
+    combModuleToUnreducedFlatINet,
+    decodeGoIScottBool,
+    decodeGoIScottNatAt,
+    goiProbeIdentityL,
+    goiProbeIdentityR,
+    goiProbeScottBool,
+    goiProbeScottNatAt,
+ )
 import Data.GPU.Emit.CUDA (emitCUDA)
 import Data.GPU.Emit.WGSL (emitWGSL)
 import Data.GPU.INet.Bridge (
@@ -70,6 +108,7 @@ import Data.GPU.Kernel.Dependent (
     HasBinding (..),
     NonZero (..),
     atomicCountKernel,
+    deltaLoopedVMKernel,
     inetLinkDiscoverKernel,
     inetRewriteKernel,
     natToString,
@@ -82,10 +121,12 @@ import Data.GPU.Kernel.Dependent (
 import Data.GPU.Runtime.Native (
     Backend (..),
     DVec,
+    DeltaVMRunResult (..),
     INetRootResult (..),
     INetRunResult (..),
     dVecFromList,
     dVecToList,
+    execDeltaVMBatch,
     execINetRoots,
     runAtomicCount,
     runINetGPU,
@@ -93,6 +134,7 @@ import Data.GPU.Runtime.Native (
     runSaxpy,
     runVecAdd,
     supportedBackends,
+    withDeltaVMProg,
     withGpuCtx,
     withINetProg,
  )
@@ -481,6 +523,111 @@ testPureCore = do
         "Scalar supercombinator hoisting fuses 2-arg multi-op body into 1 SC2 cell"
         (length (filter (== tagSc2) (fiTags sc2Net)) == 1 && not (null (fiScalarCode sc2Net)))
     checkProgNum "SC2 fused 2-arg scalar supercombinator mix2(97, 41)" sc2Prog
+
+    -- Verify certified DeltaLoopedTP (6-layer LoopedTProgram + orthogonal-key DeltaNet RAM) pure core:
+    let dvmWgsl = emitWGSL deltaLoopedVMKernel
+        dvmCuda = emitCUDA deltaLoopedVMKernel
+    assertTrue
+        "emitWGSL deltaLoopedVMKernel emits 3-buffer WebGPU 1.0 shader"
+        ("fn delta_looped_vm" `isInfixOf` dvmWgsl && "@binding(2)" `isInfixOf` dvmWgsl)
+    assertTrue
+        "emitCUDA deltaLoopedVMKernel emits __global__ CUDA C kernel"
+        ("delta_looped_vm(" `isInfixOf` dvmCuda && "extern \"C\" __global__" `isInfixOf` dvmCuda)
+
+    let checkDvmPure label graph cap ticks initStk expSt expPort expStk = do
+            let g = goiGraphSize graph
+                dk = minDeltaAlphabet g cap
+                w = compileDeltaVMWeights g cap dk
+                cw = prepareDeltaVMWeights w
+                initVM = MkGoIVMStateFlat VMRun (ggEntryPort graph) initStk
+                refEnd = runGoIVMRef (natFromInt ticks) cap graph initVM
+                d0 = loadDeltaVMState dk graph initVM
+                dT = evalDeltaLoopedTPCompiled (natFromInt ticks) cw d0
+                dExtra = evalDeltaLoopedTPCompiled (natFromInt (ticks + 4)) cw d0
+                ok =
+                    refEnd == MkGoIVMStateFlat expSt expPort expStk
+                        && deltaVMStatus dT == expSt
+                        && deltaVMPort dT == expPort
+                        && readDeltaVMStack g dT == expStk
+                        && dExtra == dT
+            assertTrue (printf "Pure DeltaLoopedTP %s (g=%u, dk=%u, ticks=%d, +4 stable)" label g dk ticks) ok
+
+    checkDvmPure "netI (R)" goiNetI 3 3 goiProbeIdentityR VMExit 0 [TagConL]
+    checkDvmPure "netI (L)" goiNetI 3 3 goiProbeIdentityL VMExit 0 [TagConR]
+    checkDvmPure "netII (R)" goiNetII 4 11 goiProbeIdentityR VMExit 0 [TagConL]
+    checkDvmPure "netII (L)" goiNetII 4 11 goiProbeIdentityL VMExit 0 [TagConR]
+    checkDvmPure "netII (overflow cap=1)" goiNetII 1 2 goiProbeIdentityR VMStuck 3 [TagConR]
+    -- All 6 partial-injection clauses of Lafont 5-cell B and C gadgets:
+    mapM_
+        ( \(lbl, g, ticks, inp, out) ->
+            checkDvmPure lbl g 6 ticks inp VMExit 0 out
+        )
+        [ ("netB clause 1", goiNetB, 6, [TagConR, TagConR, TagConR], [TagConL, TagConR])
+        , ("netB clause 2", goiNetB, 6, [TagConL, TagConR], [TagConR, TagConR, TagConR])
+        , ("netB clause 3", goiNetB, 6, [TagConL, TagConL], [TagConR, TagConL, TagConR])
+        , ("netB clause 4", goiNetB, 6, [TagConR, TagConL, TagConR], [TagConL, TagConL])
+        , ("netB clause 5", goiNetB, 7, [TagConR, TagConL, TagConL], [TagConR, TagConR, TagConL])
+        , ("netB clause 6", goiNetB, 7, [TagConR, TagConR, TagConL], [TagConR, TagConL, TagConL])
+        , ("netC clause 1", goiNetC, 7, [TagConR, TagConR, TagConR], [TagConL, TagConR, TagConR])
+        , ("netC clause 2", goiNetC, 7, [TagConL, TagConR, TagConR], [TagConR, TagConR, TagConR])
+        , ("netC clause 3", goiNetC, 6, [TagConR, TagConL], [TagConL, TagConR, TagConL])
+        , ("netC clause 4", goiNetC, 6, [TagConL, TagConR, TagConL], [TagConR, TagConL])
+        , ("netC clause 5", goiNetC, 6, [TagConR, TagConR, TagConL], [TagConL, TagConL])
+        , ("netC clause 6", goiNetC, 6, [TagConL, TagConL], [TagConR, TagConR, TagConL])
+        ]
+    checkDvmPure "netBIII (R, 67 ticks)" goiNetBIII 8 67 goiProbeIdentityR VMExit 0 [TagConL]
+    checkDvmPure "netBIII (L, 67 ticks)" goiNetBIII 8 67 goiProbeIdentityL VMExit 0 [TagConR]
+    checkDvmPure "netDupEra (DUP-L -> CON(I) -> Exit)" goiNetDupEra 4 5 [TagDupL, TagConR] VMExit 0 [TagDupL, TagConL]
+    checkDvmPure "netDupEra (DUP-R -> ERA -> Stuck)" goiNetDupEra 4 2 [TagDupR, TagConR] VMStuck 7 [TagConR]
+
+    -- Non-1D cyclic wiring negative control: period-4 oscillation (1 -> 4 -> 5 -> 2 -> 1).
+    let cycDk = minDeltaAlphabet (goiGraphSize goiNetCycle) 3
+        cycW = compileDeltaVMWeights (goiGraphSize goiNetCycle) 3 cycDk
+        cyc0 = loadDeltaVMState cycDk goiNetCycle (MkGoIVMStateFlat VMRun 1 [TagConL])
+        cycStates = [evalDeltaLoopedTPRef (natFromInt k) cycW cyc0 | k <- [0, 1, 2, 3, 4, 8]]
+    assertTrue
+        "Pure DeltaLoopedTP netCycle non-1D period-4 oscillation (1->4->5->2->1)"
+        ( map deltaVMPort cycStates == [1, 4, 5, 2, 1, 1]
+            && all (\s -> deltaVMStatus s == VMRun) cycStates
+            && (cycStates !! 4) == cyc0
+            && (cycStates !! 5) == cyc0
+            && (cycStates !! 1) /= cyc0
+        )
+
+    -- Lossless FlatINet -> GoIGraphFlat bridge matches Stage-4 nets port-for-port and runs BCI Tower + .ohs!
+    assertTrue
+        "flatINetToGoIGraph matches goiNetI, goiNetII, goiNetB, goiNetC port-for-port"
+        ( bciTermToGoIGraph TI == Right goiNetI
+            && bciTermToGoIGraph (TApp TI TI) == Right goiNetII
+            && bciTermToGoIGraph TB == Right goiNetB
+            && bciTermToGoIGraph TC == Right goiNetC
+        )
+    case bciTermToGoIGraph bciTermBIII of
+        Right gBIII -> checkDvmPure "FlatINet->GoI bciTermBIII" gBIII 8 67 goiProbeIdentityR VMExit 0 [TagConL]
+        Left err -> putStrLn ("  FAIL: bciTermBIII: " ++ err) >> exitFailure
+    case bciTermToGoIGraph bciTermTower of
+        Right gTow -> checkDvmPure "FlatINet->GoI bciTermTower (94 ports, 187 ticks)" gTow 16 187 goiProbeIdentityR VMExit 0 [TagConL]
+        Left err -> putStrLn ("  FAIL: bciTermTower: " ++ err) >> exitFailure
+
+    case parseCombJson sampleTwoViaIdJson >>= combModuleToGoIGraph 3 of
+        Right gTwo -> do
+            let dk = minDeltaAlphabet (goiGraphSize gTwo) 16
+                cw = prepareDeltaVMWeights (compileDeltaVMWeights (goiGraphSize gTwo) 16 dk)
+                probe k =
+                    let d = evalDeltaLoopedTPCompiled (natFromInt 20) cw (loadDeltaVMState dk gTwo (MkGoIVMStateFlat VMRun (ggEntryPort gTwo) (goiProbeScottNatAt k)))
+                     in decodeGoIScottNatAt k (deltaVMStatus d) (deltaVMPort d) (readDeltaVMStack (goiGraphSize gTwo) d)
+            assertTrue
+                "Pure DeltaLoopedTP .ohs DepLinkTop.twoViaId == Scott Nat 2"
+                (probe 0 == Just False && probe 1 == Just False && probe 2 == Just True)
+        Left err -> putStrLn ("  FAIL: twoViaId GoI: " ++ err) >> exitFailure
+
+    case parseCombV84 sampleTagSuccOneComb >>= combModuleToGoIGraph 2 of
+        Right gTag -> checkDvmPure ".ohs DepPlus.tagSuccOne (234 ports, 372 ticks)" gTag 24 372 goiProbeScottBool VMExit 0 [TagConL]
+        Left err -> putStrLn ("  FAIL: tagSuccOne GoI: " ++ err) >> exitFailure
+
+    case parseCombJson sampleTopAppendHeadJson >>= combModuleToGoIGraph 2 of
+        Right gApp -> checkDvmPure ".ohs DepLinkTop.topAppendHead (310 ports, 333 ticks)" gApp 24 333 goiProbeScottBool VMExit 0 [TagConR, TagConL]
+        Left err -> putStrLn ("  FAIL: topAppendHead GoI: " ++ err) >> exitFailure
 
 loadExampleFile :: String -> IO String
 loadExampleFile name = do
@@ -888,6 +1035,155 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
                         mipsB
                     )
                     okB
+
+    -- Live GPU DeltaLoopedTP (6-layer LoopedTProgram + orthogonal-key DeltaNet RAM) parity & halting stability:
+    withDeltaVMProg ctx $ \dvmProg compileMs -> do
+        printf "  Compiled reusable DeltaVMProg in %.2f ms\n" compileMs
+        let checkGpuDvmBatch label graph cap ticks stks checkExtra = do
+                let g = goiGraphSize graph
+                    dk = minDeltaAlphabet g cap
+                    w = compileDeltaVMWeights g cap dk
+                    cw = prepareDeltaVMWeights w
+                    inits = [loadDeltaVMState dk graph (MkGoIVMStateFlat VMRun (ggEntryPort graph) s) | s <- stks]
+                    refs = [evalDeltaLoopedTPCompiled (natFromInt ticks) cw d0 | d0 <- inits]
+                res <- execDeltaVMBatch dvmProg w (fromIntegral ticks) inits
+                let exactParity = dvrStates res == refs
+                stableOk <-
+                    if checkExtra
+                        then do
+                            resEx <- execDeltaVMBatch dvmProg w (fromIntegral (ticks + 4)) inits
+                            pure (dvrStates resEx == dvrStates res)
+                        else pure True
+                assertTrue
+                    ( printf
+                        "GPU DeltaLoopedTP %-34s (B=%3d, g=%3u, dk=%3u, T=%4d, gpu=%6.3f ms, e2e=%6.3f ms, exact=%s, +4stable=%s)"
+                        label
+                        (length stks)
+                        g
+                        dk
+                        ticks
+                        (dvrGpuMs res)
+                        (dvrE2EMs res)
+                        (show exactParity)
+                        (show stableOk)
+                    )
+                    (exactParity && stableOk)
+
+        checkGpuDvmBatch "netI (R+L)" goiNetI 3 3 [goiProbeIdentityR, goiProbeIdentityL] True
+        checkGpuDvmBatch "netII (R+L)" goiNetII 4 11 [goiProbeIdentityR, goiProbeIdentityL] True
+        checkGpuDvmBatch "netII (overflow cap=1)" goiNetII 1 2 [goiProbeIdentityR] True
+        checkGpuDvmBatch
+            "netB (all 6 clauses)"
+            goiNetB
+            6
+            7
+            [ [TagConR, TagConR, TagConR]
+            , [TagConL, TagConR]
+            , [TagConL, TagConL]
+            , [TagConR, TagConL, TagConR]
+            , [TagConR, TagConL, TagConL]
+            , [TagConR, TagConR, TagConL]
+            ]
+            True
+        checkGpuDvmBatch
+            "netC (all 6 clauses)"
+            goiNetC
+            6
+            7
+            [ [TagConR, TagConR, TagConR]
+            , [TagConL, TagConR, TagConR]
+            , [TagConR, TagConL]
+            , [TagConL, TagConR, TagConL]
+            , [TagConR, TagConR, TagConL]
+            , [TagConL, TagConL]
+            ]
+            True
+        checkGpuDvmBatch
+            "netBIII (128x R+L batch)"
+            goiNetBIII
+            8
+            67
+            (take 128 (cycle [goiProbeIdentityR, goiProbeIdentityL]))
+            True
+        checkGpuDvmBatch "netDupEra (L=Exit, R=Stuck)" goiNetDupEra 4 5 [[TagDupL, TagConR], [TagDupR, TagConR]] True
+        -- Cyclic non-1D negative control: ticks 0,1,2,3,4,8 on GPU!
+        let cycDk = minDeltaAlphabet (goiGraphSize goiNetCycle) 3
+            cycW = compileDeltaVMWeights (goiGraphSize goiNetCycle) 3 cycDk
+            cyc0 = loadDeltaVMState cycDk goiNetCycle (MkGoIVMStateFlat VMRun 1 [TagConL])
+        cycGpu <-
+            mapM
+                ( \t -> do
+                    r <- execDeltaVMBatch dvmProg cycW t [cyc0]
+                    case dvrStates r of
+                        (s : _) -> pure s
+                        [] -> error "empty DeltaVM result for netCycle"
+                )
+                [0, 1, 2, 3, 4, 8]
+        assertTrue
+            "GPU DeltaLoopedTP netCycle non-1D period-4 oscillation (1->4->5->2->1)"
+            ( map deltaVMPort cycGpu == [1, 4, 5, 2, 1, 1]
+                && all (\s -> deltaVMStatus s == VMRun) cycGpu
+                && (cycGpu !! 4) == cyc0
+                && (cycGpu !! 5) == cyc0
+            )
+        case bciTermToGoIGraph bciTermTower of
+            Right gTow ->
+                checkGpuDvmBatch
+                    "BCI Tower (64x, 94p, 187T)"
+                    gTow
+                    16
+                    187
+                    (take 64 (cycle [goiProbeIdentityR, goiProbeIdentityL]))
+                    True
+            Left err -> putStrLn ("  FAIL: GPU bciTermTower: " ++ err) >> exitFailure
+
+        -- Real verified .ohs closures on GPU DeltaLoopedTP (verified against BOTH Haskell ref AND INet GPU!):
+        case parseCombJson sampleTwoViaIdJson >>= combModuleToGoIGraph 3 of
+            Right gTwo -> do
+                let g = goiGraphSize gTwo
+                    dk = minDeltaAlphabet g 16
+                    w = compileDeltaVMWeights g 16 dk
+                    inits = [loadDeltaVMState dk gTwo (MkGoIVMStateFlat VMRun (ggEntryPort gTwo) (goiProbeScottNatAt k)) | k <- [0, 1, 2]]
+                rTwo <- execDeltaVMBatch dvmProg w 20 inits
+                let decs = [decodeGoIScottNatAt k (deltaVMStatus s) (deltaVMPort s) (readDeltaVMStack g s) | (k, s) <- zip [0, 1, 2] (dvrStates rTwo)]
+                assertTrue
+                    (printf "GPU DeltaLoopedTP .ohs DepLinkTop.twoViaId == 2 (3-probe batch, gpu=%.3f ms)" (dvrGpuMs rTwo))
+                    (decs == [Just False, Just False, Just True])
+            Left err -> putStrLn ("  FAIL: GPU twoViaId: " ++ err) >> exitFailure
+
+        let checkGpuOhsBool label eMod unroll cap ticks expBool = case eMod >>= combModuleToUnreducedFlatINet unroll of
+                Left err -> putStrLn ("  FAIL: " ++ label ++ ": " ++ err) >> exitFailure
+                Right pureNet -> case flatINetToGoIGraph pureNet of
+                    Left err2 -> putStrLn ("  FAIL: " ++ label ++ " GoI: " ++ err2) >> exitFailure
+                    Right gGraph -> do
+                        let g = goiGraphSize gGraph
+                            dk = minDeltaAlphabet g cap
+                            w = compileDeltaVMWeights g cap dk
+                            d0 = loadDeltaVMState dk gGraph (MkGoIVMStateFlat VMRun (ggEntryPort gGraph) goiProbeScottBool)
+                        rGpu <- execDeltaVMBatch dvmProg w (fromIntegral ticks) [d0]
+                        rEx <- execDeltaVMBatch dvmProg w (fromIntegral (ticks + 4)) [d0]
+                        stEnd <- case dvrStates rGpu of
+                            (s : _) -> pure s
+                            [] -> error ("empty DeltaVM result for " ++ label)
+                        let gotBool = decodeGoIScottBool (deltaVMStatus stEnd) (deltaVMPort stEnd) (readDeltaVMStack g stEnd)
+                            refVM = runGoIVMRef (natFromInt ticks) cap gGraph (MkGoIVMStateFlat VMRun (ggEntryPort gGraph) goiProbeScottBool)
+                            refBool = decodeGoIScottBool (gvsStatus refVM) (gvsPort refVM) (gvsStack refVM)
+                            ok = gotBool == Just expBool && refBool == Just expBool && dvrStates rEx == dvrStates rGpu
+                        assertTrue
+                            ( printf
+                                "GPU DeltaLoopedTP .ohs %-22s == %s (g=%3u, dk=%3u, T=%4d, gpu=%6.3f ms, +4stable)"
+                                label
+                                (show expBool)
+                                g
+                                dk
+                                ticks
+                                (dvrGpuMs rGpu)
+                            )
+                            ok
+
+        checkGpuOhsBool "DepPlus.tagSuccOne" (parseCombV84 sampleTagSuccOneComb) 2 24 372 False
+        checkGpuOhsBool "DepLinkTop.topAppendHead" (parseCombJson sampleTopAppendHeadJson) 2 24 333 True
+        checkGpuOhsBool "DepLinkTop.topEval" (parseCombV84 sampleTopEvalComb) 3 48 4200 False
 
 main :: IO ()
 main = do

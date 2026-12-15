@@ -12,11 +12,56 @@ bit-for-bit against the native Haskell reference before timing is reported.
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, xor, (.&.))
-import Data.GPU.INet.Bridge (FlatINet (..), tagDupBase, tagNum, tagOp1Base, tagOp2, tagSc1, tagSc2, tagSwi)
+import Data.GPU.DeltaVM (
+    CompiledDeltaWeights,
+    DeltaVMWeights,
+    GoIGraphFlat (..),
+    GoIVMStateFlat (..),
+    StackTag,
+    VMStatus (..),
+    compileDeltaVMWeights,
+    deltaVMPort,
+    deltaVMStatus,
+    evalDeltaLoopedTPCompiled,
+    goiGraphSize,
+    goiNetBIII,
+    loadDeltaVMState,
+    minDeltaAlphabet,
+    packDeltaVMBatch,
+    prepareDeltaVMWeights,
+    readDeltaVMStack,
+    unpackDeltaVMBatch,
+ )
+import Data.GPU.DeltaVM.Comb (
+    bciTermBIII,
+    bciTermToGoIGraph,
+    bciTermTower,
+    combModuleToGoIGraph,
+    goiProbeIdentityL,
+    goiProbeIdentityR,
+    goiProbeScottBool,
+    goiProbeScottNatAt,
+ )
+import Data.GPU.INet.Bridge (
+    FlatINet (..),
+    compileBCIToFlat,
+    packBatchNets,
+    tagCon,
+    tagDupBase,
+    tagNum,
+    tagOp1Base,
+    tagOp2,
+    tagSc1,
+    tagSc2,
+    tagSwi,
+ )
 import Data.GPU.INet.CombLoader (
     CombLoweringMode (..),
+    combModuleToFProg,
     combModuleToFProgWith,
+    observeScottBool,
     observeScottNat,
+    parseCombJson,
     parseCombV84,
  )
 import Data.GPU.INet.Compile (
@@ -35,10 +80,13 @@ import Data.GPU.INet.Compile (
  )
 import Data.GPU.Runtime.Native (
     Backend (..),
+    DeltaVMProg,
     INetProg,
     INetRootResult (..),
+    execDeltaVMBatchRaw,
     execINetRoots,
     supportedBackends,
+    withDeltaVMProg,
     withGpuCtx,
     withINetProg,
  )
@@ -47,6 +95,7 @@ import Data.List (
     isInfixOf,
     sort,
  )
+import Data.Nat.Dependent (Nat (..))
 import Data.Word (Word32)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc (getNumCapabilities, par, pseq)
@@ -968,34 +1017,343 @@ runGpuSuite combMode backend seed = withGpuCtx backend $ \ctx adapterInfo ->
 forM_ :: (Monad m) => [a] -> (a -> m b) -> m ()
 forM_ xs f = mapM_ f xs
 
-parseCliArgs :: [String] -> (CombLoweringMode, Word32)
-parseCliArgs = go HardwarePrimops 42
+--------------------------------------------------------------------------------
+-- Workload 6: Certified DeltaLoopedTP (6-Layer Looped Transformer + DeltaNet)
+--             vs Interaction Calculus GPU & CPU Reference
+--------------------------------------------------------------------------------
+
+natFromIntB :: Int -> Nat
+natFromIntB n
+    | n <= 0 = Zero
+    | otherwise = Succ (natFromIntB (n - 1))
+
+benchTwoViaIdJson :: String
+benchTwoViaIdJson =
+    "{\"status\":\"ok\",\"root\":\"DepLinkTop.twoViaId\",\"defs\":[{\"name\":\"DepLinkTop.twoViaId1\",\"body\":{\"app\":[{\"prim\":\"J\"},{\"prim\":\"K\"}]}},{\"name\":\"DepLinkTop.twoViaId\",\"body\":{\"app\":[{\"prim\":\"J\"},{\"var\":\"DepLinkTop.twoViaId1\"}]}}]}"
+
+benchTagSuccOneComb :: String
+benchTagSuccOneComb =
+    unlines
+        [ "v8.4"
+        , "4"
+        , "A K2 U I @@:0 @"
+        , "A C P K U A @@@K2 U K @@@@I @:1 @"
+        , "A Y B C S @@B B B J @@@C @@@:2 @"
+        , "A _0 K @J K @@_1 _2 J K @@J K @@@@:3 @"
+        , "_3 @@@@ }"
+        ]
+
+benchTopEvalComb :: String
+benchTopEvalComb =
+    unlines
+        [ "v8.4"
+        , "6"
+        , "A Y C' C @B P K U I @@@@B Z @R K U I @@@@@@I @@:0 @"
+        , "A C'B _0 @K @:1 @"
+        , "A C P K U A @@@K2 U K @@@@I @:2 @"
+        , "A Y B C S @@B B B J @@@C @@@:3 @"
+        , "A _1 J J K @@@_2 _3 J J K @@@K @@@I @:4 @"
+        , "A _4 :5 @"
+        , "_5 @@@@@@ }"
+        ]
+
+data DeltaBenchCase = DeltaBenchCase
+    { dbcName :: !String
+    , dbcGraph :: !GoIGraphFlat
+    , dbcCap :: !Word32
+    , dbcTicks :: !Int
+    , dbcProbes :: ![[StackTag]]
+    , dbcBatches :: ![Int]
+    , dbcInetBatch :: !(Int -> FlatINet)
+    , dbcInetExpectNum :: !(Maybe Word32)
+    }
+
+buildDeltaBenchCases :: IO [DeltaBenchCase]
+buildDeltaBenchCases = do
+    let unwrap _ (Right x) = pure x
+        unwrap label (Left err) = putStrLn ("  FAIL: " ++ label ++ ": " ++ err) >> exitFailure
+    gTower <- unwrap "bciTermTower" (bciTermToGoIGraph bciTermTower)
+    mTwo <- unwrap "twoViaId" (parseCombJson benchTwoViaIdJson)
+    gTwo <- unwrap "twoViaId GoI" (combModuleToGoIGraph 3 mTwo)
+    mTag <- unwrap "tagSuccOne" (parseCombV84 benchTagSuccOneComb)
+    gTag <- unwrap "tagSuccOne GoI" (combModuleToGoIGraph 2 mTag)
+    mTop <- unwrap "topEval" (parseCombV84 benchTopEvalComb)
+    gTop <- unwrap "topEval GoI" (combModuleToGoIGraph 3 mTop)
+    let pTwo = observeScottNat (combModuleToFProg mTwo)
+        pTag = observeScottBool (combModuleToFProg mTag)
+        pTop = observeScottBool (combModuleToFProg mTop)
+        mkProgBatch (FProg defs mainE) b = compileBatchPrograms defs (replicate b mainE)
+    pure
+        [ DeltaBenchCase
+            { dbcName = "netBIII (B I I I)"
+            , dbcGraph = goiNetBIII
+            , dbcCap = 8
+            , dbcTicks = 67
+            , dbcProbes = [goiProbeIdentityR, goiProbeIdentityL]
+            , dbcBatches = [1, 64, 512, 4096]
+            , dbcInetBatch = \b -> packBatchNets (replicate b (compileBCIToFlat bciTermBIII))
+            , dbcInetExpectNum = Nothing
+            }
+        , DeltaBenchCase
+            { dbcName = "bciTermTower"
+            , dbcGraph = gTower
+            , dbcCap = 16
+            , dbcTicks = 187
+            , dbcProbes = [goiProbeIdentityR, goiProbeIdentityL]
+            , dbcBatches = [1, 64, 512, 4096]
+            , dbcInetBatch = \b -> packBatchNets (replicate b (compileBCIToFlat bciTermTower))
+            , dbcInetExpectNum = Nothing
+            }
+        , DeltaBenchCase
+            { dbcName = ".ohs twoViaId(k=2)"
+            , dbcGraph = gTwo
+            , dbcCap = 16
+            , dbcTicks = 20
+            , dbcProbes = [goiProbeScottNatAt 2]
+            , dbcBatches = [1, 64, 512, 4096]
+            , dbcInetBatch = mkProgBatch pTwo
+            , dbcInetExpectNum = Just 2
+            }
+        , DeltaBenchCase
+            { dbcName = ".ohs tagSuccOne"
+            , dbcGraph = gTag
+            , dbcCap = 24
+            , dbcTicks = 372
+            , dbcProbes = [goiProbeScottBool]
+            , dbcBatches = [1, 64, 512, 4096]
+            , dbcInetBatch = mkProgBatch pTag
+            , dbcInetExpectNum = Just 0
+            }
+        , DeltaBenchCase
+            { dbcName = ".ohs topEval"
+            , dbcGraph = gTop
+            , dbcCap = 48
+            , dbcTicks = 4200
+            , dbcProbes = [goiProbeScottBool]
+            , dbcBatches = [1, 64, 512]
+            , dbcInetBatch = mkProgBatch pTop
+            , dbcInetExpectNum = Just 0
+            }
+        ]
+
+{-# NOINLINE runDeltaCpuBatch #-}
+runDeltaCpuBatch :: Int -> Int -> GoIGraphFlat -> Word32 -> Word32 -> CompiledDeltaWeights -> Int -> [[StackTag]] -> Word32 -> Word32
+runDeltaCpuBatch chunks batch graph g dk cw ticks probes !seed =
+    let tNat = natFromIntB ticks
+        nProbes = length probes
+        inits =
+            [ loadDeltaVMState
+                dk
+                graph
+                (MkGoIVMStateFlat VMRun (ggEntryPort graph) (probes !! ((i + fromIntegral seed) `mod` nProbes)))
+            | i <- [0 .. batch - 1]
+            ]
+        evalOne d0 =
+            let dT = evalDeltaLoopedTPCompiled tNat cw d0
+             in fromIntegral (length (readDeltaVMStack g dT)) + deltaVMPort dT + (if deltaVMStatus dT == VMExit then 1 else 0)
+        goChunks [] = 0
+        goChunks [xs] = foldl (\acc d -> acc + evalOne d) 0 xs
+        goChunks (xs : rest) =
+            let !a = foldl (\acc d -> acc + evalOne d) 0 xs
+                !b = goChunks rest
+             in a `par` (b `pseq` (a + b))
+        splitEvery _ [] = []
+        splitEvery k xs = take k xs : splitEvery k (drop k xs)
+        chunkSz = max 1 ((batch + chunks - 1) `div` chunks)
+     in if chunks <= 1
+            then foldl (\acc d -> acc + evalOne d) 0 inits
+            else goChunks (splitEvery chunkSz inits)
+
+runDeltaCpuSuite :: IORef Word32 -> Int -> IO ()
+runDeltaCpuSuite seedRef caps = do
+    cases <- buildDeltaBenchCases
+    let chunks = if caps <= 1 then 1 else caps * 2
+    printf "\n=== DeltaLoopedTP Haskell CPU Reference (capabilities=%d) ===\n" caps
+    forM_ cases $ \c -> do
+        let g = goiGraphSize (dbcGraph c)
+            dk = minDeltaAlphabet g (dbcCap c)
+            !cw = prepareDeltaVMWeights (compileDeltaVMWeights g (dbcCap c) dk)
+            cpuBatches
+                | dbcTicks c > 1000 = if caps <= 1 then [1] else [1, 64]
+                | dk > 150 = [1, 64]
+                | otherwise = filter (<= 512) (dbcBatches c)
+        forM_ cpuBatches $ \b -> do
+            let iters = if b * dbcTicks c * fromIntegral dk > 5000000 then 1 else 3
+            (chk, ms) <- benchPure iters seedRef (\s -> runDeltaCpuBatch chunks b (dbcGraph c) g dk cw (dbcTicks c) (dbcProbes c) s)
+            let mtps = (fromIntegral (b * dbcTicks c) / 1.0e6) / max 1.0e-6 (ms / 1000.0)
+            printf
+                "  CPU(-N%d) DeltaLoopedTP %-20s B=%4d g=%3u dk=%3u T=%4d  chk=%6u  median=%8.3f ms (%6.3f M ticks/s)\n"
+                caps
+                (dbcName c)
+                b
+                g
+                dk
+                (dbcTicks c)
+                chk
+                ms
+                mtps
+
+runDeltaGpuBench ::
+    DeltaVMProg ->
+    Word32 ->
+    DeltaVMWeights ->
+    Word32 ->
+    [Word32] ->
+    Int ->
+    IO ([Word32], Double, Double)
+runDeltaGpuBench prog batch w ticks soaInit iters = do
+    _ <- execDeltaVMBatchRaw prog batch w ticks soaInit
+    (out0, _, _) <- execDeltaVMBatchRaw prog batch w ticks soaInit
+    rs <- mapM (\_ -> execDeltaVMBatchRaw prog batch w ticks soaInit) [1 .. iters]
+    let gpuMed = median [g | (_, g, _) <- rs]
+        e2eMed = median [e | (_, _, e) <- rs]
+    pure (out0, gpuMed, e2eMed)
+
+runDeltaGpuSuite :: Backend -> IO ()
+runDeltaGpuSuite backend = withGpuCtx backend $ \ctx info -> do
+    cases <- buildDeltaBenchCases
+    let isSoftware = "llvmpipe" `isInfixOf` info
+        isWgsl = backend == BackendWGSL
+    printf "\n=== DeltaLoopedTP GPU vs Interaction Calculus (%s: %s) ===\n" (show backend) info
+    withDeltaVMProg ctx $ \dvmProg dvmCompileMs ->
+        withINetProg ctx $ \inetProg inetCompileMs -> do
+            printf "  Compiled DeltaVMProg in %.2f ms | INetProg in %.2f ms\n" dvmCompileMs inetCompileMs
+            forM_ cases $ \c -> do
+                let graph = dbcGraph c
+                    g = goiGraphSize graph
+                    dk = minDeltaAlphabet g (dbcCap c)
+                    w = compileDeltaVMWeights g (dbcCap c) dk
+                    cw = prepareDeltaVMWeights w
+                    ticks = dbcTicks c
+                    tNat = natFromIntB ticks
+                    probes = dbcProbes c
+                    refByProbe =
+                        [ evalDeltaLoopedTPCompiled
+                            tNat
+                            cw
+                            (loadDeltaVMState dk graph (MkGoIVMStateFlat VMRun (ggEntryPort graph) p))
+                        | p <- probes
+                        ]
+                    batches
+                        | isSoftware =
+                            if ticks > 1000
+                                then [1]
+                                else filter (<= 64) (dbcBatches c)
+                        | otherwise = dbcBatches c
+                forM_ batches $ \b -> do
+                    let nProbes = length probes
+                        inits =
+                            [ loadDeltaVMState dk graph (MkGoIVMStateFlat VMRun (ggEntryPort graph) (probes !! (i `mod` nProbes)))
+                            | i <- [0 .. b - 1]
+                            ]
+                        soaInit = packDeltaVMBatch inits
+                        iters = if isSoftware then 1 else 3
+                    (soaOut, gpuMs, e2eMs) <- runDeltaGpuBench dvmProg (fromIntegral b) w (fromIntegral ticks) soaInit iters
+                    let gotStates = unpackDeltaVMBatch (fromIntegral b) dk soaOut
+                        expStates = [refByProbe !! (i `mod` nProbes) | i <- [0 .. b - 1]]
+                    if gotStates /= expStates
+                        then do
+                            putStrLn ("  FAIL: DeltaLoopedTP parity mismatch on " ++ dbcName c ++ " B=" ++ show b)
+                            exitFailure
+                        else do
+                            let mtps = (fromIntegral (b * ticks) / 1.0e6) / max 1.0e-6 (gpuMs / 1000.0)
+                                stateMiB = (fromIntegral (length soaInit * 4) :: Double) / (1024.0 * 1024.0)
+                            printf
+                                "  DVM  %-20s B=%4d g=%3u dk=%3u T=%4d  mem=%5.2f MiB  gpu=%7.3f ms (%7.2f M ticks/s) e2e=%7.3f ms\n"
+                                (dbcName c)
+                                b
+                                g
+                                dk
+                                ticks
+                                stateMiB
+                                gpuMs
+                                mtps
+                                e2eMs
+
+                -- Side-by-side Interaction Calculus GPU comparison on the exact same program!
+                let inetBatches
+                        | isSoftware = filter (<= 64) (dbcBatches c)
+                        | isWgsl && dbcName c == ".ohs topEval" = filter (<= 512) (dbcBatches c)
+                        | otherwise = dbcBatches c
+                forM_ inetBatches $ \b -> do
+                    let batchNet = dbcInetBatch c b
+                        initCells = length (fiTags batchNet)
+                        maxC = max 65536 (min (if isWgsl then 4000000 else 12000000) (initCells * 24))
+                        maxP = max 32768 (min (if isWgsl then 2000000 else 4000000) (initCells * 12))
+                        iters = if isSoftware then 1 else 3
+                    (r, gpuMs, e2eMs) <- runGpuBench inetProg batchNet maxC maxP 1024 iters
+                    let ok = case dbcInetExpectNum c of
+                            Just expV -> all (== tagNum) (irrRootTags r) && all (== expV) (irrRootVals r)
+                            Nothing -> all (== tagCon) (irrRootTags r) && length (irrRootTags r) == b
+                    if not ok
+                        then do
+                            putStrLn ("  FAIL: INet parity mismatch on " ++ dbcName c ++ " B=" ++ show b)
+                            exitFailure
+                        else do
+                            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / max 1.0e-6 (gpuMs / 1000.0)
+                            printf
+                                "  INET %-20s B=%4d steps=%3d inter=%8d cells=%7d  gpu=%7.3f ms (%7.2f M inter/s) e2e=%7.3f ms\n"
+                                (dbcName c)
+                                b
+                                (irrSupersteps r)
+                                (irrInteractions r)
+                                (irrFinalCells r)
+                                gpuMs
+                                mips
+                                e2eMs
+
+parseCliArgs :: [String] -> (CombLoweringMode, Bool, Word32)
+parseCliArgs = go HardwarePrimops False 42
   where
-    go mode seed [] = (mode, seed)
-    go _ seed ("--primops" : rest) = go HardwarePrimops seed rest
-    go _ seed ("--pure" : rest) = go PureCombinators seed rest
-    go _ seed ("--pure-combinators" : rest) = go PureCombinators seed rest
-    go mode _ (s : rest) = go mode (read s :: Word32) rest
+    go mode dvm seed [] = (mode, dvm, seed)
+    go _ dvm seed ("--primops" : rest) = go HardwarePrimops dvm seed rest
+    go _ dvm seed ("--pure" : rest) = go PureCombinators dvm seed rest
+    go _ dvm seed ("--pure-combinators" : rest) = go PureCombinators dvm seed rest
+    go mode _ seed ("--delta-vm" : rest) = go mode True seed rest
+    go mode dvm _ (s : rest) = go mode dvm (read s :: Word32) rest
 
 main :: IO ()
 main = do
     args <- getArgs
-    let (combMode, seedRaw) = parseCliArgs args
+    let (combMode, onlyDelta, seedRaw) = parseCliArgs args
     seedRef <- newIORef seedRaw
     seed <- readIORef seedRef
     caps <- getNumCapabilities
 
     mMode <- lookupEnv "BENCH_MODE"
     case mMode of
-        Just "cpu" -> runCpuSuite combMode seedRef seed caps
+        Just "delta-cpu" -> runDeltaCpuSuite seedRef caps
+        Just "delta-cuda" ->
+            case filter (== BackendCUDA) supportedBackends of
+                [b] -> runDeltaGpuSuite b
+                _ -> putStrLn "CUDA backend not enabled (-f+cuda)"
+        Just "delta-wgsl" ->
+            case filter (== BackendWGSL) supportedBackends of
+                [b] -> runDeltaGpuSuite b
+                _ -> putStrLn "WGSL backend not enabled (-f+wgpu)"
+        Just "cpu" ->
+            if onlyDelta
+                then runDeltaCpuSuite seedRef caps
+                else runCpuSuite combMode seedRef seed caps
         Just "cuda" ->
             case filter (== BackendCUDA) supportedBackends of
-                [b] -> runGpuSuite combMode b seed
+                [b] ->
+                    if onlyDelta
+                        then runDeltaGpuSuite b
+                        else runGpuSuite combMode b seed
                 _ -> putStrLn "CUDA backend not enabled (-f+cuda)"
         Just "wgsl" ->
             case filter (== BackendWGSL) supportedBackends of
-                [b] -> runGpuSuite combMode b seed
+                [b] ->
+                    if onlyDelta
+                        then runDeltaGpuSuite b
+                        else runGpuSuite combMode b seed
                 _ -> putStrLn "WGSL backend not enabled (-f+wgpu)"
-        _ -> do
-            runCpuSuite combMode seedRef seed caps
-            mapM_ (\b -> runGpuSuite combMode b seed) supportedBackends
+        _ ->
+            if onlyDelta
+                then do
+                    runDeltaCpuSuite seedRef caps
+                    mapM_ runDeltaGpuSuite supportedBackends
+                else do
+                    runCpuSuite combMode seedRef seed caps
+                    mapM_ (\b -> runGpuSuite combMode b seed) supportedBackends

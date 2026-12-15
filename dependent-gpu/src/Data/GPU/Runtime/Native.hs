@@ -28,8 +28,14 @@ module Data.GPU.Runtime.Native (
     INetRootResult (..),
     withINetProg,
     execINetRoots,
+    DeltaVMProg,
+    DeltaVMRunResult (..),
+    withDeltaVMProg,
+    execDeltaVMBatch,
+    execDeltaVMBatchRaw,
 ) where
 
+import Data.GPU.DeltaVM (DeltaVMState (..), DeltaVMWeights (..))
 import Data.GPU.INet.Bridge (FlatINet (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Word (Word32)
@@ -37,11 +43,13 @@ import GHC.List (List)
 
 #if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
 import Control.Exception (bracket)
+import Data.GPU.DeltaVM (packDeltaVMBatch, unpackDeltaVMBatch)
 import Data.GPU.INet.Bridge (epNone, tagFree)
 import Data.GPU.Kernel.Dependent (
     BufferCtx,
     KernelSpec (..),
     atomicCountKernel,
+    deltaLoopedVMKernel,
     inetCoopLoopKernel,
     inetGatherRootsKernel,
     inetLinkDiscoverKernel,
@@ -94,11 +102,13 @@ cudaBackendList = []
 #ifdef DEPENDENT_GPU_WGPU
 data WgpuCtx
 data WgpuINetProg
+data WgpuDeltaVMProg
 #endif
 
 #ifdef DEPENDENT_GPU_CUDA
 data CudaCtx
 data CudaINetProg
+data CudaDeltaVMProg
 #endif
 
 -- | Active native GPU handle tagged with its execution backend.
@@ -121,6 +131,17 @@ data INetProg = ProgWGSL (Ptr WgpuINetProg)
 data INetProg = ProgCUDA (Ptr CudaINetProg)
 #else
 data INetProg
+#endif
+
+-- | Compiled reusable GPU DeltaNet Looped Transformer VM program handle.
+#if defined(DEPENDENT_GPU_WGPU) && defined(DEPENDENT_GPU_CUDA)
+data DeltaVMProg = DvmWGSL (Ptr WgpuDeltaVMProg) | DvmCUDA (Ptr CudaDeltaVMProg)
+#elif defined(DEPENDENT_GPU_WGPU)
+data DeltaVMProg = DvmWGSL (Ptr WgpuDeltaVMProg)
+#elif defined(DEPENDENT_GPU_CUDA)
+data DeltaVMProg = DvmCUDA (Ptr CudaDeltaVMProg)
+#else
+data DeltaVMProg
 #endif
 
 -- | Length-indexed host buffer handle enforcing static shape agreement.
@@ -158,6 +179,14 @@ data INetRootResult = INetRootResult
     , irrInteractions :: Int
     , irrGpuMs :: Double
     , irrE2EMs :: Double
+    }
+    deriving (Eq, Show)
+
+-- | Result of batched GPU @DeltaLoopedTP@ execution.
+data DeltaVMRunResult = DeltaVMRunResult
+    { dvrStates :: List DeltaVMState
+    , dvrGpuMs :: Double
+    , dvrE2EMs :: Double
     }
     deriving (Eq, Show)
 
@@ -236,6 +265,27 @@ foreign import ccall safe "wgpu_inet_exec_roots"
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Ptr CDouble ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "wgpu_dvm_compile"
+    c_wgpu_dvm_compile :: Ptr WgpuCtx -> CString -> CString -> Ptr CDouble -> IO (Ptr WgpuDeltaVMProg)
+
+foreign import ccall safe "wgpu_dvm_destroy"
+    c_wgpu_dvm_destroy :: Ptr WgpuDeltaVMProg -> IO ()
+
+foreign import ccall safe "wgpu_dvm_exec"
+    c_wgpu_dvm_exec ::
+        Ptr WgpuDeltaVMProg ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Word32 ->
         Ptr CDouble ->
         Ptr CDouble ->
         IO CInt
@@ -318,6 +368,27 @@ foreign import ccall safe "cuda_inet_exec_roots"
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Ptr CDouble ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "cuda_dvm_compile"
+    c_cuda_dvm_compile :: Ptr CudaCtx -> CString -> CString -> Ptr CDouble -> IO (Ptr CudaDeltaVMProg)
+
+foreign import ccall safe "cuda_dvm_destroy"
+    c_cuda_dvm_destroy :: Ptr CudaDeltaVMProg -> IO ()
+
+foreign import ccall safe "cuda_dvm_exec"
+    c_cuda_dvm_exec ::
+        Ptr CudaDeltaVMProg ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Word32 ->
         Ptr CDouble ->
         Ptr CDouble ->
         IO CInt
@@ -807,4 +878,147 @@ execINetRoots prog net maxCells maxPairs maxSupersteps = do
                                                                     }
 #else
 execINetRoots _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+compileDeltaVMRaw :: GpuCtx -> IO (DeltaVMProg, Double)
+#ifdef DEPENDENT_GPU_WGPU
+compileDeltaVMRaw (CtxWGSL pCtx) =
+    withCString (emitWGSL deltaLoopedVMKernel) $ \cSrc ->
+        withCString (kernelEntry deltaLoopedVMKernel) $ \cEntry ->
+            alloca $ \pMs -> do
+                p <- c_wgpu_dvm_compile pCtx cSrc cEntry pMs
+                if p == nullPtr
+                    then error "wgpu_dvm_compile failed for deltaLoopedVMKernel"
+                    else do
+                        CDouble ms <- peek pMs
+                        pure (DvmWGSL p, ms)
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+compileDeltaVMRaw (CtxCUDA pCtx) =
+    withCString (emitCUDA deltaLoopedVMKernel) $ \cSrc ->
+        withCString (kernelEntry deltaLoopedVMKernel) $ \cEntry ->
+            alloca $ \pMs -> do
+                p <- c_cuda_dvm_compile pCtx cSrc cEntry pMs
+                if p == nullPtr
+                    then error "cuda_dvm_compile failed for deltaLoopedVMKernel"
+                    else do
+                        CDouble ms <- peek pMs
+                        pure (DvmCUDA p, ms)
+#endif
+
+destroyDeltaVMRaw :: DeltaVMProg -> IO ()
+#ifdef DEPENDENT_GPU_WGPU
+destroyDeltaVMRaw (DvmWGSL p) = c_wgpu_dvm_destroy p
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+destroyDeltaVMRaw (DvmCUDA p) = c_cuda_dvm_destroy p
+#endif
+
+execDeltaVMRaw ::
+    DeltaVMProg ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Ptr Word32 ->
+    Word32 ->
+    Ptr Word32 ->
+    Word32 ->
+    Ptr CDouble ->
+    Ptr CDouble ->
+    IO CInt
+#ifdef DEPENDENT_GPU_WGPU
+execDeltaVMRaw (DvmWGSL p) = c_wgpu_dvm_exec p
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+execDeltaVMRaw (DvmCUDA p) = c_cuda_dvm_exec p
+#endif
+#endif
+
+{- | Compile 'deltaLoopedVMKernel' once and pass the reusable handle plus
+one-time shader/PTX compilation time in milliseconds.
+-}
+withDeltaVMProg :: GpuCtx -> (DeltaVMProg -> Double -> IO a) -> IO a
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+withDeltaVMProg ctx action =
+    bracket
+        (compileDeltaVMRaw ctx)
+        (\(p, _) -> destroyDeltaVMRaw p)
+        (\(p, ms) -> action p ms)
+#else
+withDeltaVMProg _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+{- | Execute a pre-packed SoA batch buffer on 'DeltaVMProg', returning the
+updated SoA buffer along with pure GPU kernel and end-to-end wall times.
+-}
+execDeltaVMBatchRaw ::
+    DeltaVMProg ->
+    Word32 ->
+    DeltaVMWeights ->
+    Word32 ->
+    List Word32 ->
+    IO (List Word32, Double, Double)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+execDeltaVMBatchRaw prog batch weights ticks soaInit = do
+    let dk = dwAlphabet weights
+        wStride = dwTableStride weights
+        wFlat = dwFlatWeights weights
+        wLen = length wFlat
+        sLen = length soaInit
+    withArray wFlat $ \pWeights ->
+        withArray soaInit $ \pState ->
+            alloca $ \pGpuMs ->
+                alloca $ \pE2EMs -> do
+                    rc <-
+                        execDeltaVMRaw
+                            prog
+                            batch
+                            dk
+                            ticks
+                            wStride
+                            pWeights
+                            (fromIntegral wLen)
+                            pState
+                            (fromIntegral sLen)
+                            pGpuMs
+                            pE2EMs
+                    if rc /= 0
+                        then error ("GPU DeltaVM execution failed with code " ++ show rc)
+                        else do
+                            CDouble gpuMs <- peek pGpuMs
+                            CDouble e2eMs <- peek pE2EMs
+                            outFlat <- peekArray sLen pState
+                            pure (outFlat, gpuMs, e2eMs)
+#else
+execDeltaVMBatchRaw _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+{- | Execute a batch of @B@ independent 'DeltaVMState' instances in parallel on
+GPU for @ticks@ iterations using the compiled 'DeltaVMProg' handle.
+-}
+execDeltaVMBatch ::
+    DeltaVMProg ->
+    DeltaVMWeights ->
+    Word32 ->
+    List DeltaVMState ->
+    IO DeltaVMRunResult
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+execDeltaVMBatch prog weights ticks states =
+    case states of
+        [] -> pure (DeltaVMRunResult [] 0 0)
+        _ -> do
+            let batch = fromIntegral (length states) :: Word32
+                dk = dwAlphabet weights
+                soaIn = packDeltaVMBatch states
+            (soaOut, gpuMs, e2eMs) <- execDeltaVMBatchRaw prog batch weights ticks soaIn
+            pure
+                DeltaVMRunResult
+                    { dvrStates = unpackDeltaVMBatch batch dk soaOut
+                    , dvrGpuMs = gpuMs
+                    , dvrE2EMs = e2eMs
+                    }
+#else
+execDeltaVMBatch _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
 #endif
