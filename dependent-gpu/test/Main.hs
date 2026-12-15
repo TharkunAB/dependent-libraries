@@ -26,6 +26,18 @@ import Data.GPU.INet.Bridge (
     reduceINetCPU,
     tagEra,
     tagFwd,
+    tagNum,
+ )
+import Data.GPU.INet.Compile (
+    CombExpr (..),
+    CombOp (..),
+    FExpr (..),
+    FOp (..),
+    FProg (..),
+    FVal (..),
+    compileProgram,
+    evalFProg,
+    lowerComb,
  )
 import Data.GPU.Kernel.Dependent (
     AssocOp (..),
@@ -47,9 +59,11 @@ import Data.GPU.Kernel.Dependent (
 import Data.GPU.Runtime.Native (
     Backend (..),
     DVec,
+    INetRootResult (..),
     INetRunResult (..),
     dVecFromList,
     dVecToList,
+    execINetRoots,
     runAtomicCount,
     runINetGPU,
     runReduceSum,
@@ -57,6 +71,7 @@ import Data.GPU.Runtime.Native (
     runVecAdd,
     supportedBackends,
     withGpuCtx,
+    withINetProg,
  )
 import Data.List (isInfixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -174,6 +189,212 @@ testPureCore = do
         expBatch = concat (replicate 4 [idTree, idTree, idTree, RTEra, church2Tree, church2Tree])
     assertTrue "packBatchNets 16-net CPU reduction matches all 24 roots" (gotBatch == expBatch)
 
+    -- Verify functional compiler (NUM, OP2, SWI, REF, pairs, SKI) against evalFProg.
+    let checkProgNum label prog = do
+            expV <- case evalFProg prog of
+                VNum v -> pure v
+                _ -> do
+                    putStrLn ("  FAIL: evalFProg did not return VNum for " ++ label)
+                    exitFailure
+            let net = compileProgram prog
+                r = reduceINetCPU (natFromInt 128) net
+                got = readoutAllRoots roFuel (cpuTags r) (cpuPorts r) (fiRootCells net)
+            assertTrue
+                ( printf
+                    "compileProgram %s == %u (steps=%d, inter=%d)"
+                    label
+                    expV
+                    (natToInt (cpuSupersteps r))
+                    (natToInt (cpuInteractions r))
+                )
+                (got == [RTNum expV])
+
+    checkProgNum "arith + let + pair" $
+        FProg
+            []
+            ( FLet
+                "x"
+                (FOp2 FMul (FNum 7) (FNum 6))
+                ( FLetPair
+                    "a"
+                    "b"
+                    (FPair (FOp2 FAdd (FVar "x") (FNum 1)) (FOp2 FXor (FVar "x") (FNum 15)))
+                    (FOp2 FAdd (FOp2 FMin (FVar "a") (FVar "b")) (FOp2 FMax (FVar "a") (FVar "b")))
+                )
+            )
+
+    checkProgNum "recursive treeSum(4, 3)" (mkTreeSumProg 4 3)
+    checkProgNum "recursive fib(7)" (mkFibProg 7)
+    checkProgNum "bitonicSort(depth=3, N=8, seed=17) sorted+checksum" (mkBitonicCheckProg 3 17)
+    checkProgNum "MicroHs SKI combinator arithmetic S' (+) (S' (+) (* 3) (+ 5)) (C (-) 2) 11" $
+        FProg
+            []
+            ( lowerComb
+                ( CApp
+                    ( CApp
+                        ( CApp
+                            (CApp (CComb CS') (COp2 FAdd))
+                            ( CApp
+                                (CApp (CApp (CComb CS') (COp2 FAdd)) (CApp (COp2 FMul) (CNum 3)))
+                                (CApp (COp2 FAdd) (CNum 5))
+                            )
+                        )
+                        (CApp (CApp (CComb CC) (COp2 FSub)) (CNum 2))
+                    )
+                    (CNum 11)
+                )
+            )
+
+mkTreeSumProg :: Word32 -> Word32 -> FProg
+mkTreeSumProg depth seed =
+    FProg
+        [
+            ( "treeSum"
+            , FLam "d"
+                $ FLam "s"
+                $ FSwitch
+                    (FVar "d")
+                    (FOp2 FXor (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 1664525)) (FNum 1013904223)) (FOp2 FShr (FVar "s") (FNum 16)))
+                    "p"
+                    ( FOp2
+                        FAdd
+                        (FApp (FApp (FRef "treeSum") (FVar "p")) (FOp2 FMul (FVar "s") (FNum 2)))
+                        (FApp (FApp (FRef "treeSum") (FVar "p")) (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 2)) (FNum 1)))
+                    )
+            )
+        ]
+        (FApp (FApp (FRef "treeSum") (FNum depth)) (FNum seed))
+
+mkFibProg :: Word32 -> FProg
+mkFibProg n =
+    FProg
+        [
+            ( "fib"
+            , FLam "n" $
+                FSwitch
+                    (FVar "n")
+                    (FNum 0)
+                    "p"
+                    ( FSwitch
+                        (FVar "p")
+                        (FNum 1)
+                        "q"
+                        ( FOp2
+                            FAdd
+                            (FApp (FRef "fib") (FOp2 FAdd (FVar "q") (FNum 1)))
+                            (FApp (FRef "fib") (FVar "q"))
+                        )
+                    )
+            )
+        ]
+        (FApp (FRef "fib") (FNum n))
+
+-- | Functional tree Bitonic Sort + sortedness & checksum verifier.
+mkBitonicCheckProg :: Word32 -> Word32 -> FProg
+mkBitonicCheckProg depth seed =
+    FProg
+        [
+            ( "gen"
+            , FLam "d"
+                $ FLam "s"
+                $ FSwitch
+                    (FVar "d")
+                    (FOp2 FXor (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 1664525)) (FNum 1013904223)) (FOp2 FShr (FVar "s") (FNum 16)))
+                    "p"
+                    ( FPair
+                        (FApp (FApp (FRef "gen") (FVar "p")) (FOp2 FMul (FVar "s") (FNum 2)))
+                        (FApp (FApp (FRef "gen") (FVar "p")) (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 2)) (FNum 1)))
+                    )
+            )
+        ,
+            ( "swap"
+            , FLam "dir"
+                $ FLam "a"
+                $ FLam "b"
+                $ FIf
+                    (FVar "dir")
+                    (FPair (FOp2 FMax (FVar "a") (FVar "b")) (FOp2 FMin (FVar "a") (FVar "b")))
+                    (FPair (FOp2 FMin (FVar "a") (FVar "b")) (FOp2 FMax (FVar "a") (FVar "b")))
+            )
+        ,
+            ( "warp"
+            , FLam "dir"
+                $ FLam "d"
+                $ FLam "a"
+                $ FLam "b"
+                $ FSwitch
+                    (FVar "d")
+                    (FApp (FApp (FApp (FRef "swap") (FVar "dir")) (FVar "a")) (FVar "b"))
+                    "p"
+                    ( FLetPair "a0" "a1" (FVar "a")
+                        $ FLetPair "b0" "b1" (FVar "b")
+                        $ FLetPair "l0" "r0" (FApp (FApp (FApp (FApp (FRef "warp") (FVar "dir")) (FVar "p")) (FVar "a0")) (FVar "b0"))
+                        $ FLetPair "l1" "r1" (FApp (FApp (FApp (FApp (FRef "warp") (FVar "dir")) (FVar "p")) (FVar "a1")) (FVar "b1"))
+                        $ FPair (FPair (FVar "l0") (FVar "l1")) (FPair (FVar "r0") (FVar "r1"))
+                    )
+            )
+        ,
+            ( "flow"
+            , FLam "dir"
+                $ FLam "d"
+                $ FLam "t"
+                $ FSwitch
+                    (FVar "d")
+                    (FVar "t")
+                    "p"
+                    ( FLetPair "a" "b" (FVar "t")
+                        $ FLetPair "l" "r" (FApp (FApp (FApp (FApp (FRef "warp") (FVar "dir")) (FVar "p")) (FVar "a")) (FVar "b"))
+                        $ FPair
+                            (FApp (FApp (FApp (FRef "flow") (FVar "dir")) (FVar "p")) (FVar "l"))
+                            (FApp (FApp (FApp (FRef "flow") (FVar "dir")) (FVar "p")) (FVar "r"))
+                    )
+            )
+        ,
+            ( "sort"
+            , FLam "dir"
+                $ FLam "d"
+                $ FLam "t"
+                $ FSwitch
+                    (FVar "d")
+                    (FVar "t")
+                    "p"
+                    ( FLetPair "a" "b" (FVar "t") $
+                        FApp
+                            (FApp (FApp (FRef "flow") (FVar "dir")) (FOp2 FAdd (FVar "p") (FNum 1)))
+                            ( FPair
+                                (FApp (FApp (FApp (FRef "sort") (FVar "dir")) (FVar "p")) (FVar "a"))
+                                (FApp (FApp (FApp (FRef "sort") (FOp2 FSub (FNum 1) (FVar "dir"))) (FVar "p")) (FVar "b"))
+                            )
+                    )
+            )
+        , -- Verify tree is monotonically non-decreasing: returns ((minVal, maxVal), (okBit, sum))
+
+            ( "verify"
+            , FLam "d"
+                $ FLam "t"
+                $ FSwitch
+                    (FVar "d")
+                    (FPair (FPair (FVar "t") (FVar "t")) (FPair (FNum 1) (FVar "t")))
+                    "p"
+                    ( FLetPair "a" "b" (FVar "t")
+                        $ FLetPair "mmL" "osL" (FApp (FApp (FRef "verify") (FVar "p")) (FVar "a"))
+                        $ FLetPair "mmR" "osR" (FApp (FApp (FRef "verify") (FVar "p")) (FVar "b"))
+                        $ FLetPair "minL" "maxL" (FVar "mmL")
+                        $ FLetPair "minR" "maxR" (FVar "mmR")
+                        $ FLetPair "okL" "sumL" (FVar "osL")
+                        $ FLetPair "okR" "sumR" (FVar "osR")
+                        $ let ordered = FOp2 FEq (FOp2 FLt (FVar "minR") (FVar "maxL")) (FNum 0)
+                              okBoth = FOp2 FAnd (FOp2 FAnd (FVar "okL") (FVar "okR")) ordered
+                           in FPair (FPair (FVar "minL") (FVar "maxR")) (FPair okBoth (FOp2 FAdd (FVar "sumL") (FVar "sumR")))
+                    )
+            )
+        ]
+        ( FLet "sorted" (FApp (FApp (FApp (FRef "sort") (FNum 0)) (FNum depth)) (FApp (FApp (FRef "gen") (FNum depth)) (FNum seed)))
+            $ FLetPair "_mm" "os" (FApp (FApp (FRef "verify") (FNum depth)) (FVar "sorted"))
+            $ FLetPair "ok" "sm" (FVar "os")
+            $ FOp2 FAdd (FOp2 FMul (FVar "ok") (FNum 1)) (FOp2 FShl (FVar "sm") (FNum 1))
+        )
+
 testNativeBackend :: Backend -> IO ()
 testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
     printf "=== Live Native GPU Checks (%s | %s) ===\n" (show backend) adapterInfo
@@ -234,6 +455,34 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
             (length expRoots)
         )
         (mismatches == 0)
+
+    -- Verify compiled functional programs live on GPU via reusable INetProg!
+    withINetProg ctx $ \prog compileMs -> do
+        printf "  Compiled reusable INetProg in %.2f ms\n" compileMs
+        let checkGpuProg label progSpec maxCells maxSteps = do
+                expV <- case evalFProg progSpec of
+                    VNum v -> pure v
+                    _ -> do
+                        putStrLn ("  FAIL: evalFProg did not return VNum for " ++ label)
+                        exitFailure
+                let net = compileProgram progSpec
+                r <- execINetRoots prog net maxCells maxCells maxSteps
+                let ok = irrRootTags r == [tagNum] && irrRootVals r == [expV]
+                assertTrue
+                    ( printf
+                        "GPU %s == %u (steps=%d, inter=%d, cells=%d, gpu=%.3f ms, e2e=%.3f ms)"
+                        label
+                        expV
+                        (irrSupersteps r)
+                        (irrInteractions r)
+                        (irrFinalCells r)
+                        (irrGpuMs r)
+                        (irrE2EMs r)
+                    )
+                    ok
+        checkGpuProg "treeSum(10, 42)" (mkTreeSumProg 10 42) 262144 256
+        checkGpuProg "fib(10)" (mkFibProg 10) 65536 256
+        checkGpuProg "bitonicSort(depth=6, N=64, seed=99)" (mkBitonicCheckProg 6 99) 524288 512
 
 main :: IO ()
 main = do

@@ -24,6 +24,10 @@ module Data.GPU.Runtime.Native (
     runAtomicCount,
     INetRunResult (..),
     runINetGPU,
+    INetProg,
+    INetRootResult (..),
+    withINetProg,
+    execINetRoots,
 ) where
 
 import Data.GPU.INet.Bridge (FlatINet (..))
@@ -38,6 +42,7 @@ import Data.GPU.Kernel.Dependent (
     BufferCtx,
     KernelSpec (..),
     atomicCountKernel,
+    inetGatherRootsKernel,
     inetLinkDiscoverKernel,
     inetRewriteKernel,
     reduceSumKernel,
@@ -85,10 +90,12 @@ cudaBackendList = []
 
 #ifdef DEPENDENT_GPU_WGPU
 data WgpuCtx
+data WgpuINetProg
 #endif
 
 #ifdef DEPENDENT_GPU_CUDA
 data CudaCtx
+data CudaINetProg
 #endif
 
 -- | Active native GPU handle tagged with its execution backend.
@@ -100,6 +107,17 @@ data GpuCtx = CtxWGSL (Ptr WgpuCtx)
 data GpuCtx = CtxCUDA (Ptr CudaCtx)
 #else
 data GpuCtx
+#endif
+
+-- | Compiled reusable GPU Interaction Calculus program handle.
+#if defined(DEPENDENT_GPU_WGPU) && defined(DEPENDENT_GPU_CUDA)
+data INetProg = ProgWGSL (Ptr WgpuINetProg) | ProgCUDA (Ptr CudaINetProg)
+#elif defined(DEPENDENT_GPU_WGPU)
+data INetProg = ProgWGSL (Ptr WgpuINetProg)
+#elif defined(DEPENDENT_GPU_CUDA)
+data INetProg = ProgCUDA (Ptr CudaINetProg)
+#else
+data INetProg
 #endif
 
 -- | Length-indexed host buffer handle enforcing static shape agreement.
@@ -125,6 +143,18 @@ data INetRunResult = INetRunResult
     , irSupersteps :: Int
     , irInteractions :: Int
     , irReduceMs :: Double
+    }
+    deriving (Eq, Show)
+
+-- | Result of reusable-arena GPU reduction returning only root tags and 32-bit payloads.
+data INetRootResult = INetRootResult
+    { irrRootTags :: List Word32
+    , irrRootVals :: List Word32
+    , irrFinalCells :: Int
+    , irrSupersteps :: Int
+    , irrInteractions :: Int
+    , irrGpuMs :: Double
+    , irrE2EMs :: Double
     }
     deriving (Eq, Show)
 
@@ -160,12 +190,44 @@ foreign import ccall safe "wgpu_run_inet"
         Word32 ->
         Word32 ->
         Word32 ->
+        Word32 ->
+        Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "wgpu_inet_compile"
+    c_wgpu_inet_compile :: Ptr WgpuCtx -> CString -> CString -> Ptr CDouble -> IO (Ptr WgpuINetProg)
+
+foreign import ccall safe "wgpu_inet_destroy"
+    c_wgpu_inet_destroy :: Ptr WgpuINetProg -> IO ()
+
+foreign import ccall safe "wgpu_inet_exec_roots"
+    c_wgpu_inet_exec_roots ::
+        Ptr WgpuINetProg ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr CDouble ->
         Ptr CDouble ->
         IO CInt
 #endif
@@ -204,12 +266,44 @@ foreign import ccall safe "cuda_run_inet"
         Word32 ->
         Word32 ->
         Word32 ->
+        Word32 ->
+        Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "cuda_inet_compile"
+    c_cuda_inet_compile :: Ptr CudaCtx -> CString -> CString -> CString -> Ptr CDouble -> IO (Ptr CudaINetProg)
+
+foreign import ccall safe "cuda_inet_destroy"
+    c_cuda_inet_destroy :: Ptr CudaINetProg -> IO ()
+
+foreign import ccall safe "cuda_inet_exec_roots"
+    c_cuda_inet_exec_roots ::
+        Ptr CudaINetProg ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr CDouble ->
         Ptr CDouble ->
         IO CInt
 #endif
@@ -372,6 +466,8 @@ runINetRaw ::
     Word32 ->
     Word32 ->
     Word32 ->
+    Word32 ->
+    Word32 ->
     Ptr Word32 ->
     Ptr Word32 ->
     Ptr Word32 ->
@@ -381,16 +477,80 @@ runINetRaw ::
     Ptr CDouble ->
     IO CInt
 #ifdef DEPENDENT_GPU_WGPU
-runINetRaw (CtxWGSL pCtx) maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs =
+runINetRaw (CtxWGSL pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs =
     withCString (emitWGSL inetRewriteKernel) $ \cRw ->
         withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk ->
-            c_wgpu_run_inet pCtx cRw cLk maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs
+            c_wgpu_run_inet pCtx cRw cLk maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
 #endif
 #ifdef DEPENDENT_GPU_CUDA
-runINetRaw (CtxCUDA pCtx) maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs =
+runINetRaw (CtxCUDA pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs =
     withCString (emitCUDA inetRewriteKernel) $ \cRw ->
         withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
-            c_cuda_run_inet pCtx cRw cLk maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs
+            c_cuda_run_inet pCtx cRw cLk maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
+#endif
+
+compileINetRaw :: GpuCtx -> IO (INetProg, Double)
+#ifdef DEPENDENT_GPU_WGPU
+compileINetRaw (CtxWGSL pCtx) =
+    alloca $ \pMs ->
+        withCString (emitWGSL inetRewriteKernel) $ \cRw ->
+            withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk -> do
+                p <- c_wgpu_inet_compile pCtx cRw cLk pMs
+                if p == nullPtr
+                    then error "wgpu_inet_compile failed"
+                    else do
+                        CDouble ms <- peek pMs
+                        pure (ProgWGSL p, ms)
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+compileINetRaw (CtxCUDA pCtx) =
+    alloca $ \pMs ->
+        withCString (emitCUDA inetRewriteKernel) $ \cRw ->
+            withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
+                withCString (emitCUDA inetGatherRootsKernel) $ \cGt -> do
+                    p <- c_cuda_inet_compile pCtx cRw cLk cGt pMs
+                    if p == nullPtr
+                        then error "cuda_inet_compile failed"
+                        else do
+                            CDouble ms <- peek pMs
+                            pure (ProgCUDA p, ms)
+#endif
+
+destroyINetRaw :: INetProg -> IO ()
+#ifdef DEPENDENT_GPU_WGPU
+destroyINetRaw (ProgWGSL p) = c_wgpu_inet_destroy p
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+destroyINetRaw (ProgCUDA p) = c_cuda_inet_destroy p
+#endif
+
+execINetRootsRaw ::
+    INetProg ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr CDouble ->
+    Ptr CDouble ->
+    IO CInt
+#ifdef DEPENDENT_GPU_WGPU
+execINetRootsRaw (ProgWGSL p) = c_wgpu_inet_exec_roots p
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+execINetRootsRaw (ProgCUDA p) = c_cuda_inet_exec_roots p
 #endif
 #endif
 
@@ -475,7 +635,9 @@ runAtomicCount _ _ = error "dependent-gpu was built without native backends (-f+
 runINetGPU :: GpuCtx -> FlatINet -> Int -> Int -> IO INetRunResult
 #if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
 runINetGPU ctx net maxCells maxSupersteps = do
-    let initCells = natToInt (fiNumCells net)
+    let bookEnd = natToInt (fiBookEnd net)
+        maxAlloc = max 4 (natToInt (fiMaxTmpl net))
+        initCells = natToInt (fiNumCells net)
         initActive = length (fiActive net) `div` 2
         maxPairs = maxCells
     allocaBytes (maxCells * 4) $ \pTags ->
@@ -491,9 +653,11 @@ runINetGPU ctx net maxCells maxSupersteps = do
                                     runINetRaw
                                         ctx
                                         (fromIntegral maxCells)
+                                        (fromIntegral bookEnd)
                                         (fromIntegral initCells)
                                         (fromIntegral maxPairs)
                                         (fromIntegral initActive)
+                                        (fromIntegral maxAlloc)
                                         (fromIntegral maxSupersteps)
                                         pTags
                                         pPorts
@@ -522,4 +686,87 @@ runINetGPU ctx net maxCells maxSupersteps = do
                                                 }
 #else
 runINetGPU _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+{- | Compile the Interaction Calculus GPU kernels once and pass the reusable
+handle plus one-time shader/PTX compilation time in milliseconds.
+-}
+withINetProg :: GpuCtx -> (INetProg -> Double -> IO a) -> IO a
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+withINetProg ctx action =
+    bracket
+        (compileINetRaw ctx)
+        (\(p, _) -> destroyINetRaw p)
+        (\(p, ms) -> action p ms)
+#else
+withINetProg _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+{- | Execute a compiled @FlatINet@ on a reusable GPU arena, returning only the
+reduced root tags and 32-bit payloads along with pure GPU and end-to-end times.
+-}
+execINetRoots :: INetProg -> FlatINet -> Int -> Int -> Int -> IO INetRootResult
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+execINetRoots prog net maxCells maxPairs maxSupersteps = do
+    let bookEnd = natToInt (fiBookEnd net)
+        maxAlloc = max 4 (natToInt (fiMaxTmpl net))
+        initCells = natToInt (fiNumCells net)
+        initActive = length (fiActive net) `div` 2
+        roots = fiRootCells net
+        numRoots = length roots
+    withArray (if null (fiTags net) then [tagFree] else fiTags net) $ \pTags ->
+        withArray (if null (fiPorts net) then [epNone, epNone, epNone, 0] else fiPorts net) $ \pPorts ->
+            withArray (if null (fiActive net) then [0, 0] else fiActive net) $ \pAct ->
+                withArray (if null roots then [0] else roots) $ \pRoots ->
+                    allocaBytes (max 1 numRoots * 4) $ \pOutTags ->
+                        allocaBytes (max 1 numRoots * 4) $ \pOutVals ->
+                            alloca $ \pFC ->
+                                alloca $ \pSteps ->
+                                    alloca $ \pInters ->
+                                        alloca $ \pGpuMs ->
+                                            alloca $ \pE2EMs -> do
+                                                rc <-
+                                                    execINetRootsRaw
+                                                        prog
+                                                        (fromIntegral maxCells)
+                                                        (fromIntegral bookEnd)
+                                                        (fromIntegral initCells)
+                                                        (fromIntegral maxPairs)
+                                                        (fromIntegral initActive)
+                                                        (fromIntegral maxAlloc)
+                                                        (fromIntegral maxSupersteps)
+                                                        pTags
+                                                        pPorts
+                                                        pAct
+                                                        pRoots
+                                                        (fromIntegral numRoots)
+                                                        pOutTags
+                                                        pOutVals
+                                                        pFC
+                                                        pSteps
+                                                        pInters
+                                                        pGpuMs
+                                                        pE2EMs
+                                                if rc /= 0
+                                                    then error ("GPU INet root execution failed with code " ++ show rc)
+                                                    else do
+                                                        fc <- fromIntegral <$> peek pFC
+                                                        st <- fromIntegral <$> peek pSteps
+                                                        ni <- fromIntegral <$> peek pInters
+                                                        CDouble gpuMs <- peek pGpuMs
+                                                        CDouble e2eMs <- peek pE2EMs
+                                                        rTags <- peekArray numRoots pOutTags
+                                                        rVals <- peekArray numRoots pOutVals
+                                                        pure
+                                                            INetRootResult
+                                                                { irrRootTags = rTags
+                                                                , irrRootVals = rVals
+                                                                , irrFinalCells = fc
+                                                                , irrSupersteps = st
+                                                                , irrInteractions = ni
+                                                                , irrGpuMs = gpuMs
+                                                                , irrE2EMs = e2eMs
+                                                                }
+#else
+execINetRoots _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
 #endif

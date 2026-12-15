@@ -1,0 +1,683 @@
+{-# LANGUAGE BangPatterns #-}
+
+{- | Head-to-head benchmark comparing the functional-to-Interaction-Calculus GPU
+compiler ("Data.GPU.INet.Compile" + "Data.GPU.Runtime.Native") against standard
+GHC @-O2@ (single-threaded @-N1@ and parallel @-threaded -N24@ using
+@GHC.Conc.par@/@pseq@).
+
+Every workload receives its input seed at runtime (via @IORef@ and @NOINLINE@)
+to prevent compile-time constant folding, and every GPU output is verified
+bit-for-bit against the native Haskell reference before timing is reported.
+-}
+module Main (main) where
+
+import Data.Bits (shiftL, shiftR, xor, (.&.))
+import Data.GPU.INet.Bridge (FlatINet (..), tagNum)
+import Data.GPU.INet.Compile (
+    CombExpr (..),
+    CombOp (..),
+    FExpr (..),
+    FOp (..),
+    FProg (..),
+    compileBatchPrograms,
+    compileProgram,
+    evalFOp,
+    lowerComb,
+ )
+import Data.GPU.Runtime.Native (
+    Backend (..),
+    INetProg,
+    INetRootResult (..),
+    execINetRoots,
+    supportedBackends,
+    withGpuCtx,
+    withINetProg,
+ )
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.List (sort)
+import Data.Word (Word32)
+import GHC.Clock (getMonotonicTimeNSec)
+import GHC.Conc (getNumCapabilities, par, pseq)
+import System.Environment (getArgs, lookupEnv)
+import System.Exit (exitFailure)
+import Text.Printf (printf)
+
+--------------------------------------------------------------------------------
+-- Timing & Anti-Constant-Folding Utilities
+--------------------------------------------------------------------------------
+
+timeMs :: IO a -> IO (a, Double)
+timeMs act = do
+    t0 <- getMonotonicTimeNSec
+    !res <- act
+    t1 <- getMonotonicTimeNSec
+    pure (res, fromIntegral (t1 - t0) * 1.0e-6)
+
+median :: [Double] -> Double
+median [] = 0.0
+median xs =
+    let s = sort xs
+        n = length s
+     in s !! (n `div` 2)
+
+{-# NOINLINE benchPure #-}
+benchPure :: Int -> IORef Word32 -> (Word32 -> a) -> IO (a, Double)
+benchPure iters seedRef f = do
+    -- Read fresh seed from IORef on every iteration to defeat GHC CSE/full-laziness.
+    s0 <- readIORef seedRef
+    let !v0 = f s0
+    runs <-
+        mapM
+            ( \k -> do
+                -- Write same logical seed via opaque IORef mutation so GHC cannot float `f s`.
+                writeIORef seedRef (s0 + fromIntegral (k - k :: Int))
+                timeMs $ do
+                    s <- readIORef seedRef
+                    let !v = f s
+                    pure v
+            )
+            [1 .. iters]
+    let times = map snd runs
+    pure (v0, median times)
+
+--------------------------------------------------------------------------------
+-- Workload 1: Deep Parallel Binary-Tree Generator & Hash-Fold (`treeSum`)
+--------------------------------------------------------------------------------
+
+{-# NOINLINE leafHashHs #-}
+leafHashHs :: Word32 -> Word32
+leafHashHs !s = (s * 1664525 + 1013904223) `xor` (s `shiftR` 16)
+
+{-# NOINLINE treeSumHsSeq #-}
+treeSumHsSeq :: Word32 -> Word32 -> Word32
+treeSumHsSeq !d !s
+    | d == 0 = leafHashHs s
+    | otherwise =
+        let !p = d - 1
+            !l = treeSumHsSeq p (s * 2)
+            !r = treeSumHsSeq p (s * 2 + 1)
+         in l + r
+
+{-# NOINLINE treeSumHsPar #-}
+treeSumHsPar :: Int -> Word32 -> Word32 -> Word32
+treeSumHsPar !parDepth !d !s
+    | d == 0 = leafHashHs s
+    | parDepth <= 0 = treeSumHsSeq d s
+    | otherwise =
+        let !p = d - 1
+            !pd = parDepth - 1
+            l = treeSumHsPar pd p (s * 2)
+            r = treeSumHsPar pd p (s * 2 + 1)
+         in l `par` (r `pseq` (l + r))
+
+mkTreeSumProg :: Word32 -> Word32 -> FProg
+mkTreeSumProg depth seed =
+    FProg
+        [
+            ( "treeSum"
+            , FLam "d"
+                $ FLam "s"
+                $ FSwitch
+                    (FVar "d")
+                    (FOp2 FXor (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 1664525)) (FNum 1013904223)) (FOp2 FShr (FVar "s") (FNum 16)))
+                    "p"
+                    ( FOp2
+                        FAdd
+                        (FApp (FApp (FRef "treeSum") (FVar "p")) (FOp2 FMul (FVar "s") (FNum 2)))
+                        (FApp (FApp (FRef "treeSum") (FVar "p")) (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 2)) (FNum 1)))
+                    )
+            )
+        ]
+        (FApp (FApp (FRef "treeSum") (FNum depth)) (FNum seed))
+
+--------------------------------------------------------------------------------
+-- Workload 2: Functional Binary-Tree Bitonic Sort + Sortedness Verifier
+--------------------------------------------------------------------------------
+
+data BTree
+    = BLeaf !Word32
+    | BNode !BTree !BTree
+
+{-# NOINLINE genTreeHs #-}
+genTreeHs :: Int -> Word32 -> Word32 -> BTree
+genTreeHs !pd !d !s
+    | d == 0 = BLeaf (leafHashHs s)
+    | pd <= 0 =
+        let !l = genTreeHs 0 (d - 1) (s * 2)
+            !r = genTreeHs 0 (d - 1) (s * 2 + 1)
+         in BNode l r
+    | otherwise =
+        let l = genTreeHs (pd - 1) (d - 1) (s * 2)
+            r = genTreeHs (pd - 1) (d - 1) (s * 2 + 1)
+         in l `par` (r `pseq` BNode l r)
+
+{-# NOINLINE warpHs #-}
+warpHs :: Int -> Word32 -> Word32 -> BTree -> BTree -> (BTree, BTree)
+warpHs !_ !dir 0 (BLeaf a) (BLeaf b) =
+    if dir /= 0
+        then (BLeaf (max a b), BLeaf (min a b))
+        else (BLeaf (min a b), BLeaf (max a b))
+warpHs !pd !dir !d (BNode a0 a1) (BNode b0 b1)
+    | pd <= 0 =
+        let !(l0, r0) = warpHs 0 dir (d - 1) a0 b0
+            !(l1, r1) = warpHs 0 dir (d - 1) a1 b1
+         in (BNode l0 l1, BNode r0 r1)
+    | otherwise =
+        let p0 = warpHs (pd - 1) dir (d - 1) a0 b0
+            p1 = warpHs (pd - 1) dir (d - 1) a1 b1
+         in p0 `par`
+                ( p1 `pseq`
+                    case (p0, p1) of
+                        ((l0, r0), (l1, r1)) -> (BNode l0 l1, BNode r0 r1)
+                )
+warpHs _ _ _ _ _ = error "warpHs: shape mismatch"
+
+{-# NOINLINE flowHs #-}
+flowHs :: Int -> Word32 -> Word32 -> BTree -> BTree
+flowHs !_ !_ 0 t = t
+flowHs !pd !dir !d (BNode a b) =
+    let !(l, r) = warpHs 0 dir (d - 1) a b
+     in if pd <= 0
+            then
+                let !fl = flowHs 0 dir (d - 1) l
+                    !fr = flowHs 0 dir (d - 1) r
+                 in BNode fl fr
+            else
+                let fl = flowHs (pd - 1) dir (d - 1) l
+                    fr = flowHs (pd - 1) dir (d - 1) r
+                 in fl `par` (fr `pseq` BNode fl fr)
+flowHs _ _ _ _ = error "flowHs: shape mismatch"
+
+{-# NOINLINE sortHs #-}
+sortHs :: Int -> Word32 -> Word32 -> BTree -> BTree
+sortHs !_ !_ 0 t = t
+sortHs !pd !dir !d (BNode a b) =
+    let merged =
+            if pd <= 0
+                then
+                    let !sa = sortHs 0 dir (d - 1) a
+                        !sb = sortHs 0 (1 - dir) (d - 1) b
+                     in BNode sa sb
+                else
+                    let sa = sortHs (pd - 1) dir (d - 1) a
+                        sb = sortHs (pd - 1) (1 - dir) (d - 1) b
+                     in sa `par` (sb `pseq` BNode sa sb)
+     in flowHs (min 2 pd) dir d merged
+sortHs _ _ _ _ = error "sortHs: shape mismatch"
+
+{-# NOINLINE verifyTreeHs #-}
+verifyTreeHs :: Int -> Word32 -> BTree -> (Word32, Word32, Word32, Word32)
+verifyTreeHs !_ 0 (BLeaf x) = (x, x, 1, x)
+verifyTreeHs !pd !d (BNode a b)
+    | pd <= 0 =
+        let !(mnL, mxL, okL, smL) = verifyTreeHs 0 (d - 1) a
+            !(mnR, mxR, okR, smR) = verifyTreeHs 0 (d - 1) b
+            !ord = if mnR < mxL then 0 else 1
+         in (mnL, mxR, okL .&. okR .&. ord, smL + smR)
+    | otherwise =
+        let resL = verifyTreeHs (pd - 1) (d - 1) a
+            resR = verifyTreeHs (pd - 1) (d - 1) b
+         in resL `par`
+                ( resR `pseq`
+                    case (resL, resR) of
+                        ((mnL, mxL, okL, smL), (mnR, mxR, okR, smR)) ->
+                            let !ord = if mnR < mxL then 0 else 1
+                             in (mnL, mxR, okL .&. okR .&. ord, smL + smR)
+                )
+verifyTreeHs _ _ _ = error "verifyTreeHs: shape mismatch"
+
+{-# NOINLINE bitonicCheckHs #-}
+bitonicCheckHs :: Int -> Word32 -> Word32 -> Word32
+bitonicCheckHs !pd !depth !seed =
+    let !sorted = sortHs pd 0 depth (genTreeHs pd depth seed)
+        !(_, _, ok, sm) = verifyTreeHs pd depth sorted
+     in ok + (sm `shiftL` 1)
+
+mkBitonicCheckProg :: Word32 -> Word32 -> FProg
+mkBitonicCheckProg depth seed =
+    FProg
+        [
+            ( "gen"
+            , FLam "d"
+                $ FLam "s"
+                $ FSwitch
+                    (FVar "d")
+                    (FOp2 FXor (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 1664525)) (FNum 1013904223)) (FOp2 FShr (FVar "s") (FNum 16)))
+                    "p"
+                    ( FPair
+                        (FApp (FApp (FRef "gen") (FVar "p")) (FOp2 FMul (FVar "s") (FNum 2)))
+                        (FApp (FApp (FRef "gen") (FVar "p")) (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 2)) (FNum 1)))
+                    )
+            )
+        ,
+            ( "swap"
+            , FLam "dir"
+                $ FLam "a"
+                $ FLam "b"
+                $ FIf
+                    (FVar "dir")
+                    (FPair (FOp2 FMax (FVar "a") (FVar "b")) (FOp2 FMin (FVar "a") (FVar "b")))
+                    (FPair (FOp2 FMin (FVar "a") (FVar "b")) (FOp2 FMax (FVar "a") (FVar "b")))
+            )
+        ,
+            ( "warp"
+            , FLam "dir"
+                $ FLam "d"
+                $ FLam "a"
+                $ FLam "b"
+                $ FSwitch
+                    (FVar "d")
+                    (FApp (FApp (FApp (FRef "swap") (FVar "dir")) (FVar "a")) (FVar "b"))
+                    "p"
+                    ( FLetPair "a0" "a1" (FVar "a")
+                        $ FLetPair "b0" "b1" (FVar "b")
+                        $ FLetPair "l0" "r0" (FApp (FApp (FApp (FApp (FRef "warp") (FVar "dir")) (FVar "p")) (FVar "a0")) (FVar "b0"))
+                        $ FLetPair "l1" "r1" (FApp (FApp (FApp (FApp (FRef "warp") (FVar "dir")) (FVar "p")) (FVar "a1")) (FVar "b1"))
+                        $ FPair (FPair (FVar "l0") (FVar "l1")) (FPair (FVar "r0") (FVar "r1"))
+                    )
+            )
+        ,
+            ( "flow"
+            , FLam "dir"
+                $ FLam "d"
+                $ FLam "t"
+                $ FSwitch
+                    (FVar "d")
+                    (FVar "t")
+                    "p"
+                    ( FLetPair "a" "b" (FVar "t")
+                        $ FLetPair "l" "r" (FApp (FApp (FApp (FApp (FRef "warp") (FVar "dir")) (FVar "p")) (FVar "a")) (FVar "b"))
+                        $ FPair
+                            (FApp (FApp (FApp (FRef "flow") (FVar "dir")) (FVar "p")) (FVar "l"))
+                            (FApp (FApp (FApp (FRef "flow") (FVar "dir")) (FVar "p")) (FVar "r"))
+                    )
+            )
+        ,
+            ( "sort"
+            , FLam "dir"
+                $ FLam "d"
+                $ FLam "t"
+                $ FSwitch
+                    (FVar "d")
+                    (FVar "t")
+                    "p"
+                    ( FLetPair "a" "b" (FVar "t") $
+                        FApp
+                            (FApp (FApp (FRef "flow") (FVar "dir")) (FOp2 FAdd (FVar "p") (FNum 1)))
+                            ( FPair
+                                (FApp (FApp (FApp (FRef "sort") (FVar "dir")) (FVar "p")) (FVar "a"))
+                                (FApp (FApp (FApp (FRef "sort") (FOp2 FSub (FNum 1) (FVar "dir"))) (FVar "p")) (FVar "b"))
+                            )
+                    )
+            )
+        ,
+            ( "verify"
+            , FLam "d"
+                $ FLam "t"
+                $ FSwitch
+                    (FVar "d")
+                    (FPair (FPair (FVar "t") (FVar "t")) (FPair (FNum 1) (FVar "t")))
+                    "p"
+                    ( FLetPair "a" "b" (FVar "t")
+                        $ FLetPair "mmL" "osL" (FApp (FApp (FRef "verify") (FVar "p")) (FVar "a"))
+                        $ FLetPair "mmR" "osR" (FApp (FApp (FRef "verify") (FVar "p")) (FVar "b"))
+                        $ FLetPair "minL" "maxL" (FVar "mmL")
+                        $ FLetPair "minR" "maxR" (FVar "mmR")
+                        $ FLetPair "okL" "sumL" (FVar "osL")
+                        $ FLetPair "okR" "sumR" (FVar "osR")
+                        $ let ordered = FOp2 FEq (FOp2 FLt (FVar "minR") (FVar "maxL")) (FNum 0)
+                              okBoth = FOp2 FAnd (FOp2 FAnd (FVar "okL") (FVar "okR")) ordered
+                           in FPair (FPair (FVar "minL") (FVar "maxR")) (FPair okBoth (FOp2 FAdd (FVar "sumL") (FVar "sumR")))
+                    )
+            )
+        ]
+        ( FLet "sorted" (FApp (FApp (FApp (FRef "sort") (FNum 0)) (FNum depth)) (FApp (FApp (FRef "gen") (FNum depth)) (FNum seed)))
+            $ FLetPair "_mm" "os" (FApp (FApp (FRef "verify") (FNum depth)) (FVar "sorted"))
+            $ FLetPair "ok" "sm" (FVar "os")
+            $ FOp2 FAdd (FVar "ok") (FOp2 FShl (FVar "sm") (FNum 1))
+        )
+
+--------------------------------------------------------------------------------
+-- Workload 3: Massively Parallel Compiled MicroHs SKI Combinator Batch
+--------------------------------------------------------------------------------
+
+{- | One round of a MicroHs combinator hash mixer:
+@mixStep x = ((x * 2654435761) + 1013904223) `xor` (x >> 13)@
+expressed strictly in the @{S', B, C}@ combinator basis!
+-}
+skiStepComb :: CombExpr
+skiStepComb =
+    CApp
+        ( CApp
+            (CApp (CComb CS') (COp2 FXor))
+            ( CApp
+                (CApp (CComb CB) (CApp (COp2 FAdd) (CNum 1013904223)))
+                (CApp (COp2 FMul) (CNum 2654435761))
+            )
+        )
+        (CApp (CApp (CComb CC) (COp2 FShr)) (CNum 13))
+
+-- | Four-stage composed MicroHs combinator pipeline: @B (B s s) (B s s)@
+skiPipelineComb :: CombExpr
+skiPipelineComb =
+    let s2 = CApp (CApp (CComb CB) skiStepComb) skiStepComb
+     in CApp (CApp (CComb CB) s2) s2
+
+-- | Standard Haskell combinator-graph evaluator (fair CPU combinator baseline).
+data CVal
+    = CVNum !Word32
+    | CVFun (CVal -> CVal)
+
+{-# NOINLINE evalCombHs #-}
+evalCombHs :: CombExpr -> CVal
+evalCombHs (CNum n) = CVNum n
+evalCombHs (COp2 op) =
+    CVFun $ \a ->
+        CVFun $ \b ->
+            case (a, b) of
+                (CVNum x, CVNum y) -> CVNum (evalFOp op x y)
+                _ -> error "evalCombHs: non-numeric operand"
+evalCombHs (CApp f a) =
+    case evalCombHs f of
+        CVFun g -> g (evalCombHs a)
+        _ -> error "evalCombHs: applied non-function"
+evalCombHs (CComb op) = case op of
+    CI -> CVFun id
+    CK -> CVFun (\x -> CVFun (\_ -> x))
+    CS -> CVFun (\f -> CVFun (\g -> CVFun (\x -> appCV (appCV f x) (appCV g x))))
+    CB -> CVFun (\f -> CVFun (\g -> CVFun (\x -> appCV f (appCV g x))))
+    CC -> CVFun (\f -> CVFun (\g -> CVFun (\x -> appCV (appCV f x) g)))
+    CS' -> CVFun (\c -> CVFun (\f -> CVFun (\g -> CVFun (\x -> appCV (appCV c (appCV f x)) (appCV g x)))))
+    CB' -> CVFun (\c -> CVFun (\f -> CVFun (\g -> CVFun (\x -> appCV (appCV c f) (appCV g x)))))
+    CC' -> CVFun (\c -> CVFun (\f -> CVFun (\g -> CVFun (\x -> appCV (appCV c (appCV f x)) g))))
+    CU -> CVFun (\x -> CVFun (\y -> appCV y x))
+    CP -> CVFun (\x -> CVFun (\y -> CVFun (\f -> appCV (appCV f x) y)))
+    CA -> CVFun (\_ -> CVFun id)
+    CZ -> CVFun (\f -> CVFun (\x -> CVFun (\_ -> appCV f x)))
+  where
+    appCV (CVFun h) v = h v
+    appCV _ _ = error "evalCombHs: appCV"
+
+{-# NOINLINE evalCombLane #-}
+evalCombLane :: Word32 -> Word32
+evalCombLane !x =
+    case evalCombHs (CApp skiPipelineComb (CNum x)) of
+        CVNum v -> v
+        _ -> error "evalCombLane"
+
+{-# NOINLINE skiDirectLane #-}
+skiDirectLane :: Word32 -> Word32
+skiDirectLane !x0 =
+    let step !x = (x * 2654435761 + 1013904223) `xor` (x `shiftR` 13)
+        !x1 = step x0
+        !x2 = step x1
+        !x3 = step x2
+     in step x3
+
+{-# NOINLINE sumRangePar #-}
+sumRangePar :: Int -> (Word32 -> Word32) -> Word32 -> Int -> Int -> Word32
+sumRangePar !chunks f !seed !lo !hi
+    | chunks <= 1 || hi - lo <= 64 = go lo 0
+    | otherwise =
+        let !mid = lo + (hi - lo) `div` 2
+            !c2 = chunks `div` 2
+            l = sumRangePar c2 f seed lo mid
+            r = sumRangePar (chunks - c2) f seed mid hi
+         in l `par` (r `pseq` (l + r))
+  where
+    go !i !acc
+        | i >= hi = acc
+        | otherwise = go (i + 1) (acc + f (seed + fromIntegral i))
+
+mkSKIBatchNet :: Word32 -> Int -> FlatINet
+mkSKIBatchNet seed n =
+    compileBatchPrograms
+        [("skiPipe", lowerComb skiPipelineComb)]
+        [FApp (FRef "skiPipe") (FNum (seed + fromIntegral i)) | i <- [0 .. n - 1]]
+
+--------------------------------------------------------------------------------
+-- Workload 4: Massively Parallel Recursive Fibonacci Batch (`N` parallel trees)
+--------------------------------------------------------------------------------
+
+{-# NOINLINE fibHs #-}
+fibHs :: Word32 -> Word32
+fibHs !n
+    | n == 0 = 0
+    | n == 1 = 1
+    | otherwise = fibHs (n - 1) + fibHs (n - 2)
+
+mkFibBatchNet :: Word32 -> Int -> Word32 -> FlatINet
+mkFibBatchNet seed n baseArg =
+    compileBatchPrograms
+        [
+            ( "fib"
+            , FLam "n" $
+                FSwitch
+                    (FVar "n")
+                    (FNum 0)
+                    "p"
+                    ( FSwitch
+                        (FVar "p")
+                        (FNum 1)
+                        "q"
+                        ( FOp2
+                            FAdd
+                            (FApp (FRef "fib") (FOp2 FAdd (FVar "q") (FNum 1)))
+                            (FApp (FRef "fib") (FVar "q"))
+                        )
+                    )
+            )
+        ]
+        [ FApp (FRef "fib") (FNum (baseArg + ((seed + fromIntegral i) .&. 3)))
+        | i <- [0 .. n - 1]
+        ]
+
+--------------------------------------------------------------------------------
+-- Benchmark Harness
+--------------------------------------------------------------------------------
+
+runGpuBench ::
+    INetProg ->
+    FlatINet ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    IO (INetRootResult, Double, Double)
+runGpuBench prog net maxCells maxPairs maxSteps iters = do
+    -- One warm-up run (also initializes reusable arena), then `iters` timed runs.
+    r0 <- execINetRoots prog net maxCells maxPairs maxSteps
+    rs <- mapM (\_ -> execINetRoots prog net maxCells maxPairs maxSteps) [1 .. iters]
+    let gpuMed = median (map irrGpuMs rs)
+        e2eMed = median (map irrE2EMs rs)
+    pure (r0, gpuMed, e2eMed)
+
+runCpuSuite :: IORef Word32 -> Word32 -> Int -> IO ()
+runCpuSuite seedRef seed caps = do
+    let parDepth = if caps <= 1 then 0 else 5
+        sortParDepth = if caps <= 1 then 0 else 4
+        chunks = if caps <= 1 then 1 else caps * 2
+    printf "\n=== GHC -O2 CPU Baseline (capabilities=%d, seed=%u) ===\n" caps seed
+
+    -- 1. treeSum
+    forM_ [14, 16, 18] $ \d -> do
+        (ans, ms) <- benchPure 5 seedRef (\s -> treeSumHsPar parDepth d s)
+        printf "  CPU(-N%d) treeSum(d=%2d, leaves=%6d)   ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
+
+    -- 2. bitonicSort
+    forM_ [8, 10, 12] $ \d -> do
+        (ans, ms) <- benchPure 5 seedRef (\s -> bitonicCheckHs sortParDepth d s)
+        printf "  CPU(-N%d) bitonicSort(d=%2d, N=%5d)   ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
+
+    -- 3. SKI combinator batch (both combinator reducer & direct native Haskell)
+    forM_ [4096, 16384, 65536] $ \n -> do
+        (ansComb, msComb) <- benchPure 3 seedRef (\s -> sumRangePar chunks evalCombLane s 0 n)
+        (ansDir, msDir) <- benchPure 5 seedRef (\s -> sumRangePar chunks skiDirectLane s 0 n)
+        if ansComb /= ansDir
+            then do
+                putStrLn "  FAIL: SKI combinator vs direct Haskell mismatch!"
+                exitFailure
+            else
+                printf
+                    "  CPU(-N%d) SKI-batch(N=%5d)           sum=%10u  combEval=%8.3f ms | directNative=%8.3f ms\n"
+                    caps
+                    n
+                    ansComb
+                    msComb
+                    msDir
+
+    -- 4. Recursive fib batch
+    forM_ [256, 1024] $ \n -> do
+        let fibLane i = fibHs (11 + (i .&. 3))
+        (ans, ms) <- benchPure 5 seedRef (\s -> sumRangePar chunks fibLane s 0 n)
+        printf "  CPU(-N%d) fib-batch(N=%4d, n=11..14)  sum=%10u  median=%8.3f ms\n" caps n ans ms
+
+runGpuSuite :: Backend -> Word32 -> Bool -> IO ()
+runGpuSuite backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
+    withINetProg ctx $ \prog compileMs -> do
+        printf "\n=== Compiled GPU Interaction Calculus (%s | %s) ===\n" (show backend) adapterInfo
+        printf "  One-time kernel compile: %.2f ms\n" compileMs
+
+        let verifyNum label got expected =
+                if got == expected
+                    then pure ()
+                    else do
+                        printf "  FAIL: %s mismatch! got=%u expected=%u\n" label got expected
+                        exitFailure
+
+        -- 1. treeSum
+        let treeConfigs =
+                if isSmallOnly
+                    then [(14, 2000000, 1000000)]
+                    else [(14, 2000000, 1000000), (16, 6000000, 2000000), (18, 22000000, 6000000)]
+        forM_ treeConfigs $ \(d, maxC, maxP) -> do
+            let expV = treeSumHsSeq d seed
+                net = compileProgram (mkTreeSumProg d seed)
+            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 512 3
+            let gotV = case (irrRootTags r, irrRootVals r) of
+                    ([t], [v]) | t == tagNum -> v
+                    _ -> 0xDEADBEEF
+            verifyNum ("treeSum d=" ++ show d) gotV expV
+            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+            printf
+                "  GPU treeSum(d=%2d, leaves=%6d)     ans=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                d
+                ((1 :: Int) `shiftL` fromIntegral d)
+                gotV
+                (irrSupersteps r)
+                (irrInteractions r)
+                (irrFinalCells r)
+                gpuMs
+                mips
+                e2eMs
+
+        -- 2. bitonicSort
+        let bitonicConfigs =
+                if isSmallOnly
+                    then [(8, 1000000, 500000)]
+                    else [(8, 1000000, 500000), (10, 5000000, 2000000), (12, 24000000, 6000000)]
+        forM_ bitonicConfigs $ \(d, maxC, maxP) -> do
+            let expV = bitonicCheckHs 0 d seed
+                net = compileProgram (mkBitonicCheckProg d seed)
+            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 1024 3
+            let gotV = case (irrRootTags r, irrRootVals r) of
+                    ([t], [v]) | t == tagNum -> v
+                    _ -> 0xDEADBEEF
+            verifyNum ("bitonicSort d=" ++ show d) gotV expV
+            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+            printf
+                "  GPU bitonicSort(d=%2d, N=%5d)     ans=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                d
+                ((1 :: Int) `shiftL` fromIntegral d)
+                gotV
+                (irrSupersteps r)
+                (irrInteractions r)
+                (irrFinalCells r)
+                gpuMs
+                mips
+                e2eMs
+
+        -- 3. SKI combinator batch
+        let skiConfigs =
+                if isSmallOnly
+                    then [(4096, 2000000, 1000000)]
+                    else [(4096, 2000000, 1000000), (16384, 6000000, 2000000), (65536, 24000000, 6000000)]
+        forM_ skiConfigs $ \(n, maxC, maxP) -> do
+            let expSum = sumRangePar 1 skiDirectLane seed 0 n
+                net = mkSKIBatchNet seed n
+            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 256 3
+            let allNums = all (== tagNum) (irrRootTags r)
+                gotSum = sum (irrRootVals r)
+            if not allNums
+                then do
+                    putStrLn "  FAIL: SKI batch root did not reduce to NUM!"
+                    exitFailure
+                else verifyNum ("SKI batch N=" ++ show n) gotSum expSum
+            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+            printf
+                "  GPU SKI-batch(N=%5d)             sum=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                n
+                gotSum
+                (irrSupersteps r)
+                (irrInteractions r)
+                (irrFinalCells r)
+                gpuMs
+                mips
+                e2eMs
+
+        -- 4. Recursive fib batch
+        let fibConfigs =
+                if isSmallOnly
+                    then [(256, 4000000, 1500000)]
+                    else [(256, 4000000, 1500000), (1024, 16000000, 4000000)]
+        forM_ fibConfigs $ \(n, maxC, maxP) -> do
+            let fibLane i = fibHs (11 + (i .&. 3))
+                expSum = sumRangePar 1 fibLane seed 0 n
+                net = mkFibBatchNet seed n 11
+            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 512 3
+            let allNums = all (== tagNum) (irrRootTags r)
+                gotSum = sum (irrRootVals r)
+            if not allNums
+                then do
+                    putStrLn "  FAIL: fib batch root did not reduce to NUM!"
+                    exitFailure
+                else verifyNum ("fib batch N=" ++ show n) gotSum expSum
+            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+            printf
+                "  GPU fib-batch(N=%4d, n=11..14)    sum=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                n
+                gotSum
+                (irrSupersteps r)
+                (irrInteractions r)
+                (irrFinalCells r)
+                gpuMs
+                mips
+                e2eMs
+
+forM_ :: (Monad m) => [a] -> (a -> m b) -> m ()
+forM_ xs f = mapM_ f xs
+
+main :: IO ()
+main = do
+    args <- getArgs
+    let seedRaw = case args of
+            (s : _) -> read s :: Word32
+            [] -> 42
+    seedRef <- newIORef seedRaw
+    seed <- readIORef seedRef
+    caps <- getNumCapabilities
+
+    mMode <- lookupEnv "BENCH_MODE"
+    case mMode of
+        Just "cpu" -> runCpuSuite seedRef seed caps
+        Just "cuda" ->
+            case filter (== BackendCUDA) supportedBackends of
+                [b] -> runGpuSuite b seed False
+                _ -> putStrLn "CUDA backend not enabled (-f+cuda)"
+        Just "wgsl" ->
+            case filter (== BackendWGSL) supportedBackends of
+                [b] -> runGpuSuite b seed True
+                _ -> putStrLn "WGSL backend not enabled (-f+wgpu)"
+        _ -> do
+            runCpuSuite seedRef seed caps
+            mapM_ (\b -> runGpuSuite b seed (b == BackendWGSL)) supportedBackends

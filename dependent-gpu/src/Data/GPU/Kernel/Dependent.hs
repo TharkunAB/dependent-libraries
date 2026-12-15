@@ -50,6 +50,7 @@ module Data.GPU.Kernel.Dependent (
     -- * Multi-rule Lafont Interaction Combinator superstep kernels
     inetRewriteKernel,
     inetLinkDiscoverKernel,
+    inetGatherRootsKernel,
 ) where
 
 import Data.Kind (Type)
@@ -82,26 +83,31 @@ functions, so GHC certifies the IR and both emitters as `Totality: total`.
 {- Note [Two-Phase Lock-Free Lafont GPU Superstep]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 `inetRewriteKernel` (Phase 1) and `inetLinkDiscoverKernel` (Phase 2) execute
-all Lafont Interaction Combinator rules in lock-free parallel supersteps with
-zero write-write races across adjacent active pairs:
+full Interaction Calculus rules with unboxed 32-bit arithmetic, conditionals,
+and closed recursive function templates in lock-free parallel supersteps with
+zero write-write races across adjacent active pairs, using 5 storage buffers:
 
   * Tag encoding (`buf_0` = `tags[cellId]`):
       0 = FREE, 1 = ROOT (boundary port), 2 = ERA, 3 = CON,
-      4 + level = DUP(level), 0xFFFFFFFE = FWD (forwarding tombstone).
-  * Endpoint encoding (`buf_1` = `ports[cellId * 4 + slot]`):
-      0xFFFFFFFF = NONE; otherwise `(cellId << 2) | slot` with
-      slot 0 = SPrin, 1 = SAux1, 2 = SAux2.
+      4 = NUM (u32 payload in slot 3), 5 = OP2 (opcode in slot 3),
+      6 = SWI (zero/nonzero branch switch), 7 = REF ((len << 20) | base in slot 3),
+      16 + op = OP1(op) (curried lhs in slot 3; op in 0..11),
+      32 + level = DUP(level), 0xFFFFFFFE = FWD (forwarding tombstone).
+  * Endpoint and payload encoding (`buf_1` = `ports[cellId * 4 + slot]`):
+      slot 0 = SPrin, slot 1 = SAux1, slot 2 = SAux2, slot 3 = payload u32.
+      Endpoints: 0xFFFFFFFF = NONE, 0xFFFFFFFE = EXT (template root placeholder),
+      otherwise `(cellId << 2) | slot`.
   * Counters (`buf_4`, atomic u32):
-      [0] = freePtr (next fresh cell), [1] = nextActiveCount,
-      [2] = activeInCount, [3] = totalInteractions.
+      [0] = freePtr (next fresh cell >= bookEnd), [1] = nextActiveCount,
+      [2] = activeInCount, [3] = totalInteractions, [4] = bookEnd (immutable
+      template book prefix `[0 .. bookEnd)` inside `tags` and `ports`).
 
 Phase 1 decodes each active pair `(u, v)` from `activeIn` (`buf_3`), writes
 only to `(u, v)` and newly allocated cells from `atomicAdd(&counters[0], k)`,
 and records forwarding tombstones in `fwd` (`buf_2`) instead of mutating
-external partner ports. Phase 2 chases `FWD` tombstones on every live cell in
-parallel (resolving arbitrary simultaneous annihilation/commutation/erasure
-chains and self-loops) and pushes canonical principal-principal pairs
-(`c < partnerCell`) into `nextActive` (`buf_3`) via `atomicAdd(&counters[1], 1)`.
+external partner ports. Phase 2 starts at `cid = bookEnd + gid.x`, chases
+`FWD` tombstones on live cells in parallel, and pushes canonical active pairs
+(`cid < partnerCell`) into `nextActive` (`buf_3`) via `atomicAdd(&counters[1], 1)`.
 -}
 
 -- | Scalar GPU types supported by both WGSL and CUDA emitters.
@@ -195,8 +201,12 @@ data GPUExpr (ctx :: BufferCtx k) (ty :: GPUTy) where
     EMul :: GPUExpr ctx ty -> GPUExpr ctx ty -> GPUExpr ctx ty
     EBitAnd :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyU32
     EBitOr :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyU32
+    EBitXor :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyU32
     EShl :: GPUExpr ctx TyU32 -> Nat -> GPUExpr ctx TyU32
     EShr :: GPUExpr ctx TyU32 -> Nat -> GPUExpr ctx TyU32
+    EShlVar :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyU32
+    EShrVar :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyU32
+    ESelectU32 :: GPUExpr ctx TyBool -> GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyU32
     ELt :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyBool
     EGe :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyBool
     EEq :: GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUExpr ctx TyBool
@@ -427,14 +437,21 @@ wg64 =
             )
         )
 
-nat0, nat1, nat2, nat3, nat4, nat5, nat7 :: Nat
+nat0, nat1, nat2, nat3, nat4, nat5, nat6, nat7, nat8, nat9, nat10, nat16, nat20, nat32 :: Nat
 nat0 = Zero
 nat1 = Succ nat0
 nat2 = Succ nat1
 nat3 = Succ nat2
 nat4 = Succ nat3
 nat5 = Succ nat4
-nat7 = Succ (Succ nat5)
+nat6 = Succ nat5
+nat7 = Succ nat6
+nat8 = Succ nat7
+nat9 = Succ nat8
+nat10 = Succ nat9
+nat16 = plus nat8 nat8
+nat20 = plus nat16 nat4
+nat32 = plus nat16 nat16
 
 --------------------------------------------------------------------------------
 -- General Compute Kernels (vecAdd, saxpy, reduceSum, atomicCount)
@@ -615,20 +632,23 @@ epPort :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32 -> Nat -> GP
 epPort cell Zero = EShl cell nat2
 epPort cell slot = EBitOr (EShl cell nat2) (ELitU32 slot)
 
-tagFree, tagRoot, tagEra, tagFwd, epNone :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32
+tagFree, tagRoot, tagEra, tagCon, tagNum, tagOp2, tagSwi, tagRef, tagOp1Base, tagDupBase, tagFwd, epNone, epExt :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32
 tagFree = ELitU32 nat0
 tagRoot = ELitU32 nat1
 tagEra = ELitU32 nat2
+tagCon = ELitU32 nat3
+tagNum = ELitU32 nat4
+tagOp2 = ELitU32 nat5
+tagSwi = ELitU32 nat6
+tagRef = ELitU32 nat7
+tagOp1Base = ELitU32 nat16
+tagDupBase = ELitU32 nat32
 tagFwd = ELitU32Hex "0xFFFFFFFE"
 epNone = ELitU32Hex "0xFFFFFFFF"
+epExt = ELitU32Hex "0xFFFFFFFE"
 
-{- | Phase 1 of the lock-free Lafont superstep: rewrites all active pairs in parallel.
-
-Handles all Lafont Interaction Combinator rules:
-  * @CON-CON@ and same-level @DUP-DUP@ -> annihilation via @FWD@ tombstones.
-  * @ERA-ERA@ -> mutual cancellation.
-  * @ERA-BIN@ / @BIN-ERA@ -> erasure propagating two fresh @ERA@ cells.
-  * @CON-DUP@ and distinct-level @DUP-DUP@ -> 4-cell commutation square.
+{- | Phase 1 of the lock-free Interaction Calculus superstep: rewrites all active
+pairs in parallel across @CON@, @DUP@, @ERA@, @NUM@, @OP2@, @OP1@, @SWI@, and @REF@.
 -}
 inetRewriteKernel :: KernelSpec N64 N5 INetRewriteCtx
 inetRewriteKernel =
@@ -653,7 +673,9 @@ inetRewriteKernel =
         vV1 = EVar "v1"
         vV2 = EVar "v2"
 
-        -- Helper: ERA cell `eCell` erasing binary cell `bCell`
+        isOp1Tag t = EAnd (EGe t tagOp1Base) (ELt t tagDupBase)
+
+        -- Helper: ERA cell `eCell` erasing binary cell `bCell` (CON/DUP/OP2/SWI)
         emitEraBin eCell bCell =
             seqAll
                 [ SAtomicAddLetU32 "eb" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat2)
@@ -664,14 +686,320 @@ inetRewriteKernel =
                 , wrPort (epPort (EVar "eL") nat0) (rdPort (epPort bCell nat1))
                 , wrPort (epPort (EVar "eL") nat1) epNone
                 , wrPort (epPort (EVar "eL") nat2) epNone
+                , wrPort (epPort (EVar "eL") nat3) (ELitU32 nat0)
                 , wrPort (epPort (EVar "eR") nat0) (rdPort (epPort bCell nat2))
                 , wrPort (epPort (EVar "eR") nat1) epNone
                 , wrPort (epPort (EVar "eR") nat2) epNone
+                , wrPort (epPort (EVar "eR") nat3) (ELitU32 nat0)
                 , wrFwd (epPort bCell nat1) (epPort (EVar "eL") nat0)
                 , wrFwd (epPort bCell nat2) (epPort (EVar "eR") nat0)
                 , wrTag eCell tagFree
                 , wrTag bCell tagFwd
                 ]
+
+        -- Helper: ERA cell `eCell` erasing any cell `oCell` of tag `oTag`
+        emitEraAny eCell oCell oTag =
+            SIfElse
+                (EOr (EEq oTag tagNum) (EEq oTag tagRef))
+                (seqAll [wrTag eCell tagFree, wrTag oCell tagFree])
+                ( SIfElse
+                    (isOp1Tag oTag)
+                    ( seqAll
+                        [ SAtomicAddLetU32 "e1" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat1)
+                        , wrTag (EVar "e1") tagEra
+                        , wrPort (epPort (EVar "e1") nat0) (rdPort (epPort oCell nat1))
+                        , wrPort (epPort (EVar "e1") nat1) epNone
+                        , wrPort (epPort (EVar "e1") nat2) epNone
+                        , wrPort (epPort (EVar "e1") nat3) (ELitU32 nat0)
+                        , wrFwd (epPort oCell nat1) (epPort (EVar "e1") nat0)
+                        , wrTag eCell tagFree
+                        , wrTag oCell tagFwd
+                        ]
+                    )
+                    (emitEraBin eCell oCell)
+                )
+
+        -- Helper: DUP cell `dupC` duplicating 0-ary payload cell `nullC` (NUM or REF)
+        emitDupNullary dupC nullC =
+            seqAll
+                [ SLetU32 "dnTag" (rdTag nullC)
+                , SLetU32 "dnPay" (rdPort (epPort nullC nat3))
+                , SAtomicAddLetU32 "dnb" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat2)
+                , SLetU32 "dnL" (EVar "dnb")
+                , SLetU32 "dnR" (EAdd (EVar "dnb") (ELitU32 nat1))
+                , wrTag (EVar "dnL") (EVar "dnTag")
+                , wrTag (EVar "dnR") (EVar "dnTag")
+                , wrPort (epPort (EVar "dnL") nat0) (rdPort (epPort dupC nat1))
+                , wrPort (epPort (EVar "dnL") nat1) epNone
+                , wrPort (epPort (EVar "dnL") nat2) epNone
+                , wrPort (epPort (EVar "dnL") nat3) (EVar "dnPay")
+                , wrPort (epPort (EVar "dnR") nat0) (rdPort (epPort dupC nat2))
+                , wrPort (epPort (EVar "dnR") nat1) epNone
+                , wrPort (epPort (EVar "dnR") nat2) epNone
+                , wrPort (epPort (EVar "dnR") nat3) (EVar "dnPay")
+                , wrFwd (epPort dupC nat1) (epPort (EVar "dnL") nat0)
+                , wrFwd (epPort dupC nat2) (epPort (EVar "dnR") nat0)
+                , wrTag nullC tagFree
+                , wrTag dupC tagFwd
+                ]
+
+        -- Helper: DUP cell `dupC` duplicating 1-ary OP1 cell `op1C`
+        emitDupUnary dupC op1C op1Tag =
+            let oL = EVar "duL"
+                oR = EVar "duR"
+                dRes = EVar "duD"
+             in seqAll
+                    [ SLetU32 "duPay" (rdPort (epPort op1C nat3))
+                    , SLetU32 "duDT" (rdTag dupC)
+                    , SAtomicAddLetU32 "dub" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat3)
+                    , SLetU32 "duL" (EVar "dub")
+                    , SLetU32 "duR" (EAdd (EVar "dub") (ELitU32 nat1))
+                    , SLetU32 "duD" (EAdd (EVar "dub") (ELitU32 nat2))
+                    , wrTag oL op1Tag
+                    , wrTag oR op1Tag
+                    , wrTag dRes (EVar "duDT")
+                    , wrPort (epPort oL nat0) (rdPort (epPort dupC nat1))
+                    , wrPort (epPort oL nat1) (epPort dRes nat1)
+                    , wrPort (epPort oL nat2) epNone
+                    , wrPort (epPort oL nat3) (EVar "duPay")
+                    , wrPort (epPort oR nat0) (rdPort (epPort dupC nat2))
+                    , wrPort (epPort oR nat1) (epPort dRes nat2)
+                    , wrPort (epPort oR nat2) epNone
+                    , wrPort (epPort oR nat3) (EVar "duPay")
+                    , wrPort (epPort dRes nat0) (rdPort (epPort op1C nat1))
+                    , wrPort (epPort dRes nat1) (epPort oL nat1)
+                    , wrPort (epPort dRes nat2) (epPort oR nat1)
+                    , wrPort (epPort dRes nat3) (ELitU32 nat0)
+                    , wrFwd (epPort dupC nat1) (epPort oL nat0)
+                    , wrFwd (epPort dupC nat2) (epPort oR nat0)
+                    , wrFwd (epPort op1C nat1) (epPort dRes nat0)
+                    , wrTag dupC tagFwd
+                    , wrTag op1C tagFwd
+                    ]
+
+        -- Helper: Unfold closed template REF `refC` connected to live cell `otherC`
+        emitRefSlot tpName refC otherC baseVar dstVar srcVar slot =
+            let tpVar = EVar tpName
+             in seqAll
+                    [ SLetU32 tpName (rdPort (epPort srcVar slot))
+                    , SIfElse
+                        (EEq tpVar epNone)
+                        (wrPort (epPort dstVar slot) epNone)
+                        ( SIfElse
+                            (EEq tpVar epExt)
+                            ( seqAll
+                                [ wrPort (epPort dstVar slot) (epPort otherC nat0)
+                                , wrFwd (epPort refC nat0) (epPort dstVar slot)
+                                ]
+                            )
+                            ( wrPort
+                                (epPort dstVar slot)
+                                (EBitOr (EShl (EAdd baseVar (EShr tpVar nat2)) nat2) (EBitAnd tpVar (ELitU32 nat3)))
+                            )
+                        )
+                    ]
+
+        emitRefUnfold refC otherC =
+            let rfBase = EVar "rfBase"
+                rfLen = EVar "rfLen"
+                rfAlloc = EVar "rfAlloc"
+                rfI = EVar "rfI"
+                rfSrc = EVar "rfSrc"
+                rfDst = EVar "rfDst"
+             in seqAll
+                    [ SLetU32 "rfPl" (rdPort (epPort refC nat3))
+                    , SLetU32 "rfBase" (EBitAnd (EVar "rfPl") (ELitU32Hex "0x000FFFFF"))
+                    , SLetU32 "rfLen" (EShr (EVar "rfPl") nat20)
+                    , SAtomicAddLetU32 "rfAlloc" AtomicOnU32 hCtrs (ELitU32 nat0) rfLen
+                    , SVarU32 "rfI" (ELitU32 nat0)
+                    , SWhile
+                        (ELt rfI rfLen)
+                        ( seqAll
+                            [ SLetU32 "rfSrc" (EAdd rfBase rfI)
+                            , SLetU32 "rfDst" (EAdd rfAlloc rfI)
+                            , wrTag rfDst (rdTag rfSrc)
+                            , wrPort (epPort rfDst nat3) (rdPort (epPort rfSrc nat3))
+                            , emitRefSlot "rfTp0" refC otherC rfAlloc rfDst rfSrc nat0
+                            , emitRefSlot "rfTp1" refC otherC rfAlloc rfDst rfSrc nat1
+                            , emitRefSlot "rfTp2" refC otherC rfAlloc rfDst rfSrc nat2
+                            , SAssignU32 "rfI" (EAdd rfI (ELitU32 nat1))
+                            ]
+                        )
+                    , wrTag refC tagFwd
+                    ]
+
+        -- Helper: NUM `numC` currying binary OP2 `op2C` into OP1
+        emitNumOp2 numC op2C =
+            let oc = EVar "no2C"
+             in seqAll
+                    [ SLetU32 "no2X" (rdPort (epPort numC nat3))
+                    , SLetU32 "no2Op" (rdPort (epPort op2C nat3))
+                    , SAtomicAddLetU32 "no2C" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat1)
+                    , wrTag oc (EAdd tagOp1Base (EVar "no2Op"))
+                    , wrPort (epPort oc nat0) (rdPort (epPort op2C nat1))
+                    , wrPort (epPort oc nat1) (rdPort (epPort op2C nat2))
+                    , wrPort (epPort oc nat2) epNone
+                    , wrPort (epPort oc nat3) (EVar "no2X")
+                    , wrFwd (epPort op2C nat1) (epPort oc nat0)
+                    , wrFwd (epPort op2C nat2) (epPort oc nat1)
+                    , wrTag numC tagFree
+                    , wrTag op2C tagFwd
+                    ]
+
+        -- Helper: NUM `numC` evaluating curried OP1 `op1C` into NUM
+        emitNumOp1 numC op1C op1Tag =
+            let vx = EVar "opX"
+                vy = EVar "opY"
+                op = EVar "opCode"
+                res = EVar "opRes"
+                oc = EVar "opCell"
+             in seqAll
+                    [ SLetU32 "opX" (rdPort (epPort op1C nat3))
+                    , SLetU32 "opY" (rdPort (epPort numC nat3))
+                    , SLetU32 "opCode" (ESub op1Tag tagOp1Base)
+                    , SVarU32 "opRes" (EAdd vx vy)
+                    , SIfElse
+                        (EEq op (ELitU32 nat0))
+                        SNop
+                        ( SIfElse
+                            (EEq op (ELitU32 nat1))
+                            (SAssignU32 "opRes" (ESub vx vy))
+                            ( SIfElse
+                                (EEq op (ELitU32 nat2))
+                                (SAssignU32 "opRes" (EMul vx vy))
+                                ( SIfElse
+                                    (EEq op (ELitU32 nat3))
+                                    (SAssignU32 "opRes" (EBitXor vx vy))
+                                    ( SIfElse
+                                        (EEq op (ELitU32 nat4))
+                                        (SAssignU32 "opRes" (EBitAnd vx vy))
+                                        ( SIfElse
+                                            (EEq op (ELitU32 nat5))
+                                            (SAssignU32 "opRes" (EBitOr vx vy))
+                                            ( SIfElse
+                                                (EEq op (ELitU32 nat6))
+                                                (SAssignU32 "opRes" (ESelectU32 (ELt vx vy) (ELitU32 nat1) (ELitU32 nat0)))
+                                                ( SIfElse
+                                                    (EEq op (ELitU32 nat7))
+                                                    (SAssignU32 "opRes" (ESelectU32 (EEq vx vy) (ELitU32 nat1) (ELitU32 nat0)))
+                                                    ( SIfElse
+                                                        (EEq op (ELitU32 nat8))
+                                                        (SAssignU32 "opRes" (EShrVar vx vy))
+                                                        ( SIfElse
+                                                            (EEq op (ELitU32 nat9))
+                                                            (SAssignU32 "opRes" (EShlVar vx vy))
+                                                            ( SIfElse
+                                                                (EEq op (ELitU32 nat10))
+                                                                (SAssignU32 "opRes" (ESelectU32 (ELt vx vy) vx vy))
+                                                                (SAssignU32 "opRes" (ESelectU32 (ELt vx vy) vy vx))
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    , SAtomicAddLetU32 "opCell" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat1)
+                    , wrTag oc tagNum
+                    , wrPort (epPort oc nat0) (rdPort (epPort op1C nat1))
+                    , wrPort (epPort oc nat1) epNone
+                    , wrPort (epPort oc nat2) epNone
+                    , wrPort (epPort oc nat3) res
+                    , wrFwd (epPort op1C nat1) (epPort oc nat0)
+                    , wrTag numC tagFree
+                    , wrTag op1C tagFwd
+                    ]
+
+        -- Helper: NUM `numC` driving SWI `swiC` (0 -> select z, k+1 -> apply nz to k)
+        emitNumSwi numC swiC =
+            let vk = EVar "swK"
+                br = EVar "swBr"
+                out = EVar "swOut"
+                sel = EVar "swSel"
+                er = EVar "swEr"
+                app = EVar "swApp"
+                pr = EVar "swPr"
+             in seqAll
+                    [ SLetU32 "swK" (rdPort (epPort numC nat3))
+                    , SLetU32 "swBr" (rdPort (epPort swiC nat1))
+                    , SLetU32 "swOut" (rdPort (epPort swiC nat2))
+                    , SIfElse
+                        (EEq vk (ELitU32 nat0))
+                        ( seqAll
+                            [ SAtomicAddLetU32 "swb" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat2)
+                            , SLetU32 "swSel" (EVar "swb")
+                            , SLetU32 "swEr" (EAdd (EVar "swb") (ELitU32 nat1))
+                            , wrTag sel tagCon
+                            , wrTag er tagEra
+                            , wrPort (epPort sel nat0) br
+                            , wrPort (epPort sel nat1) out
+                            , wrPort (epPort sel nat2) (epPort er nat0)
+                            , wrPort (epPort sel nat3) (ELitU32 nat0)
+                            , wrPort (epPort er nat0) (epPort sel nat2)
+                            , wrPort (epPort er nat1) epNone
+                            , wrPort (epPort er nat2) epNone
+                            , wrPort (epPort er nat3) (ELitU32 nat0)
+                            , wrFwd (epPort swiC nat1) (epPort sel nat0)
+                            , wrFwd (epPort swiC nat2) (epPort sel nat1)
+                            , wrTag numC tagFree
+                            , wrTag swiC tagFwd
+                            ]
+                        )
+                        ( seqAll
+                            [ SAtomicAddLetU32 "swb" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat4)
+                            , SLetU32 "swSel" (EVar "swb")
+                            , SLetU32 "swEr" (EAdd (EVar "swb") (ELitU32 nat1))
+                            , SLetU32 "swApp" (EAdd (EVar "swb") (ELitU32 nat2))
+                            , SLetU32 "swPr" (EAdd (EVar "swb") (ELitU32 nat3))
+                            , wrTag sel tagCon
+                            , wrTag er tagEra
+                            , wrTag app tagCon
+                            , wrTag pr tagNum
+                            , wrPort (epPort sel nat0) br
+                            , wrPort (epPort sel nat1) (epPort er nat0)
+                            , wrPort (epPort sel nat2) (epPort app nat0)
+                            , wrPort (epPort sel nat3) (ELitU32 nat0)
+                            , wrPort (epPort er nat0) (epPort sel nat1)
+                            , wrPort (epPort er nat1) epNone
+                            , wrPort (epPort er nat2) epNone
+                            , wrPort (epPort er nat3) (ELitU32 nat0)
+                            , wrPort (epPort app nat0) (epPort sel nat2)
+                            , wrPort (epPort app nat1) (epPort pr nat0)
+                            , wrPort (epPort app nat2) out
+                            , wrPort (epPort app nat3) (ELitU32 nat0)
+                            , wrPort (epPort pr nat0) (epPort app nat1)
+                            , wrPort (epPort pr nat1) epNone
+                            , wrPort (epPort pr nat2) epNone
+                            , wrPort (epPort pr nat3) (ESub vk (ELitU32 nat1))
+                            , wrFwd (epPort swiC nat1) (epPort sel nat0)
+                            , wrFwd (epPort swiC nat2) (epPort app nat2)
+                            , wrTag numC tagFree
+                            , wrTag swiC tagFwd
+                            ]
+                        )
+                    ]
+
+        -- Helper: NUM `numC` interacting with non-ERA, non-REF cell `otherC`
+        emitNumInteract numC otherC otherTag =
+            SIfElse
+                (EGe otherTag tagDupBase)
+                (emitDupNullary otherC numC)
+                ( SIfElse
+                    (EEq otherTag tagOp2)
+                    (emitNumOp2 numC otherC)
+                    ( SIfElse
+                        (isOp1Tag otherTag)
+                        (emitNumOp1 numC otherC otherTag)
+                        ( SIfElse
+                            (EEq otherTag tagSwi)
+                            (emitNumSwi numC otherC)
+                            (seqAll [wrTag numC tagFree, wrTag otherC tagFree])
+                        )
+                    )
+                )
 
         -- Helper: Commutation square between binary cells `(u, tU)` and `(v, tV)`
         emitCommute =
@@ -679,8 +1007,12 @@ inetRewriteKernel =
                 uR = EVar "uR"
                 vL = EVar "vL"
                 vR = EVar "vR"
+                pU = EVar "pU"
+                pV = EVar "pV"
              in seqAll
-                    [ SAtomicAddLetU32 "cb" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat4)
+                    [ SLetU32 "pU" (rdPort (epPort vU nat3))
+                    , SLetU32 "pV" (rdPort (epPort vV nat3))
+                    , SAtomicAddLetU32 "cb" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat4)
                     , SLetU32 "uL" (EVar "cb")
                     , SLetU32 "uR" (EAdd (EVar "cb") (ELitU32 nat1))
                     , SLetU32 "vL" (EAdd (EVar "cb") (ELitU32 nat2))
@@ -689,8 +1021,11 @@ inetRewriteKernel =
                     , wrTag uR vTV
                     , wrTag vL vTU
                     , wrTag vR vTU
-                    , -- Wire internal commutation square (matching planCommute in INet.Syntax.Dependent)
-                      wrPort (epPort uL nat1) (epPort vL nat1)
+                    , wrPort (epPort uL nat3) pV
+                    , wrPort (epPort uR nat3) pV
+                    , wrPort (epPort vL nat3) pU
+                    , wrPort (epPort vR nat3) pU
+                    , wrPort (epPort uL nat1) (epPort vL nat1)
                     , wrPort (epPort vL nat1) (epPort uL nat1)
                     , wrPort (epPort uL nat2) (epPort vR nat1)
                     , wrPort (epPort vR nat1) (epPort uL nat2)
@@ -698,13 +1033,11 @@ inetRewriteKernel =
                     , wrPort (epPort vL nat2) (epPort uR nat1)
                     , wrPort (epPort uR nat2) (epPort vR nat2)
                     , wrPort (epPort vR nat2) (epPort uR nat2)
-                    , -- Wire fresh principal ports to old aux partners
-                      wrPort (epPort uL nat0) vU1
+                    , wrPort (epPort uL nat0) vU1
                     , wrPort (epPort uR nat0) vU2
                     , wrPort (epPort vL nat0) vV1
                     , wrPort (epPort vR nat0) vV2
-                    , -- Record forwarding tombstones for external partners
-                      wrFwd (epPort vU nat1) (epPort uL nat0)
+                    , wrFwd (epPort vU nat1) (epPort uL nat0)
                     , wrFwd (epPort vU nat2) (epPort uR nat0)
                     , wrFwd (epPort vV nat1) (epPort vL nat0)
                     , wrFwd (epPort vV nat2) (epPort vR nat0)
@@ -758,17 +1091,53 @@ inetRewriteKernel =
                             , SIfElse
                                 (EEq vTU vTV)
                                 ( SIfElse
-                                    (EEq vTU tagEra)
+                                    (EOr (EEq vTU tagEra) (EEq vTU tagNum))
                                     (seqAll [wrTag vU tagFree, wrTag vV tagFree])
-                                    emitAnnihilate
+                                    ( SIfElse
+                                        (EEq vTU tagRef)
+                                        (emitRefUnfold vU vV)
+                                        emitAnnihilate
+                                    )
                                 )
                                 ( SIfElse
                                     (EEq vTU tagEra)
-                                    (emitEraBin vU vV)
+                                    (emitEraAny vU vV vTV)
                                     ( SIfElse
                                         (EEq vTV tagEra)
-                                        (emitEraBin vV vU)
-                                        emitCommute
+                                        (emitEraAny vV vU vTU)
+                                        ( SIfElse
+                                            (EEq vTU tagRef)
+                                            ( SIfElse
+                                                (EGe vTV tagDupBase)
+                                                (emitDupNullary vV vU)
+                                                (emitRefUnfold vU vV)
+                                            )
+                                            ( SIfElse
+                                                (EEq vTV tagRef)
+                                                ( SIfElse
+                                                    (EGe vTU tagDupBase)
+                                                    (emitDupNullary vU vV)
+                                                    (emitRefUnfold vV vU)
+                                                )
+                                                ( SIfElse
+                                                    (EEq vTU tagNum)
+                                                    (emitNumInteract vU vV vTV)
+                                                    ( SIfElse
+                                                        (EEq vTV tagNum)
+                                                        (emitNumInteract vV vU vTU)
+                                                        ( SIfElse
+                                                            (EAnd (isOp1Tag vTU) (EGe vTV tagDupBase))
+                                                            (emitDupUnary vV vU vTU)
+                                                            ( SIfElse
+                                                                (EAnd (isOp1Tag vTV) (EGe vTU tagDupBase))
+                                                                (emitDupUnary vU vV vTV)
+                                                                emitCommute
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
                                     )
                                 )
                             ]
@@ -776,8 +1145,8 @@ inetRewriteKernel =
                     ]
             }
 
-{- | Phase 2 of the lock-free Lafont superstep: chases @FWD@ tombstones on all
-live cells and discovers canonical principal-principal pairs for the next round.
+{- | Phase 2 of the lock-free Interaction Calculus superstep: chases @FWD@ tombstones
+on live cells above @counters[4]@ (@bookEnd@) and discovers canonical active pairs.
 -}
 inetLinkDiscoverKernel :: KernelSpec N64 N5 INetLinkCtx
 inetLinkDiscoverKernel =
@@ -792,8 +1161,10 @@ inetLinkDiscoverKernel =
         wrPort p v = SWriteBuf WriteToRW hPorts p v
         rdFwd p = EReadBuf ReadFromRO hFwd p
 
+        vCid = EVar "cid"
+
         resolveSlot vName slot =
-            let pExpr = epPort EGidX slot
+            let pExpr = epPort vCid slot
              in seqAll
                     [ SVarU32 vName (rdPort pExpr)
                     , SWhile
@@ -822,20 +1193,35 @@ inetLinkDiscoverKernel =
             , kernelBody =
                 seqAll
                     [ SLetU32 "cellLim" (EAtomicLoadU32 AtomicOnU32 hCtrs (ELitU32 nat0))
+                    , SLetU32 "bookEnd" (EAtomicLoadU32 AtomicOnU32 hCtrs (ELitU32 nat4))
+                    , SLetU32 "cid" (EAdd (EVar "bookEnd") EGidX)
                     , SIf
-                        (ELt EGidX (EVar "cellLim"))
+                        (ELt vCid (EVar "cellLim"))
                         ( seqAll
-                            [ SLetU32 "t" (rdTag EGidX)
+                            [ SLetU32 "t" (rdTag vCid)
                             , SIf
                                 (EAnd (EGe (EVar "t") tagRoot) (ENe (EVar "t") tagFwd))
                                 ( seqAll
                                     [ resolveSlot "ep0" nat0
-                                    , resolveSlot "ep1" nat1
-                                    , resolveSlot "ep2" nat2
+                                    , SIf
+                                        ( EAnd
+                                            (ENe (EVar "t") tagRoot)
+                                            ( EAnd
+                                                (ENe (EVar "t") tagEra)
+                                                (EAnd (ENe (EVar "t") tagNum) (ENe (EVar "t") tagRef))
+                                            )
+                                        )
+                                        ( seqAll
+                                            [ resolveSlot "ep1" nat1
+                                            , SIf
+                                                (EOr (ELt (EVar "t") tagOp1Base) (EGe (EVar "t") tagDupBase))
+                                                (resolveSlot "ep2" nat2)
+                                            ]
+                                        )
                                     , SIf
                                         (EGe (EVar "t") tagEra)
                                         ( seqAll
-                                            [ SLetU32 "p" (rdPort (epPort EGidX nat0))
+                                            [ SLetU32 "p" (rdPort (epPort vCid nat0))
                                             , SIf
                                                 ( EAnd
                                                     (ENe (EVar "p") epNone)
@@ -846,12 +1232,12 @@ inetLinkDiscoverKernel =
                                                     , SLetU32 "pt" (rdTag (EVar "partner"))
                                                     , SIf
                                                         ( EAnd
-                                                            (ELt EGidX (EVar "partner"))
+                                                            (ELt vCid (EVar "partner"))
                                                             (EAnd (EGe (EVar "pt") tagEra) (ENe (EVar "pt") tagFwd))
                                                         )
                                                         ( seqAll
                                                             [ SAtomicAddLetU32 "slot" AtomicOnU32 hCtrs (ELitU32 nat1) (ELitU32 nat1)
-                                                            , SWriteBuf WriteToRW hNextAct (EShl (EVar "slot") nat1) EGidX
+                                                            , SWriteBuf WriteToRW hNextAct (EShl (EVar "slot") nat1) vCid
                                                             , SWriteBuf WriteToRW hNextAct (EBitOr (EShl (EVar "slot") nat1) (ELitU32 nat1)) (EVar "partner")
                                                             ]
                                                         )
@@ -864,4 +1250,76 @@ inetLinkDiscoverKernel =
                             ]
                         )
                     ]
+            }
+
+-- Gather-roots context:
+--   buf_0: tags      (ReadOnly,  u32)
+--   buf_1: ports     (ReadOnly,  u32, stride 4 per cell)
+--   buf_2: rootCells (ReadOnly,  u32)
+--   buf_3: outTags   (ReadWrite, u32)
+--   buf_4: outVals   (ReadWrite, u32)
+type INetGatherCtx =
+    VCons
+        (MkBinding ReadOnly TyU32)
+        ( VCons
+            (MkBinding ReadOnly TyU32)
+            ( VCons
+                (MkBinding ReadOnly TyU32)
+                ( VCons
+                    (MkBinding ReadWrite TyU32)
+                    (VCons (MkBinding ReadWrite TyU32) VNil)
+                )
+            )
+        )
+
+{- | Compact GPU root-readback kernel: gathers @(tag, payload)@ for each boundary
+root cell into dense output arrays so D2H transfer scales with @numRoots@ rather
+than total allocated arena cells.
+-}
+inetGatherRootsKernel :: KernelSpec N64 N5 INetGatherCtx
+inetGatherRootsKernel =
+    let hTags = BHere
+        hPorts = BThere BHere
+        hRoots = BThere (BThere BHere)
+        hOutTags = BThere (BThere (BThere BHere))
+        hOutVals = BThere (BThere (BThere (BThere BHere)))
+     in MkKernel
+            { kernelEntry = "inet_gather_roots"
+            , kernelWorkgroup = wg64
+            , kernelWorkgroupNZ = IsNonZero
+            , kernelBindings =
+                VCons
+                    (MkBinding ReadOnly TyU32)
+                    ( VCons
+                        (MkBinding ReadOnly TyU32)
+                        ( VCons
+                            (MkBinding ReadOnly TyU32)
+                            ( VCons
+                                (MkBinding ReadWrite TyU32)
+                                (VCons (MkBinding ReadWrite TyU32) VNil)
+                            )
+                        )
+                    )
+            , kernelShared = NoShared
+            , kernelBody =
+                SGuardLen
+                    hRoots
+                    ( seqAll
+                        [ SLetU32 "rc" (EReadBuf ReadFromRO hRoots EGidX)
+                        , SLetU32 "ep0" (EReadBuf ReadFromRO hPorts (epPort (EVar "rc") nat0))
+                        , SIfElse
+                            (EEq (EVar "ep0") epNone)
+                            ( seqAll
+                                [ SWriteBuf WriteToRW hOutTags EGidX tagFree
+                                , SWriteBuf WriteToRW hOutVals EGidX (ELitU32 nat0)
+                                ]
+                            )
+                            ( seqAll
+                                [ SLetU32 "res" (EShr (EVar "ep0") nat2)
+                                , SWriteBuf WriteToRW hOutTags EGidX (EReadBuf ReadFromRO hTags (EVar "res"))
+                                , SWriteBuf WriteToRW hOutVals EGidX (EReadBuf ReadFromRO hPorts (epPort (EVar "res") nat3))
+                                ]
+                            )
+                        ]
+                    )
             }
