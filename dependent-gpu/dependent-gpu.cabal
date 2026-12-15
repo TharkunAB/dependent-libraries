@@ -30,6 +30,7 @@ extra-source-files:
   cbits/avx512_shim.c
   cbits/cuda_shim.c
   cbits/wgpu_shim.c
+  examples/SynthDemo.hs
   examples/verifiedDepth4.comb
   examples/verifiedDepth4.json
   examples/verifiedDepth4_superopt.comb
@@ -72,6 +73,8 @@ library
     Data.GPU.Emit.AVX512
     Data.GPU.Emit.CUDA
     Data.GPU.Emit.WGSL
+    Data.GPU.GoI
+    Data.GPU.GoI.Core
     Data.GPU.INet.Bridge
     Data.GPU.INet.CombLoader
     Data.GPU.INet.Compile
@@ -124,6 +127,21 @@ benchmark dependent-gpu-bench
   type: exitcode-stdio-1.0
   main-is: Main.hs
   hs-source-dirs: bench
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -threaded
+    -rtsopts
+
+  build-depends:
+    base >=4.23 && <5,
+    dependent-base >=0.1 && <0.2,
+    dependent-gpu,
+
+benchmark dependent-gpu-synth
+  type: exitcode-stdio-1.0
+  main-is: SynthDemo.hs
+  hs-source-dirs: examples
   default-language: GHC2024
   ghc-options:
     -Wall

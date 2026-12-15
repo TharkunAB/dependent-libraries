@@ -1242,26 +1242,35 @@ patchPortTrie table fixups tr0 = foldl applyOne tr0 fixups
 buildScalarPool :: [[Word32]] -> [(Int, [Word32])] -> ([Word32], [(Int, Word32)])
 buildScalarPool sc2Codes sc1Fixups =
     let dirLen = length sc2Codes
-        intern (pc, slices, mapTab) code =
-            case lookup code mapTab of
-                Just desc -> (desc, (pc, slices, mapTab))
-                Nothing ->
-                    let len = length code
-                        desc = packRefPayload (fromIntegral pc) (fromIntegral len)
-                     in (desc, (pc + len, slices ++ [code], (code, desc) : mapTab))
+        -- O(1) hash-bucketed interning in an ITrie (avoids O(N^2) linear scan and list snoc on 65K+ distinct programs).
+        hashCode :: [Word32] -> Int
+        hashCode = go 2166136261
+          where
+            go !h [] = fromIntegral (h .&. 0xFFFFF)
+            go !h (w : ws) = go ((h `xor` w) * 16777619) ws
+        intern (!pc, revSlices, bucketTrie) code =
+            let hk = hashCode code
+                bucket = itLookup iTrieDepth hk [] bucketTrie
+             in case lookup code bucket of
+                    Just desc -> (desc, (pc, revSlices, bucketTrie))
+                    Nothing ->
+                        let !len = length code
+                            !desc = packRefPayload (fromIntegral pc) (fromIntegral len)
+                            bucket' = (code, desc) : bucket
+                         in (desc, (pc + len, code : revSlices, itInsert iTrieDepth hk bucket' bucketTrie))
         internAll [] st = ([], st)
         internAll (c : cs) st0 =
             let (d, st1) = intern st0 c
                 (ds, st2) = internAll cs st1
              in (d : ds, st2)
-        (sc2Descs, stAfter2) = internAll sc2Codes (dirLen, [], [])
+        (sc2Descs, stAfter2) = internAll sc2Codes (dirLen, [], ITEmpty)
         internFixups [] st = ([], st)
         internFixups ((cid, code) : rest) st0 =
             let (d, st1) = intern st0 code
                 (ds, st2) = internFixups rest st1
              in ((cid, d) : ds, st2)
-        (sc1Patched, (_, finalSlices, _)) = internFixups sc1Fixups stAfter2
-     in (sc2Descs ++ concat finalSlices, sc1Patched)
+        (sc1Patched, (_, revFinalSlices, _)) = internFixups sc1Fixups stAfter2
+     in (sc2Descs ++ concat (reverse revFinalSlices), sc1Patched)
 
 patchSc1Trie :: [(Int, Word32)] -> ITrie Word32 -> ITrie Word32
 patchSc1Trie fixups tr0 =

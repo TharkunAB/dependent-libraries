@@ -51,6 +51,51 @@ import Data.GPU.DeltaVM.Comb (
 import Data.GPU.Emit.AVX512 (emitAVX512, emitDeltaVMAVX512)
 import Data.GPU.Emit.CUDA (emitCUDA, emitDeltaVMWarpCUDA)
 import Data.GPU.Emit.WGSL (emitWGSL)
+import Data.GPU.GoI (
+    GoIBackend (..),
+    GoIConfig (..),
+    GoIEngine (..),
+    GoIExpr,
+    GoIMode (..),
+    GoITree (..),
+    defaultGoIConfig,
+    deserializeFProg,
+    gAdd,
+    gAddI,
+    gAddNat,
+    gAndB,
+    gApp,
+    gBool,
+    gIf0,
+    gInt,
+    gIterExp2,
+    gLam,
+    gLetPair,
+    gListFold,
+    gLt,
+    gMul,
+    gMulI,
+    gMulNat,
+    gNat,
+    gNot,
+    gPair,
+    gRec,
+    gSub,
+    gTreeFold,
+    gWord32,
+    letShare,
+    reifyGoIFun,
+    runFProgWith,
+    runGoISession,
+    runGoISessionBatch,
+    runGoISessionPrograms,
+    runSerializedFProgBatchWith,
+    runViaGoIBatchWith,
+    runViaGoIProgramsWith,
+    runViaGoIWith,
+    serializeFProg,
+    withGoISession,
+ )
 import Data.GPU.INet.Bridge (
     BCITerm (..),
     CPUResult (..),
@@ -666,7 +711,7 @@ testPureCore = do
         Left err -> putStrLn ("  FAIL: tagSuccOne GoI: " ++ err) >> exitFailure
 
     case parseCombJson sampleTopAppendHeadJson >>= combModuleToGoIGraph 2 of
-        Right gApp -> checkDvmPure ".ohs DepLinkTop.topAppendHead (310 ports, 333 ticks)" gApp 24 333 goiProbeScottBool VMExit 0 [TagConR, TagConL]
+        Right gAppH -> checkDvmPure ".ohs DepLinkTop.topAppendHead (310 ports, 333 ticks)" gAppH 24 333 goiProbeScottBool VMExit 0 [TagConR, TagConL]
         Left err -> putStrLn ("  FAIL: topAppendHead GoI: " ++ err) >> exitFailure
 
 loadExampleFile :: String -> IO String
@@ -1225,9 +1270,129 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
         checkGpuOhsBool "DepLinkTop.topAppendHead" (parseCombJson sampleTopAppendHeadJson) 2 24 333 True
         checkGpuOhsBool "DepLinkTop.topEval" (parseCombV84 sampleTopEvalComb) 3 48 4200 False
 
+    -- Live HOAS Data.GPU.GoI parity across INet (Primops & Pure) + DeltaVM on this backend:
+    let goiB = case backend of
+            BackendCUDA -> CUDA
+            BackendAVX512 -> AVX512
+            BackendWGSL -> WebGPU
+    testGoIHOAS ("Live " ++ show goiB) goiB
+
+testGoIHOAS :: String -> GoIBackend -> IO ()
+testGoIHOAS label bk = do
+    let cfgINet = defaultGoIConfig{goiBackend = bk, goiEngine = INet, goiMode = Primops, goiSuperopt = True}
+        cfgPure = defaultGoIConfig{goiBackend = bk, goiEngine = INet, goiMode = Pure, goiSuperopt = True}
+        cfgDvm = defaultGoIConfig{goiBackend = bk, goiEngine = DeltaVM, goiMode = Pure, goiSuperopt = True, goiDeltaCap = 24, goiDeltaTicks = 512}
+        polyFn :: GoIExpr Word32 -> GoIExpr Word32
+        polyFn x = letShare (gAdd (gMul x (gWord32 3)) (gWord32 5)) (\y -> gAdd (gMul y y) x)
+        polyHs :: Word32 -> Word32
+        polyHs x = let y = x * 3 + 5 in y * y + x
+        intFn :: GoIExpr Int -> GoIExpr Int
+        intFn x = gAddI (gMulI x (gInt (-3))) (gInt 10)
+        rot5GoI ::
+            GoIExpr
+                ( (Word32, (Word32, (Word32, (Word32, Word32)))) ->
+                  (Word32, (Word32, (Word32, (Word32, Word32))))
+                )
+        rot5GoI =
+            gLam $ \t ->
+                gLetPair t $ \a r1 ->
+                    gLetPair r1 $ \b r2 ->
+                        gLetPair r2 $ \c r3 ->
+                            gLetPair r3 $ \d e ->
+                                gPair b (gPair c (gPair d (gPair e a)))
+        churchExp16 :: GoIExpr Word32 -> GoIExpr Word32
+        churchExp16 s =
+            let tup = gPair s (gPair (gAdd s (gWord32 1)) (gPair (gAdd s (gWord32 2)) (gPair (gAdd s (gWord32 3)) (gAdd s (gWord32 4)))))
+             in gLetPair (gApp (gIterExp2 (natFromInt 16) rot5GoI) tup) (\x0 _ -> x0)
+        fibGoI :: GoIExpr Word32 -> GoIExpr Word32
+        fibGoI =
+            gApp
+                ( gRec
+                    ( \rec n ->
+                        gIf0
+                            (gLt n (gWord32 2))
+                            n
+                            (gAdd (gApp rec (gSub n (gWord32 1))) (gApp rec (gSub n (gWord32 2))))
+                    )
+                )
+        listSumGoI :: GoIExpr [Word32] -> GoIExpr Word32
+        listSumGoI = gListFold (gLam (\a -> gLam (\b -> gAdd a b))) (gWord32 0)
+        treeSumGoI :: GoIExpr (GoITree Word32) -> GoIExpr Word32
+        treeSumGoI = gTreeFold (gLam (\x -> gMul x (gWord32 2))) (gLam (\l -> gLam (\r -> gAdd l r)))
+        natAdd3GoI :: GoIExpr Nat -> GoIExpr Nat
+        natAdd3GoI n = gAddNat n (gNat (natFromInt 3))
+        natMul2GoI :: GoIExpr Nat -> GoIExpr Nat
+        natMul2GoI n = gMulNat (gNat (natFromInt 2)) n
+        boolFlipAnd :: GoIExpr Bool -> GoIExpr Bool
+        boolFlipAnd b = gAndB (gNot b) (gBool True)
+
+    -- 1. Primops INet session: Word32 batch, Int signed, optimal DUP sharing, recursion, list/tree fold, pair output
+    withGoISession cfgINet $ \sess -> do
+        ysW <- runGoISessionBatch sess polyFn [0, 1, 7, 42, 1000]
+        assertTrue (label ++ " GoI HOAS Word32 batch + superopt matches Haskell") (ysW == map polyHs [0, 1, 7, 42, 1000])
+        ysI <- runGoISessionBatch sess intFn [-5, 0, 4, 10]
+        assertTrue (label ++ " GoI HOAS signed Int batch matches Haskell") (ysI == [25, 10, -2, -20])
+        chRes <- runGoISessionBatch sess churchExp16 [100, 200, 300]
+        -- 2^16 mod 5 == 1, so each tuple shifts left by 1 -> s + 1
+        assertTrue (label ++ " GoI HOAS optimal DUP gIterExp2(16, rot5) == s + 1") (chRes == [101, 201, 301])
+        fibRes <- runGoISessionBatch sess fibGoI [0, 1, 5, 7, 10]
+        assertTrue (label ++ " GoI HOAS recursive gRec fib == [0,1,5,13,55]") (fibRes == [0, 1, 5, 13, 55])
+        lsRes <- runGoISession sess listSumGoI [10, 20, 30, 40]
+        assertTrue (label ++ " GoI HOAS Scott list gListFold sum == 100") (lsRes == 100)
+        let sampleTree = GNode (GNode (GLeaf 3) (GLeaf 5)) (GLeaf 7)
+        trRes <- runGoISession sess treeSumGoI sampleTree
+        assertTrue (label ++ " GoI HOAS Scott tree gTreeFold == 30") (trRes == 30)
+        pairRes <- runGoISession sess (\x -> gPair (gAdd x (gWord32 1)) (gBool True)) (41 :: Word32)
+        assertTrue (label ++ " GoI HOAS structured Pair (Word32, Bool) == (42, True)") (pairRes == (42, True))
+        bPrim <- runGoISessionBatch sess boolFlipAnd [True, False]
+        assertTrue (label ++ " GoI HOAS Primops Bool batch == [False, True]") (bPrim == [False, True])
+        nPrim <- runGoISessionBatch sess natAdd3GoI [natFromInt 0, natFromInt 2, natFromInt 4]
+        assertTrue
+            (label ++ " GoI HOAS Primops Nat gAddNat batch == [3, 5, 7]")
+            (nPrim == [natFromInt 3, natFromInt 5, natFromInt 7])
+        hetS <- runGoISessionPrograms sess [gAdd (gWord32 10) (gWord32 5), fibGoI (gWord32 6)]
+        assertTrue (label ++ " GoI HOAS runGoISessionPrograms == [15, 8]") (hetS == [15, 8])
+
+    -- 2. Pure INet (0 hardware ALU cells!): Bool, Nat, List roundtrip, Tree roundtrip
+    bPure <- runViaGoIBatchWith cfgPure boolFlipAnd [True, False]
+    assertTrue (label ++ " GoI HOAS Pure INet Bool (0 ALU cells) == [False, True]") (bPure == [False, True])
+    nPure <- runViaGoIBatchWith cfgPure natMul2GoI [natFromInt 0, natFromInt 2, natFromInt 3]
+    assertTrue
+        (label ++ " GoI HOAS Pure INet Nat gMulNat (0 ALU cells) == [0, 4, 6]")
+        (nPure == [natFromInt 0, natFromInt 4, natFromInt 6])
+    trPure <- runViaGoIWith cfgPure (\t -> t) (GNode (GLeaf True) (GLeaf False))
+    assertTrue (label ++ " GoI HOAS Pure INet GoITree Bool roundtrip") (trPure == GNode (GLeaf True) (GLeaf False))
+
+    -- 3. Certified DeltaLoopedTP GoI-VM: Bool and Nat
+    bDvm <- runViaGoIBatchWith cfgDvm boolFlipAnd [True, False]
+    assertTrue (label ++ " GoI HOAS DeltaVM Bool == [False, True]") (bDvm == [False, True])
+    nDvm <- runViaGoIWith cfgDvm natAdd3GoI (natFromInt 2)
+    assertTrue (label ++ " GoI HOAS DeltaVM Nat (2 + 3 == 5)") (nDvm == natFromInt 5)
+
+    -- 4. Compact FProg serialization roundtrip (plugin bridge)
+    let fpOrig = reifyGoIFun polyFn
+        ser = serializeFProg fpOrig
+    assertTrue (label ++ " serializeFProg/deserializeFProg exact roundtrip") (deserializeFProg ser == Right fpOrig)
+    serRes <- runSerializedFProgBatchWith cfgINet ser [3, 9, 15 :: Word32]
+    assertTrue (label ++ " runSerializedFProgBatchWith matches Haskell") (serRes == map polyHs [3, 9, 15])
+    oneRes <- runFProgWith cfgINet fpOrig (11 :: Word32)
+    assertTrue (label ++ " runFProgWith matches Haskell") (oneRes == polyHs 11)
+
+    -- 5. Heterogeneous distinct-program batch (synthesis pattern)
+    let hetProgs :: [GoIExpr Word32]
+        hetProgs =
+            [ gAdd (gMul (gWord32 3) (gWord32 7)) (gWord32 1)
+            , gSub (gWord32 100) (gWord32 58)
+            , letShare (gWord32 9) (\t -> gMul t t)
+            , fibGoI (gWord32 8)
+            ]
+    hetRes <- runViaGoIProgramsWith cfgINet hetProgs
+    assertTrue (label ++ " runViaGoIProgramsWith heterogeneous batch == [22, 42, 81, 21]") (hetRes == [22, 42, 81, 21])
+
 main :: IO ()
 main = do
     testPureCore
+    testGoIHOAS "Pure CPU" CPU
     mSel <- lookupEnv "DEPENDENT_GPU_BACKEND"
     let backendsToRun = case mSel of
             Just "wgsl" -> filter (== BackendWGSL) supportedBackends
