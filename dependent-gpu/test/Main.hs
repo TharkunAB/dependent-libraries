@@ -28,6 +28,13 @@ import Data.GPU.INet.Bridge (
     tagFwd,
     tagNum,
  )
+import Data.GPU.INet.CombLoader (
+    combModuleToFProg,
+    observeScottBool,
+    observeScottNat,
+    parseCombJson,
+    parseCombV84,
+ )
 import Data.GPU.INet.Compile (
     CombExpr (..),
     CombOp (..),
@@ -35,6 +42,7 @@ import Data.GPU.INet.Compile (
     FOp (..),
     FProg (..),
     FVal (..),
+    compileBatchPrograms,
     compileProgram,
     evalFProg,
     lowerComb,
@@ -79,6 +87,7 @@ import Data.Nat.Dependent.Properties (plusAssoc)
 import Data.Word (Word32)
 import System.Environment (lookupEnv)
 import System.Exit (exitFailure)
+import System.IO.Error (tryIOError)
 import Text.Printf (printf)
 
 type Len64K = Succ Zero
@@ -244,6 +253,114 @@ testPureCore = do
                     (CNum 11)
                 )
             )
+
+    -- Verify CombLoader (both Combinate JSON and MicroHs .comb v8.4) on real verified closures.
+    let checkLoaded label eMod obs expV = case eMod of
+            Left err -> do
+                putStrLn ("  FAIL: parse " ++ label ++ ": " ++ err)
+                exitFailure
+            Right m -> do
+                let prog = obs (combModuleToFProg m)
+                    net = compileProgram prog
+                    r = reduceINetCPU (natFromInt 1024) net
+                    got = readoutAllRoots roFuel (cpuTags r) (cpuPorts r) (fiRootCells net)
+                assertTrue
+                    ( printf
+                        "CombLoader %s == %u (steps=%d, inter=%d)"
+                        label
+                        expV
+                        (natToInt (cpuSupersteps r))
+                        (natToInt (cpuInteractions r))
+                    )
+                    (got == [RTNum expV])
+
+    checkLoaded "JSON DepPlus.tagSuccOne (Scott Bool=False)" (parseCombJson sampleTagSuccOneJson) observeScottBool 0
+    checkLoaded ".comb v8.4 DepPlus.tagSuccOne (Scott Bool=False)" (parseCombV84 sampleTagSuccOneComb) observeScottBool 0
+    checkLoaded "JSON DepLinkTop.twoViaId (Scott Nat=2)" (parseCombJson sampleTwoViaIdJson) observeScottNat 2
+    checkLoaded "JSON DepLinkTop.topAppendHead (Scott Bool=True)" (parseCombJson sampleTopAppendHeadJson) observeScottBool 1
+    checkLoaded "JSON DepLinkTop.topEval (Scott Bool=False)" (parseCombJson sampleTopEvalJson) observeScottBool 0
+    checkLoaded ".comb v8.4 DepLinkTop.topEval (Scott Bool=False)" (parseCombV84 sampleTopEvalComb) observeScottBool 0
+
+    -- Real proof-carrying Dependent Haskell tree-and-vector pipeline (VerifiedTreeVec.hs):
+    -- exported, kernel-checked with 0 assumed / 0 skipped, and lowered without manual edits.
+    v4Json <- loadExampleFile "verifiedDepth4.json"
+    v4Comb <- loadExampleFile "verifiedDepth4.comb"
+    v6Json <- loadExampleFile "verifiedTreeCount6.json"
+    v6Comb <- loadExampleFile "verifiedTreeCount6.comb"
+    v8Json <- loadExampleFile "verifiedTreeCount8.json"
+    v8Comb <- loadExampleFile "verifiedTreeCount8.comb"
+    let checkLoadedEval label eMod obs expV = case eMod of
+            Left err -> do
+                putStrLn ("  FAIL: parse " ++ label ++ ": " ++ err)
+                exitFailure
+            Right m -> do
+                let prog = obs (combModuleToFProg m)
+                    net = compileProgram prog
+                    ok = case evalFProg prog of
+                        VNum v -> v == expV && length (fiTags net) > 0
+                        _ -> False
+                assertTrue (printf "CombLoader evalFProg+compile %s == %u (initCells=%d)" label expV (length (fiTags net))) ok
+    checkLoadedEval "JSON VerifiedTreeVec.verifiedDepth4 (16 leaves + revVec proof)" (parseCombJson v4Json) observeScottNat 4
+    checkLoadedEval ".comb v8.4 VerifiedTreeVec.verifiedDepth4 (16 leaves + revVec proof)" (parseCombV84 v4Comb) observeScottNat 4
+    checkLoadedEval "JSON VerifiedTreeVec.verifiedTreeCount6 (64 leaves)" (parseCombJson v6Json) observeScottNat 28
+    checkLoadedEval ".comb v8.4 VerifiedTreeVec.verifiedTreeCount6 (64 leaves)" (parseCombV84 v6Comb) observeScottNat 28
+    checkLoadedEval "JSON VerifiedTreeVec.verifiedTreeCount8 (256 leaves)" (parseCombJson v8Json) observeScottNat 84
+    checkLoadedEval ".comb v8.4 VerifiedTreeVec.verifiedTreeCount8 (256 leaves)" (parseCombV84 v8Comb) observeScottNat 84
+
+loadExampleFile :: String -> IO String
+loadExampleFile name = do
+    r1 <- tryIOError (readFile ("examples/" ++ name))
+    case r1 of
+        Right s -> pure s
+        Left _ -> do
+            r2 <- tryIOError (readFile ("dependent-gpu/examples/" ++ name))
+            case r2 of
+                Right s -> pure s
+                Left err -> do
+                    putStrLn ("  FAIL: could not read example artifact " ++ name ++ ": " ++ show err)
+                    exitFailure
+
+sampleTagSuccOneJson :: String
+sampleTagSuccOneJson =
+    "{\"status\":\"ok\",\"root\":\"DepPlus.tagSuccOne\",\"defs\":[{\"name\":\"DepPlus.tagSucc\",\"body\":{\"app\":[{\"prim\":\"K2\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"I\"}]}]}},{\"name\":\"DepPlus.tag\",\"body\":{\"app\":[{\"app\":[{\"prim\":\"C\"},{\"app\":[{\"app\":[{\"prim\":\"P\"},{\"app\":[{\"prim\":\"K\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"A\"}]}]}]},{\"app\":[{\"prim\":\"K2\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"K\"}]}]}]}]},{\"prim\":\"I\"}]}},{\"name\":\"DepPlus.plus\",\"body\":{\"app\":[{\"prim\":\"Y\"},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"C\"},{\"prim\":\"S\"}]}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"B\"},{\"prim\":\"J\"}]}]}]},{\"prim\":\"C\"}]}]}]}},{\"name\":\"DepPlus.tagSuccOne\",\"body\":{\"app\":[{\"app\":[{\"app\":[{\"var\":\"DepPlus.tagSucc\"},{\"prim\":\"K\"}]},{\"app\":[{\"prim\":\"J\"},{\"prim\":\"K\"}]}]},{\"app\":[{\"var\":\"DepPlus.tag\"},{\"app\":[{\"app\":[{\"var\":\"DepPlus.plus\"},{\"app\":[{\"prim\":\"J\"},{\"prim\":\"K\"}]}]},{\"app\":[{\"prim\":\"J\"},{\"prim\":\"K\"}]}]}]}]}}]}"
+
+sampleTagSuccOneComb :: String
+sampleTagSuccOneComb =
+    unlines
+        [ "v8.4"
+        , "4"
+        , "A K2 U I @@:0 @"
+        , "A C P K U A @@@K2 U K @@@@I @:1 @"
+        , "A Y B C S @@B B B J @@@C @@@:2 @"
+        , "A _0 K @J K @@_1 _2 J K @@J K @@@@:3 @"
+        , "_3 @@@@ }"
+        ]
+
+sampleTwoViaIdJson :: String
+sampleTwoViaIdJson =
+    "{\"status\":\"ok\",\"root\":\"DepLinkTop.twoViaId\",\"defs\":[{\"name\":\"DepLinkTop.twoViaId1\",\"body\":{\"app\":[{\"prim\":\"J\"},{\"prim\":\"K\"}]}},{\"name\":\"DepLinkTop.twoViaId\",\"body\":{\"app\":[{\"prim\":\"J\"},{\"var\":\"DepLinkTop.twoViaId1\"}]}}]}"
+
+sampleTopAppendHeadJson :: String
+sampleTopAppendHeadJson =
+    "{\"status\":\"ok\",\"root\":\"DepLinkTop.topAppendHead\",\"defs\":[{\"name\":\"DepLinkUp.appendV\",\"body\":{\"app\":[{\"prim\":\"Y\"},{\"app\":[{\"prim\":\"Z\"},{\"app\":[{\"prim\":\"Z\"},{\"app\":[{\"prim\":\"Z\"},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"C\"},{\"app\":[{\"app\":[{\"prim\":\"C\"},{\"prim\":\"S'\"}]},{\"prim\":\"K\"}]}]}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"prim\":\"Z\"}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"prim\":\"Z\"}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"B\"},{\"prim\":\"Z\"}]}]}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"C'B\"},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"prim\":\"C\"}]},{\"app\":[{\"prim\":\"C\"},{\"app\":[{\"app\":[{\"prim\":\"P\"},{\"prim\":\"I\"}]},{\"prim\":\"I\"}]}]}]}]}]}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"prim\":\"C\"}]},{\"app\":[{\"app\":[{\"prim\":\"C\"},{\"app\":[{\"app\":[{\"prim\":\"P\"},{\"prim\":\"I\"}]},{\"prim\":\"I\"}]}]},{\"prim\":\"I\"}]}]}]}]}]}]}]}]}]}]}]}},{\"name\":\"DepLinkTop.topAppendHead\",\"body\":{\"app\":[{\"app\":[{\"app\":[{\"app\":[{\"app\":[{\"app\":[{\"app\":[{\"var\":\"DepLinkUp.appendV\"},{\"prim\":\"I\"}]},{\"prim\":\"I\"}]},{\"prim\":\"I\"}]},{\"app\":[{\"prim\":\"K\"},{\"app\":[{\"app\":[{\"prim\":\"C\"},{\"app\":[{\"app\":[{\"prim\":\"C\"},{\"app\":[{\"app\":[{\"prim\":\"P\"},{\"prim\":\"I\"}]},{\"prim\":\"I\"}]}]},{\"prim\":\"A\"}]}]},{\"app\":[{\"prim\":\"Z\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"I\"}]}]}]}]}]},{\"app\":[{\"prim\":\"Z\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"I\"}]}]}]},{\"prim\":\"A\"}]},{\"app\":[{\"prim\":\"K2\"},{\"prim\":\"K\"}]}]}}]}"
+
+sampleTopEvalJson :: String
+sampleTopEvalJson =
+    "{\"status\":\"ok\",\"root\":\"DepLinkTop.topEval\",\"defs\":[{\"name\":\"DepLinkUp.plusZeroR\",\"body\":{\"app\":[{\"prim\":\"Y\"},{\"app\":[{\"app\":[{\"app\":[{\"prim\":\"C'\"},{\"prim\":\"C\"}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"P\"},{\"app\":[{\"prim\":\"K\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"I\"}]}]}]}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"prim\":\"Z\"}]},{\"app\":[{\"prim\":\"R\"},{\"app\":[{\"prim\":\"K\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"I\"}]}]}]}]}]}]},{\"prim\":\"I\"}]}]}},{\"name\":\"DepLinkDown.transportPlusZero\",\"body\":{\"app\":[{\"app\":[{\"prim\":\"C'B\"},{\"var\":\"DepLinkUp.plusZeroR\"}]},{\"prim\":\"K\"}]}},{\"name\":\"DepLinkUp.tag\",\"body\":{\"app\":[{\"app\":[{\"prim\":\"C\"},{\"app\":[{\"app\":[{\"prim\":\"P\"},{\"app\":[{\"prim\":\"K\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"A\"}]}]}]},{\"app\":[{\"prim\":\"K2\"},{\"app\":[{\"prim\":\"U\"},{\"prim\":\"K\"}]}]}]}]},{\"prim\":\"I\"}]}},{\"name\":\"DepLinkUp.plus\",\"body\":{\"app\":[{\"prim\":\"Y\"},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"C\"},{\"prim\":\"S\"}]}]},{\"app\":[{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"B\"},{\"app\":[{\"prim\":\"B\"},{\"prim\":\"J\"}]}]}]},{\"prim\":\"C\"}]}]}]}},{\"name\":\"DepLinkDown.evalCrossModule\",\"body\":{\"app\":[{\"app\":[{\"app\":[{\"var\":\"DepLinkDown.transportPlusZero\"},{\"app\":[{\"prim\":\"J\"},{\"app\":[{\"prim\":\"J\"},{\"prim\":\"K\"}]}]}]},{\"app\":[{\"var\":\"DepLinkUp.tag\"},{\"app\":[{\"app\":[{\"var\":\"DepLinkUp.plus\"},{\"app\":[{\"prim\":\"J\"},{\"app\":[{\"prim\":\"J\"},{\"prim\":\"K\"}]}]}]},{\"prim\":\"K\"}]}]}]},{\"prim\":\"I\"}]}},{\"name\":\"DepLinkTop.topEval\",\"body\":{\"var\":\"DepLinkDown.evalCrossModule\"}}]}"
+
+sampleTopEvalComb :: String
+sampleTopEvalComb =
+    unlines
+        [ "v8.4"
+        , "6"
+        , "A Y C' C @B P K U I @@@@B Z @R K U I @@@@@@I @@:0 @"
+        , "A C'B _0 @K @:1 @"
+        , "A C P K U A @@@K2 U K @@@@I @:2 @"
+        , "A Y B C S @@B B B J @@@C @@@:3 @"
+        , "A _1 J J K @@@_2 _3 J J K @@@K @@@I @:4 @"
+        , "A _4 :5 @"
+        , "_5 @@@@@@ }"
+        ]
 
 mkTreeSumProg :: Word32 -> Word32 -> FProg
 mkTreeSumProg depth seed =
@@ -483,6 +600,91 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
         checkGpuProg "treeSum(10, 42)" (mkTreeSumProg 10 42) 262144 256
         checkGpuProg "fib(10)" (mkFibProg 10) 65536 256
         checkGpuProg "bitonicSort(depth=6, N=64, seed=99)" (mkBitonicCheckProg 6 99) 524288 512
+
+        -- Execute real verified Combinate JSON and MicroHs .comb v8.4 closures live on GPU!
+        let checkGpuLoaded label eMod obs expV = case eMod of
+                Left err -> do
+                    putStrLn ("  FAIL: parse " ++ label ++ ": " ++ err)
+                    exitFailure
+                Right m -> do
+                    let net = compileProgram (obs (combModuleToFProg m))
+                    r <- execINetRoots prog net 65536 65536 512
+                    let ok = irrRootTags r == [tagNum] && irrRootVals r == [expV]
+                    assertTrue
+                        ( printf
+                            "GPU CombLoader %s == %u (steps=%d, inter=%d, cells=%d, gpu=%.3f ms)"
+                            label
+                            expV
+                            (irrSupersteps r)
+                            (irrInteractions r)
+                            (irrFinalCells r)
+                            (irrGpuMs r)
+                        )
+                        ok
+        checkGpuLoaded "JSON DepPlus.tagSuccOne" (parseCombJson sampleTagSuccOneJson) observeScottBool 0
+        checkGpuLoaded ".comb v8.4 DepPlus.tagSuccOne" (parseCombV84 sampleTagSuccOneComb) observeScottBool 0
+        checkGpuLoaded "JSON DepLinkTop.twoViaId" (parseCombJson sampleTwoViaIdJson) observeScottNat 2
+        checkGpuLoaded "JSON DepLinkTop.topAppendHead" (parseCombJson sampleTopAppendHeadJson) observeScottBool 1
+        checkGpuLoaded "JSON DepLinkTop.topEval" (parseCombJson sampleTopEvalJson) observeScottBool 0
+        checkGpuLoaded ".comb v8.4 DepLinkTop.topEval" (parseCombV84 sampleTopEvalComb) observeScottBool 0
+
+        -- Proof-carrying VerifiedTreeVec.hs artifacts (unmodified lowered outputs) live on GPU:
+        v4Json <- loadExampleFile "verifiedDepth4.json"
+        v4Comb <- loadExampleFile "verifiedDepth4.comb"
+        v6Json <- loadExampleFile "verifiedTreeCount6.json"
+        v6Comb <- loadExampleFile "verifiedTreeCount6.comb"
+        v8Json <- loadExampleFile "verifiedTreeCount8.json"
+        v8Comb <- loadExampleFile "verifiedTreeCount8.comb"
+        let checkGpuLoadedBig label eMod obs expV maxCells maxSteps = case eMod of
+                Left err -> do
+                    putStrLn ("  FAIL: parse " ++ label ++ ": " ++ err)
+                    exitFailure
+                Right m -> do
+                    let net = compileProgram (obs (combModuleToFProg m))
+                    r <- execINetRoots prog net maxCells maxCells maxSteps
+                    let ok = irrRootTags r == [tagNum] && irrRootVals r == [expV]
+                    assertTrue
+                        ( printf
+                            "GPU CombLoader %s == %u (steps=%d, inter=%d, cells=%d, gpu=%.3f ms)"
+                            label
+                            expV
+                            (irrSupersteps r)
+                            (irrInteractions r)
+                            (irrFinalCells r)
+                            (irrGpuMs r)
+                        )
+                        ok
+        checkGpuLoadedBig "JSON VerifiedTreeVec.verifiedDepth4" (parseCombJson v4Json) observeScottNat 4 262144 4096
+        checkGpuLoadedBig ".comb v8.4 VerifiedTreeVec.verifiedDepth4" (parseCombV84 v4Comb) observeScottNat 4 262144 4096
+        checkGpuLoadedBig "JSON VerifiedTreeVec.verifiedTreeCount6" (parseCombJson v6Json) observeScottNat 28 262144 2048
+        checkGpuLoadedBig ".comb v8.4 VerifiedTreeVec.verifiedTreeCount6" (parseCombV84 v6Comb) observeScottNat 28 262144 2048
+        checkGpuLoadedBig "JSON VerifiedTreeVec.verifiedTreeCount8" (parseCombJson v8Json) observeScottNat 84 1048576 4096
+        checkGpuLoadedBig ".comb v8.4 VerifiedTreeVec.verifiedTreeCount8" (parseCombV84 v8Comb) observeScottNat 84 1048576 4096
+
+        -- Parallel 16-copy GPU batch of verifiedTreeCount6 (1,024 leaves, 1.31M interactions in parallel!).
+        case parseCombV84 v6Comb of
+            Left err -> do
+                putStrLn ("  FAIL: parse batch verifiedTreeCount6: " ++ err)
+                exitFailure
+            Right m6 -> do
+                let FProg defs mainE = observeScottNat (combModuleToFProg m6)
+                    batch16 = compileBatchPrograms defs (replicate 16 mainE)
+                rb <- execINetRoots prog batch16 3145728 3145728 2048
+                let okB =
+                        length (irrRootVals rb) == 16
+                            && all (== tagNum) (irrRootTags rb)
+                            && all (== 28) (irrRootVals rb)
+                    mipsB = (fromIntegral (irrInteractions rb) / 1.0e6) / max 1.0e-6 (irrGpuMs rb / 1000.0)
+                assertTrue
+                    ( printf
+                        "GPU VerifiedTreeVec 16x verifiedTreeCount6 batch == 28 (steps=%d, inter=%d, cells=%d, gpu=%.3f ms, %.2f M inter/s)"
+                        (irrSupersteps rb)
+                        (irrInteractions rb)
+                        (irrFinalCells rb)
+                        (irrGpuMs rb)
+                        mipsB
+                    )
+                    okB
 
 main :: IO ()
 main = do

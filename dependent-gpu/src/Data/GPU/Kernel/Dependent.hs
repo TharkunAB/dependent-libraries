@@ -91,6 +91,7 @@ zero write-write races across adjacent active pairs, using 5 storage buffers:
       0 = FREE, 1 = ROOT (boundary port), 2 = ERA, 3 = CON,
       4 = NUM (u32 payload in slot 3), 5 = OP2 (opcode in slot 3),
       6 = SWI (zero/nonzero branch switch), 7 = REF ((len << 20) | base in slot 3),
+      8 = CLO (lazy 1-ary closure: slot 1 = captured env, slot 3 = template ref),
       16 + op = OP1(op) (curried lhs in slot 3; op in 0..11),
       32 + level = DUP(level), 0xFFFFFFFE = FWD (forwarding tombstone).
   * Endpoint and payload encoding (`buf_1` = `ports[cellId * 4 + slot]`):
@@ -632,7 +633,7 @@ epPort :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32 -> Nat -> GP
 epPort cell Zero = EShl cell nat2
 epPort cell slot = EBitOr (EShl cell nat2) (ELitU32 slot)
 
-tagFree, tagRoot, tagEra, tagCon, tagNum, tagOp2, tagSwi, tagRef, tagOp1Base, tagDupBase, tagFwd, epNone, epExt :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32
+tagFree, tagRoot, tagEra, tagCon, tagNum, tagOp2, tagSwi, tagRef, tagClo, tagOp1Base, tagDupBase, tagFwd, epNone, epExt :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32
 tagFree = ELitU32 nat0
 tagRoot = ELitU32 nat1
 tagEra = ELitU32 nat2
@@ -641,6 +642,7 @@ tagNum = ELitU32 nat4
 tagOp2 = ELitU32 nat5
 tagSwi = ELitU32 nat6
 tagRef = ELitU32 nat7
+tagClo = ELitU32 nat8
 tagOp1Base = ELitU32 nat16
 tagDupBase = ELitU32 nat32
 tagFwd = ELitU32Hex "0xFFFFFFFE"
@@ -674,6 +676,7 @@ inetRewriteKernel =
         vV2 = EVar "v2"
 
         isOp1Tag t = EAnd (EGe t tagOp1Base) (ELt t tagDupBase)
+        isUnaryTag t = EOr (isOp1Tag t) (EEq t tagClo)
 
         -- Helper: ERA cell `eCell` erasing binary cell `bCell` (CON/DUP/OP2/SWI)
         emitEraBin eCell bCell =
@@ -703,7 +706,7 @@ inetRewriteKernel =
                 (EOr (EEq oTag tagNum) (EEq oTag tagRef))
                 (seqAll [wrTag eCell tagFree, wrTag oCell tagFree])
                 ( SIfElse
-                    (isOp1Tag oTag)
+                    (isUnaryTag oTag)
                     ( seqAll
                         [ SAtomicAddLetU32 "e1" AtomicOnU32 hCtrs (ELitU32 nat0) (ELitU32 nat1)
                         , wrTag (EVar "e1") tagEra
@@ -826,6 +829,67 @@ inetRewriteKernel =
                             ]
                         )
                     , wrTag refC tagFwd
+                    ]
+
+        -- Helper: Unfold lazy 1-ary closure CLO `cloC` (slot 1 = env) applied to live `otherC`
+        emitCloSlot tpName appEnvVar baseVar dstVar srcVar slot =
+            let tpVar = EVar tpName
+             in seqAll
+                    [ SLetU32 tpName (rdPort (epPort srcVar slot))
+                    , SIfElse
+                        (EEq tpVar epNone)
+                        (wrPort (epPort dstVar slot) epNone)
+                        ( SIfElse
+                            (EEq tpVar epExt)
+                            ( seqAll
+                                [ wrPort (epPort dstVar slot) (epPort appEnvVar nat0)
+                                , wrPort (epPort appEnvVar nat0) (epPort dstVar slot)
+                                ]
+                            )
+                            ( wrPort
+                                (epPort dstVar slot)
+                                (EBitOr (EShl (EAdd baseVar (EShr tpVar nat2)) nat2) (EBitAnd tpVar (ELitU32 nat3)))
+                            )
+                        )
+                    ]
+
+        emitCloUnfold cloC otherC =
+            let clBase = EVar "clBase"
+                clLen = EVar "clLen"
+                clAlloc = EVar "clAlloc"
+                clApp = EVar "clApp"
+                clI = EVar "clI"
+                clSrc = EVar "clSrc"
+                clDst = EVar "clDst"
+             in seqAll
+                    [ SLetU32 "clPl" (rdPort (epPort cloC nat3))
+                    , SLetU32 "clEnv" (rdPort (epPort cloC nat1))
+                    , SLetU32 "clBase" (EBitAnd (EVar "clPl") (ELitU32Hex "0x000FFFFF"))
+                    , SLetU32 "clLen" (EShr (EVar "clPl") nat20)
+                    , SAtomicAddLetU32 "clAlloc" AtomicOnU32 hCtrs (ELitU32 nat0) (EAdd clLen (ELitU32 nat1))
+                    , SLetU32 "clApp" (EAdd clAlloc clLen)
+                    , wrTag clApp tagCon
+                    , wrPort (epPort clApp nat0) epNone
+                    , wrPort (epPort clApp nat1) (EVar "clEnv")
+                    , wrPort (epPort clApp nat2) (epPort otherC nat0)
+                    , wrPort (epPort clApp nat3) (ELitU32 nat0)
+                    , SVarU32 "clI" (ELitU32 nat0)
+                    , SWhile
+                        (ELt clI clLen)
+                        ( seqAll
+                            [ SLetU32 "clSrc" (EAdd clBase clI)
+                            , SLetU32 "clDst" (EAdd clAlloc clI)
+                            , wrTag clDst (rdTag clSrc)
+                            , wrPort (epPort clDst nat3) (rdPort (epPort clSrc nat3))
+                            , emitCloSlot "clTp0" clApp clAlloc clDst clSrc nat0
+                            , emitCloSlot "clTp1" clApp clAlloc clDst clSrc nat1
+                            , emitCloSlot "clTp2" clApp clAlloc clDst clSrc nat2
+                            , SAssignU32 "clI" (EAdd clI (ELitU32 nat1))
+                            ]
+                        )
+                    , wrFwd (epPort cloC nat0) (epPort clApp nat2)
+                    , wrFwd (epPort cloC nat1) (epPort clApp nat1)
+                    , wrTag cloC tagFwd
                     ]
 
         -- Helper: NUM `numC` currying binary OP2 `op2C` into OP1
@@ -1096,7 +1160,11 @@ inetRewriteKernel =
                                     ( SIfElse
                                         (EEq vTU tagRef)
                                         (emitRefUnfold vU vV)
-                                        emitAnnihilate
+                                        ( SIfElse
+                                            (EEq vTU tagClo)
+                                            (emitCloUnfold vU vV)
+                                            emitAnnihilate
+                                        )
                                     )
                                 )
                                 ( SIfElse
@@ -1120,18 +1188,34 @@ inetRewriteKernel =
                                                     (emitRefUnfold vV vU)
                                                 )
                                                 ( SIfElse
-                                                    (EEq vTU tagNum)
-                                                    (emitNumInteract vU vV vTV)
+                                                    (EEq vTU tagClo)
                                                     ( SIfElse
-                                                        (EEq vTV tagNum)
-                                                        (emitNumInteract vV vU vTU)
+                                                        (EGe vTV tagDupBase)
+                                                        (emitDupUnary vV vU vTU)
+                                                        (emitCloUnfold vU vV)
+                                                    )
+                                                    ( SIfElse
+                                                        (EEq vTV tagClo)
                                                         ( SIfElse
-                                                            (EAnd (isOp1Tag vTU) (EGe vTV tagDupBase))
-                                                            (emitDupUnary vV vU vTU)
+                                                            (EGe vTU tagDupBase)
+                                                            (emitDupUnary vU vV vTV)
+                                                            (emitCloUnfold vV vU)
+                                                        )
+                                                        ( SIfElse
+                                                            (EEq vTU tagNum)
+                                                            (emitNumInteract vU vV vTV)
                                                             ( SIfElse
-                                                                (EAnd (isOp1Tag vTV) (EGe vTU tagDupBase))
-                                                                (emitDupUnary vU vV vTV)
-                                                                emitCommute
+                                                                (EEq vTV tagNum)
+                                                                (emitNumInteract vV vU vTU)
+                                                                ( SIfElse
+                                                                    (EAnd (isOp1Tag vTU) (EGe vTV tagDupBase))
+                                                                    (emitDupUnary vV vU vTU)
+                                                                    ( SIfElse
+                                                                        (EAnd (isOp1Tag vTV) (EGe vTU tagDupBase))
+                                                                        (emitDupUnary vU vV vTV)
+                                                                        emitCommute
+                                                                    )
+                                                                )
                                                             )
                                                         )
                                                     )
@@ -1214,7 +1298,7 @@ inetLinkDiscoverKernel =
                                         ( seqAll
                                             [ resolveSlot "ep1" nat1
                                             , SIf
-                                                (EOr (ELt (EVar "t") tagOp1Base) (EGe (EVar "t") tagDupBase))
+                                                (EAnd (ENe (EVar "t") tagClo) (EOr (ELt (EVar "t") tagOp1Base) (EGe (EVar "t") tagDupBase)))
                                                 (resolveSlot "ep2" nat2)
                                             ]
                                         )

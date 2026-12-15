@@ -56,6 +56,7 @@ import Data.GPU.INet.Bridge (
     opXor,
     packEp,
     packRefPayload,
+    tagClo,
     tagCon,
     tagDup,
     tagEra,
@@ -227,6 +228,7 @@ data CExpr
     | COp2' FOp CExpr CExpr
     | CSwiRaw CExpr CExpr CExpr
     | CRef' String
+    | CClo String CExpr
 
 --------------------------------------------------------------------------------
 -- Pass 1: Switch Branch Lifting & Alpha-Renaming
@@ -275,68 +277,124 @@ freshVarId st = (lsNextVar st, st{lsNextVar = lsNextVar st + 1})
 freshSwiId :: LiftState -> (Int, LiftState)
 freshSwiId st = (lsNextId st, st{lsNextId = lsNextId st + 1})
 
--- | Desugar, lift switch branches into closed templates, and alpha-rename.
-liftExpr :: [(String, Int)] -> FExpr -> LiftState -> (CExpr, LiftState)
-liftExpr env (FVar x) st =
+-- | Unpack a right-nested pair environment into @fvs@ around @body@.
+unpackEnv :: [String] -> String -> FExpr -> FExpr
+unpackEnv [] _ body = body
+unpackEnv [v] envVar body = FLet v (FVar envVar) body
+unpackEnv (v : vs) envVar body =
+    let restVar = envVar ++ "_r"
+     in FLetPair v restVar (FVar envVar) (unpackEnv vs restVar body)
+
+-- | Pack free variables into a right-nested pair expression.
+packEnvC :: [CExpr] -> CExpr
+packEnvC [] = CNum' 0
+packEnvC [e] = e
+packEnvC (e : es) = CPair e (packEnvC es)
+
+-- | Desugar, lift switch branches and recursive inner lambdas into closed templates, and alpha-rename.
+liftExpr :: Bool -> [(String, Int)] -> FExpr -> LiftState -> (CExpr, LiftState)
+liftExpr _ env (FVar x) st =
     case lookup x env of
         Just vid -> (CVar vid, st)
         Nothing -> error ("Data.GPU.INet.Compile: unbound variable " ++ x)
-liftExpr env (FLam x b) st0 =
-    let (vid, st1) = freshVarId st0
-        (b', st2) = liftExpr ((x, vid) : env) b st1
-     in (CLam vid b', st2)
-liftExpr env (FApp f a) st0 =
-    let (f', st1) = liftExpr env f st0
-        (a', st2) = liftExpr env a st1
+liftExpr isTopLam env lam@(FLam x b) st0
+    | not isTopLam && hasRef b =
+        let fvs = freeVarsOf lam
+            (cid, st1) = freshSwiId st0
+            cloName = "__clo_" ++ show cid
+         in case fvs of
+                [] ->
+                    let (vid, st2) = freshVarId st1
+                        (b', st3) = liftExpr False [(x, vid)] b st2
+                        st4 = st3{lsLifted = (cloName, CLam vid b') : lsLifted st3}
+                     in (CRef' cloName, st4)
+                _ ->
+                    let envName = "$env_" ++ show cid
+                        (vidEnv, st2) = freshVarId st1
+                        (bodyC, st3) = liftUnpackBody [(envName, vidEnv)] (unpackEnv fvs envName (FLam x b)) st2
+                        st4 = st3{lsLifted = (cloName, CLam vidEnv bodyC) : lsLifted st3}
+                        fvExprs = map (lookupFv env) fvs
+                     in (CClo cloName (packEnvC fvExprs), st4)
+    | otherwise =
+        let (vid, st1) = freshVarId st0
+            (b', st2) = liftExpr isTopLam ((x, vid) : env) b st1
+         in (CLam vid b', st2)
+  where
+    -- Keep the unpacker `FLet`/`FLetPair` and the single lifted `FLam x` unwrapped,
+    -- then switch to `isTopLam = False` inside `b` so nested recursive lambdas also lift lazily.
+    liftUnpackBody e (FLet v rhs body) s0 =
+        let (rhs', s1) = liftExpr False e rhs s0
+            (vid, s2) = freshVarId s1
+            (body', s3) = liftUnpackBody ((v, vid) : e) body s2
+         in (CLet vid rhs' body', s3)
+    liftUnpackBody e (FLetPair v1 v2 rhs body) s0 =
+        let (rhs', s1) = liftExpr False e rhs s0
+            (vid1, s2) = freshVarId s1
+            (vid2, s3) = freshVarId s2
+            (body', s4) = liftUnpackBody ((v1, vid1) : (v2, vid2) : e) body s3
+         in (CLetPair vid1 vid2 rhs' body', s4)
+    liftUnpackBody e (FLam v body) s0 =
+        let (vid, s1) = freshVarId s0
+            (body', s2) = liftExpr False ((v, vid) : e) body s1
+         in (CLam vid body', s2)
+    liftUnpackBody e other s0 = liftExpr False e other s0
+
+    lookupFv e name =
+        case lookup name e of
+            Just vid -> CVar vid
+            Nothing -> error ("Data.GPU.INet.Compile: unbound free variable in closure: " ++ name)
+liftExpr _ env (FApp f a) st0 =
+    let (f', st1) = liftExpr False env f st0
+        (a', st2) = liftExpr False env a st1
      in (CApp' f' a', st2)
-liftExpr env (FLet x e1 e2) st0 =
-    let (e1', st1) = liftExpr env e1 st0
+liftExpr _ env (FLet x e1 e2) st0 =
+    let (e1', st1) = liftExpr False env e1 st0
         (vid, st2) = freshVarId st1
-        (e2', st3) = liftExpr ((x, vid) : env) e2 st2
+        (e2', st3) = liftExpr False ((x, vid) : env) e2 st2
      in (CLet vid e1' e2', st3)
-liftExpr env (FPair a b) st0 =
-    let (a', st1) = liftExpr env a st0
-        (b', st2) = liftExpr env b st1
+liftExpr _ env (FPair a b) st0 =
+    let (a', st1) = liftExpr False env a st0
+        (b', st2) = liftExpr False env b st1
      in (CPair a' b', st2)
-liftExpr env (FLetPair x y e1 e2) st0 =
-    let (e1', st1) = liftExpr env e1 st0
+liftExpr _ env (FLetPair x y e1 e2) st0 =
+    let (e1', st1) = liftExpr False env e1 st0
         (vx, st2) = freshVarId st1
         (vy, st3) = freshVarId st2
-        (e2', st4) = liftExpr ((x, vx) : (y, vy) : env) e2 st3
+        (e2', st4) = liftExpr False ((x, vx) : (y, vy) : env) e2 st3
      in (CLetPair vx vy e1' e2', st4)
-liftExpr _ (FNum n) st = (CNum' n, st)
-liftExpr env (FOp2 op a b) st0 =
-    let (a', st1) = liftExpr env a st0
-        (b', st2) = liftExpr env b st1
+liftExpr _ _ (FNum n) st = (CNum' n, st)
+liftExpr _ env (FOp2 op a b) st0 =
+    let (a', st1) = liftExpr False env a st0
+        (b', st2) = liftExpr False env b st1
      in (COp2' op a' b', st2)
-liftExpr env (FIf c t f) st0 =
-    liftExpr env (FSwitch c f "$_" t) st0
-liftExpr _ (FRef name) st = (CRef' name, st)
-liftExpr env (FSwitch scrut z p nz) st0 =
-    let (scrut', st1) = liftExpr env scrut st0
+liftExpr _ env (FIf c t f) st0 =
+    liftExpr False env (FSwitch c f "$_" t) st0
+liftExpr _ _ (FRef name) st = (CRef' name, st)
+liftExpr _ env (FSwitch scrut z p nz) st0 =
+    let (scrut', st1) = liftExpr False env scrut st0
         fvs = dedup (freeVarsOf z ++ filter (/= p) (freeVarsOf nz))
         (sid, st2) = freshSwiId st1
      in case fvs of
             [] ->
                 if not (hasRef z)
                     then
-                        let (z', st3) = liftExpr env z st2
+                        let (z', st3) = liftExpr False env z st2
                             nzName = "__swn_" ++ show sid
-                            (nzClosed, st4) = liftExpr [] (FLam p nz) st3
+                            (nzClosed, st4) = liftExpr True [] (FLam p nz) st3
                             st5 = st4{lsLifted = (nzName, nzClosed) : lsLifted st4}
                          in (CSwiRaw scrut' z' (CRef' nzName), st5)
                     else
                         let zName = "__swz_" ++ show sid
                             nzName = "__swn_" ++ show sid
-                            (zClosed, st3) = liftExpr [] (FLam "$dummy" z) st2
-                            (nzClosed, st4) = liftExpr [] (FLam p (FLam "$dummy" nz)) st3
+                            (zClosed, st3) = liftExpr True [] (FLam "$dummy" z) st2
+                            (nzClosed, st4) = liftExpr True [] (FLam p (FLam "$dummy" nz)) st3
                             st5 = st4{lsLifted = (zName, zClosed) : (nzName, nzClosed) : lsLifted st4}
                          in (CApp' (CSwiRaw scrut' (CRef' zName) (CRef' nzName)) (CNum' 0), st5)
             _ ->
                 let zName = "__swz_" ++ show sid
                     nzName = "__swn_" ++ show sid
-                    (zClosed, st3) = liftExpr [] (foldr FLam z fvs) st2
-                    (nzClosed, st4) = liftExpr [] (FLam p (foldr FLam nz fvs)) st3
+                    (zClosed, st3) = liftExpr True [] (foldr FLam z fvs) st2
+                    (nzClosed, st4) = liftExpr True [] (FLam p (foldr FLam nz fvs)) st3
                     st5 = st4{lsLifted = (zName, zClosed) : (nzName, nzClosed) : lsLifted st4}
                     fvArgs = map (lookupFv env) fvs
                  in (foldl CApp' (CSwiRaw scrut' (CRef' zName) (CRef' nzName)) fvArgs, st5)
@@ -483,6 +541,11 @@ emitCExpr outEp (CRef' name) nb0 =
     let (c, nb1) = allocCell tagRef 0 nb0
         nb2 = nb1{nbRefFixups = (fromIntegral c, name) : nbRefFixups nb1}
      in connectEp outEp (packEp c 0) nb2
+emitCExpr outEp (CClo name envExpr) nb0 =
+    let (c, nb1) = allocCell tagClo 0 nb0
+        nb2 = nb1{nbRefFixups = (fromIntegral c, name) : nbRefFixups nb1}
+        nb3 = connectEp outEp (packEp c 0) nb2
+     in emitCExpr (packEp c 1) envExpr nb3
 emitCExpr outEp (CLam vid body) nb0 =
     let (lam, nb1) = allocCell tagCon 0 nb0
         nb2 = connectEp outEp (packEp lam 0) nb1
@@ -566,7 +629,7 @@ compileTemplateBook startDup defs = go 0 startDup 4 defs []
                     , btPorts = tPorts
                     , btFixups = [(off + c, target) | (c, target) <- nbRefFixups nb]
                     }
-         in go (off + tLen) (nbNextDupLvl nb) (max maxLen tLen) rest (tmpl : acc)
+         in go (off + tLen) (nbNextDupLvl nb) (max maxLen (tLen + 1)) rest (tmpl : acc)
 
 patchPortTrie :: [(String, (Int, Int))] -> [(Int, String)] -> ITrie Word32 -> ITrie Word32
 patchPortTrie table fixups tr0 = foldl applyOne tr0 fixups
@@ -650,7 +713,7 @@ assembleArena allDefs mainExprs =
 liftAllDefs :: [(String, FExpr)] -> LiftState -> ([(String, CExpr)], LiftState)
 liftAllDefs [] st = ([], st)
 liftAllDefs ((name, expr) : rest) st0 =
-    let (cExpr, st1) = liftExpr [] expr st0
+    let (cExpr, st1) = liftExpr True [] expr st0
         (rest', st2) = liftAllDefs rest st1
      in ((name, cExpr) : rest', st2)
 
@@ -659,7 +722,7 @@ compileProgram :: FProg -> FlatINet
 compileProgram (FProg defs mainExpr) =
     let st0 = LiftState 0 0 []
         (defsC, st1) = liftAllDefs defs st0
-        (mainC, st2) = liftExpr [] mainExpr st1
+        (mainC, st2) = liftExpr False [] mainExpr st1
         allDefs = defsC ++ reverse (lsLifted st2)
      in assembleArena allDefs [mainC]
 
@@ -672,7 +735,7 @@ compileBatchPrograms defs exprs =
         (defsC, st1) = liftAllDefs defs st0
         liftMany [] st = ([], st)
         liftMany (e : es) stA =
-            let (eC, stB) = liftExpr [] e stA
+            let (eC, stB) = liftExpr False [] e stA
                 (esC, stC) = liftMany es stB
              in (eC : esC, stC)
         (mainsC, st2) = liftMany exprs st1

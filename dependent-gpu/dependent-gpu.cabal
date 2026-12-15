@@ -29,6 +29,13 @@ extra-doc-files:
 extra-source-files:
   cbits/cuda_shim.c
   cbits/wgpu_shim.c
+  examples/verifiedDepth4.comb
+  examples/verifiedDepth4.json
+  examples/verifiedTreeCount6.comb
+  examples/verifiedTreeCount6.json
+  examples/verifiedTreeCount8.comb
+  examples/verifiedTreeCount8.json
+  examples/VerifiedTreeVec.hs
   js/webgpu_shim.mjs
 
 data-files:
@@ -54,6 +61,7 @@ library
     Data.GPU.Emit.CUDA
     Data.GPU.Emit.WGSL
     Data.GPU.INet.Bridge
+    Data.GPU.INet.CombLoader
     Data.GPU.INet.Compile
     Data.GPU.Kernel.Dependent
     Data.GPU.Runtime.Native

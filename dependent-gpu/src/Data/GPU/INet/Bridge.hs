@@ -19,6 +19,7 @@ module Data.GPU.INet.Bridge (
     tagOp2,
     tagSwi,
     tagRef,
+    tagClo,
     tagOp1Base,
     tagDupBase,
     tagDup,
@@ -255,6 +256,10 @@ tagSwi = w6
 -- | Tag for a closed recursive template reference (@7@; @(len << 20) | base@ in slot 3).
 tagRef :: Word32
 tagRef = w7
+
+-- | Tag for a lazy 1-ary closure (@8@; slot 1 = captured env, slot 3 = template ref).
+tagClo :: Word32
+tagClo = w8
 
 -- | Base tag for curried unary operators (@16 + op@; curried lhs in slot 3).
 tagOp1Base :: Word32
@@ -757,6 +762,9 @@ data Phase1State = Phase1State
 isOp1TagW32 :: Word32 -> Bool
 isOp1TagW32 t = andB (geW32 t tagOp1Base) (ltW32 t tagDupBase)
 
+isUnaryTagW32 :: Word32 -> Bool
+isUnaryTagW32 t = orB (isOp1TagW32 t) (eqW32 t tagClo)
+
 evalOpW32 :: Word32 -> Word32 -> Word32 -> Word32
 evalOpW32 op x y =
     case eqW32 op opAdd of
@@ -841,7 +849,7 @@ applyEraAny eC oC oT st =
                 , p1Fired = Succ (p1Fired st)
                 }
         False ->
-            case isOp1TagW32 oT of
+            case isUnaryTagW32 oT of
                 True ->
                     let e1 = p1CellsW32 st
                         o1 = trieLookup trieDepth (packEp oC w1) epNone (p1Ports st)
@@ -1007,6 +1015,93 @@ applyRefUnfold refC otherC st =
             , p1Fired = Succ (p1Fired st)
             }
 
+copyCloSlot ::
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Trie Word32 ->
+    Phase1State ->
+    Phase1State
+copyCloSlot appEnv allocBase src dst slot origPorts st =
+    let tp = trieLookup trieDepth (packEp src slot) epNone origPorts
+     in case eqW32 tp epNone of
+            True -> st{p1Ports = trieInsert trieDepth (packEp dst slot) epNone (p1Ports st)}
+            False ->
+                case eqW32 tp epExt of
+                    True ->
+                        let p1 = trieInsert trieDepth (packEp dst slot) (packEp appEnv w0) (p1Ports st)
+                            p2 = trieInsert trieDepth (packEp appEnv w0) (packEp dst slot) p1
+                         in st{p1Ports = p2}
+                    False ->
+                        let reloc = packEp (addW32 allocBase (epCell tp)) (epSlot tp)
+                         in st{p1Ports = trieInsert trieDepth (packEp dst slot) reloc (p1Ports st)}
+
+copyCloCells ::
+    Nat ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Trie Word32 ->
+    Trie Word32 ->
+    Phase1State ->
+    Phase1State
+copyCloCells Zero _ _ _ _ _ _ st = st
+copyCloCells (Succ remN) i tBase allocBase appEnv origTags origPorts st =
+    let src = addW32 tBase i
+        dst = addW32 allocBase i
+        st0 =
+            st
+                { p1Tags = trieInsert trieDepth dst (trieLookup trieDepth src tagFree origTags) (p1Tags st)
+                , p1Ports = trieInsert trieDepth (packEp dst w3) (trieLookup trieDepth (packEp src w3) w0 origPorts) (p1Ports st)
+                }
+        st1 = copyCloSlot appEnv allocBase src dst w0 origPorts st0
+        st2 = copyCloSlot appEnv allocBase src dst w1 origPorts st1
+        st3 = copyCloSlot appEnv allocBase src dst w2 origPorts st2
+     in copyCloCells remN (addW32 i w1) tBase allocBase appEnv origTags origPorts st3
+
+applyCloUnfold :: Word32 -> Word32 -> Phase1State -> Phase1State
+applyCloUnfold cloC otherC st =
+    let pl = trieLookup trieDepth (packEp cloC w3) w0 (p1Ports st)
+        envEp = trieLookup trieDepth (packEp cloC w1) epNone (p1Ports st)
+        tBase = refBase pl
+        tLenW = refLen pl
+        tLenN = w32ToNatFuel maxTmplFuel tLenW
+        allocBase = p1CellsW32 st
+        appEnv = addW32 allocBase tLenW
+        st0 =
+            st
+                { p1Tags = trieInsert trieDepth appEnv tagCon (p1Tags st)
+                , p1Ports =
+                    trieInsert
+                        trieDepth
+                        (packEp appEnv w3)
+                        w0
+                        ( trieInsert
+                            trieDepth
+                            (packEp appEnv w2)
+                            (packEp otherC w0)
+                            ( trieInsert
+                                trieDepth
+                                (packEp appEnv w1)
+                                envEp
+                                (trieInsert trieDepth (packEp appEnv w0) epNone (p1Ports st))
+                            )
+                        )
+                }
+        st1 = copyCloCells tLenN w0 tBase allocBase appEnv (p1Tags st) (p1Ports st) st0
+        f1 = trieInsert trieDepth (packEp cloC w0) (packEp appEnv w2) (p1Fwd st1)
+        f2 = trieInsert trieDepth (packEp cloC w1) (packEp appEnv w1) f1
+     in st1
+            { p1CellsNat = Succ (addNat (p1CellsNat st) tLenN)
+            , p1CellsW32 = addW32 appEnv w1
+            , p1Tags = trieInsert trieDepth cloC tagFwd (p1Tags st1)
+            , p1Fwd = f2
+            , p1Fired = Succ (p1Fired st)
+            }
+
 applyNumOp2 :: Word32 -> Word32 -> Phase1State -> Phase1State
 applyNumOp2 numC op2C st =
     let vx = trieLookup trieDepth (packEp numC w3) w0 (p1Ports st)
@@ -1169,12 +1264,15 @@ applyRewritePair u v st =
                         case eqW32 tU tagRef of
                             True -> applyRefUnfold u v st
                             False ->
-                                let f1 = trieInsert trieDepth (packEp u w1) v1 (p1Fwd st)
-                                    f2 = trieInsert trieDepth (packEp v w1) u1 f1
-                                    f3 = trieInsert trieDepth (packEp u w2) v2 f2
-                                    f4 = trieInsert trieDepth (packEp v w2) u2 f3
-                                    t1 = trieInsert trieDepth v tagFwd (trieInsert trieDepth u tagFwd (p1Tags st))
-                                 in st{p1Tags = t1, p1Fwd = f4, p1Fired = Succ (p1Fired st)}
+                                case eqW32 tU tagClo of
+                                    True -> applyCloUnfold u v st
+                                    False ->
+                                        let f1 = trieInsert trieDepth (packEp u w1) v1 (p1Fwd st)
+                                            f2 = trieInsert trieDepth (packEp v w1) u1 f1
+                                            f3 = trieInsert trieDepth (packEp u w2) v2 f2
+                                            f4 = trieInsert trieDepth (packEp v w2) u2 f3
+                                            t1 = trieInsert trieDepth v tagFwd (trieInsert trieDepth u tagFwd (p1Tags st))
+                                         in st{p1Tags = t1, p1Fwd = f4, p1Fired = Succ (p1Fired st)}
             False ->
                 case eqW32 tU tagEra of
                     True -> applyEraAny u v tV st
@@ -1194,57 +1292,69 @@ applyRewritePair u v st =
                                                     True -> applyDupNullary u v st
                                                     False -> applyRefUnfold v u st
                                             False ->
-                                                case eqW32 tU tagNum of
-                                                    True -> applyNumInteract u v tV st
+                                                case eqW32 tU tagClo of
+                                                    True ->
+                                                        case geW32 tV tagDupBase of
+                                                            True -> applyDupUnary v u tU st
+                                                            False -> applyCloUnfold u v st
                                                     False ->
-                                                        case eqW32 tV tagNum of
-                                                            True -> applyNumInteract v u tU st
+                                                        case eqW32 tV tagClo of
+                                                            True ->
+                                                                case geW32 tU tagDupBase of
+                                                                    True -> applyDupUnary u v tV st
+                                                                    False -> applyCloUnfold v u st
                                                             False ->
-                                                                case andB (isOp1TagW32 tU) (geW32 tV tagDupBase) of
-                                                                    True -> applyDupUnary v u tU st
+                                                                case eqW32 tU tagNum of
+                                                                    True -> applyNumInteract u v tV st
                                                                     False ->
-                                                                        case andB (isOp1TagW32 tV) (geW32 tU tagDupBase) of
-                                                                            True -> applyDupUnary u v tV st
+                                                                        case eqW32 tV tagNum of
+                                                                            True -> applyNumInteract v u tU st
                                                                             False ->
-                                                                                let uL = p1CellsW32 st
-                                                                                    uR = addW32 uL w1
-                                                                                    vL = addW32 uL w2
-                                                                                    vR = addW32 uL w3
-                                                                                    t1 = trieInsert trieDepth uL tV (p1Tags st)
-                                                                                    t2 = trieInsert trieDepth uR tV t1
-                                                                                    t3 = trieInsert trieDepth vL tU t2
-                                                                                    t4 = trieInsert trieDepth vR tU t3
-                                                                                    t5 = trieInsert trieDepth u tagFwd t4
-                                                                                    t6 = trieInsert trieDepth v tagFwd t5
-                                                                                    p0 = p1Ports st
-                                                                                    p1 = trieInsert trieDepth (packEp uL w0) u1 p0
-                                                                                    p2 = trieInsert trieDepth (packEp uL w1) (packEp vL w1) p1
-                                                                                    p3 = trieInsert trieDepth (packEp uL w2) (packEp vR w1) p2
-                                                                                    p4 = trieInsert trieDepth (packEp uL w3) pV p3
-                                                                                    p5 = trieInsert trieDepth (packEp uR w0) u2 p4
-                                                                                    p6 = trieInsert trieDepth (packEp uR w1) (packEp vL w2) p5
-                                                                                    p7 = trieInsert trieDepth (packEp uR w2) (packEp vR w2) p6
-                                                                                    p8 = trieInsert trieDepth (packEp uR w3) pV p7
-                                                                                    p9 = trieInsert trieDepth (packEp vL w0) v1 p8
-                                                                                    p10 = trieInsert trieDepth (packEp vL w1) (packEp uL w1) p9
-                                                                                    p11 = trieInsert trieDepth (packEp vL w2) (packEp uR w1) p10
-                                                                                    p12 = trieInsert trieDepth (packEp vL w3) pU p11
-                                                                                    p13 = trieInsert trieDepth (packEp vR w0) v2 p12
-                                                                                    p14 = trieInsert trieDepth (packEp vR w1) (packEp uL w2) p13
-                                                                                    p15 = trieInsert trieDepth (packEp vR w2) (packEp uR w2) p14
-                                                                                    p16 = trieInsert trieDepth (packEp vR w3) pU p15
-                                                                                    f1 = trieInsert trieDepth (packEp u w1) (packEp uL w0) (p1Fwd st)
-                                                                                    f2 = trieInsert trieDepth (packEp u w2) (packEp uR w0) f1
-                                                                                    f3 = trieInsert trieDepth (packEp v w1) (packEp vL w0) f2
-                                                                                    f4 = trieInsert trieDepth (packEp v w2) (packEp vR w0) f3
-                                                                                 in Phase1State
-                                                                                        { p1CellsNat = Succ (Succ (Succ (Succ (p1CellsNat st))))
-                                                                                        , p1CellsW32 = addW32 uL w4
-                                                                                        , p1Tags = t6
-                                                                                        , p1Ports = p16
-                                                                                        , p1Fwd = f4
-                                                                                        , p1Fired = Succ (p1Fired st)
-                                                                                        }
+                                                                                case andB (isOp1TagW32 tU) (geW32 tV tagDupBase) of
+                                                                                    True -> applyDupUnary v u tU st
+                                                                                    False ->
+                                                                                        case andB (isOp1TagW32 tV) (geW32 tU tagDupBase) of
+                                                                                            True -> applyDupUnary u v tV st
+                                                                                            False ->
+                                                                                                let uL = p1CellsW32 st
+                                                                                                    uR = addW32 uL w1
+                                                                                                    vL = addW32 uL w2
+                                                                                                    vR = addW32 uL w3
+                                                                                                    t1 = trieInsert trieDepth uL tV (p1Tags st)
+                                                                                                    t2 = trieInsert trieDepth uR tV t1
+                                                                                                    t3 = trieInsert trieDepth vL tU t2
+                                                                                                    t4 = trieInsert trieDepth vR tU t3
+                                                                                                    t5 = trieInsert trieDepth u tagFwd t4
+                                                                                                    t6 = trieInsert trieDepth v tagFwd t5
+                                                                                                    p0 = p1Ports st
+                                                                                                    p1 = trieInsert trieDepth (packEp uL w0) u1 p0
+                                                                                                    p2 = trieInsert trieDepth (packEp uL w1) (packEp vL w1) p1
+                                                                                                    p3 = trieInsert trieDepth (packEp uL w2) (packEp vR w1) p2
+                                                                                                    p4 = trieInsert trieDepth (packEp uL w3) pV p3
+                                                                                                    p5 = trieInsert trieDepth (packEp uR w0) u2 p4
+                                                                                                    p6 = trieInsert trieDepth (packEp uR w1) (packEp vL w2) p5
+                                                                                                    p7 = trieInsert trieDepth (packEp uR w2) (packEp vR w2) p6
+                                                                                                    p8 = trieInsert trieDepth (packEp uR w3) pV p7
+                                                                                                    p9 = trieInsert trieDepth (packEp vL w0) v1 p8
+                                                                                                    p10 = trieInsert trieDepth (packEp vL w1) (packEp uL w1) p9
+                                                                                                    p11 = trieInsert trieDepth (packEp vL w2) (packEp uR w1) p10
+                                                                                                    p12 = trieInsert trieDepth (packEp vL w3) pU p11
+                                                                                                    p13 = trieInsert trieDepth (packEp vR w0) v2 p12
+                                                                                                    p14 = trieInsert trieDepth (packEp vR w1) (packEp uL w2) p13
+                                                                                                    p15 = trieInsert trieDepth (packEp vR w2) (packEp uR w2) p14
+                                                                                                    p16 = trieInsert trieDepth (packEp vR w3) pU p15
+                                                                                                    f1 = trieInsert trieDepth (packEp u w1) (packEp uL w0) (p1Fwd st)
+                                                                                                    f2 = trieInsert trieDepth (packEp u w2) (packEp uR w0) f1
+                                                                                                    f3 = trieInsert trieDepth (packEp v w1) (packEp vL w0) f2
+                                                                                                    f4 = trieInsert trieDepth (packEp v w2) (packEp vR w0) f3
+                                                                                                 in Phase1State
+                                                                                                        { p1CellsNat = Succ (Succ (Succ (Succ (p1CellsNat st))))
+                                                                                                        , p1CellsW32 = addW32 uL w4
+                                                                                                        , p1Tags = t6
+                                                                                                        , p1Ports = p16
+                                                                                                        , p1Fwd = f4
+                                                                                                        , p1Fired = Succ (p1Fired st)
+                                                                                                        }
 
 rewriteAllPairs :: List Word32 -> Phase1State -> Phase1State
 rewriteAllPairs (u : v : rest) st = rewriteAllPairs rest (applyRewritePair u v st)
