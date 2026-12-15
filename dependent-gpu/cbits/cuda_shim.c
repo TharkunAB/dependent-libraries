@@ -40,6 +40,8 @@ typedef CUresult (*fn_cuModuleUnload)(CUmodule);
 typedef CUresult (*fn_cuModuleGetFunction)(CUfunction *, CUmodule, const char *);
 typedef CUresult (*fn_cuMemAlloc_v2)(CUdeviceptr *, size_t);
 typedef CUresult (*fn_cuMemFree_v2)(CUdeviceptr);
+typedef CUresult (*fn_cuMemHostAlloc)(void **, size_t, unsigned int);
+typedef CUresult (*fn_cuMemFreeHost)(void *);
 typedef CUresult (*fn_cuMemsetD8_v2)(CUdeviceptr, unsigned char, size_t);
 typedef CUresult (*fn_cuMemcpyHtoD_v2)(CUdeviceptr, const void *, size_t);
 typedef CUresult (*fn_cuMemcpyDtoH_v2)(void *, CUdeviceptr, size_t);
@@ -79,6 +81,8 @@ typedef struct CudaCtx {
     fn_cuModuleGetFunction cuModuleGetFunction;
     fn_cuMemAlloc_v2 cuMemAlloc;
     fn_cuMemFree_v2 cuMemFree;
+    fn_cuMemHostAlloc cuMemHostAlloc;
+    fn_cuMemFreeHost cuMemFreeHost;
     fn_cuMemsetD8_v2 cuMemsetD8;
     fn_cuMemcpyHtoD_v2 cuMemcpyHtoD;
     fn_cuMemcpyDtoH_v2 cuMemcpyDtoH;
@@ -120,6 +124,8 @@ CudaCtx *cuda_ctx_create(char *info_buf, size_t info_cap) {
     c->cuModuleGetFunction = (fn_cuModuleGetFunction)load_sym(lib, "cuModuleGetFunction");
     c->cuMemAlloc = (fn_cuMemAlloc_v2)load_sym(lib, "cuMemAlloc_v2");
     c->cuMemFree = (fn_cuMemFree_v2)load_sym(lib, "cuMemFree_v2");
+    c->cuMemHostAlloc = (fn_cuMemHostAlloc)load_sym(lib, "cuMemHostAlloc");
+    c->cuMemFreeHost = (fn_cuMemFreeHost)load_sym(lib, "cuMemFreeHost");
     c->cuMemsetD8 = (fn_cuMemsetD8_v2)load_sym(lib, "cuMemsetD8_v2");
     c->cuMemcpyHtoD = (fn_cuMemcpyHtoD_v2)load_sym(lib, "cuMemcpyHtoD_v2");
     c->cuMemcpyDtoH = (fn_cuMemcpyDtoH_v2)load_sym(lib, "cuMemcpyDtoH_v2");
@@ -523,6 +529,7 @@ typedef struct CudaINetProg {
     uint32_t cap_scalar;
     uint32_t seen_epoch;
     uint32_t h_pack_cap;
+    int h_pack_pinned;
     uint32_t *h_pack_buf;
     CUdeviceptr d_cells;
     CUdeviceptr d_actA;
@@ -632,9 +639,8 @@ CudaINetProg *cuda_inet_compile(
     if (coop_cuda && len_c > 0 && c->coop_launch) {
         if (c->cuModuleGetFunction(&p->fn_coop, p->mod, "inet_coop_loop") == 0) {
             int max_bpm = 0;
-            if (c->cuOccupancyMaxActiveBlocks(&max_bpm, p->fn_coop, 64, 0) == 0 && max_bpm > 0) {
-                int bpm = (max_bpm > 8) ? 8 : max_bpm;
-                p->coop_grid = (uint32_t)(c->sm_count * bpm);
+            if (c->cuOccupancyMaxActiveBlocks(&max_bpm, p->fn_coop, 128, 0) == 0 && max_bpm > 0) {
+                p->coop_grid = (uint32_t)(c->sm_count * max_bpm);
             } else {
                 p->fn_coop = NULL;
             }
@@ -666,7 +672,13 @@ void cuda_inet_destroy(CudaINetProg *p) {
     if (p->d_seen) c->cuMemFree(p->d_seen);
     if (p->d_free) c->cuMemFree(p->d_free);
     if (p->d_scalar) c->cuMemFree(p->d_scalar);
-    free(p->h_pack_buf);
+    if (p->h_pack_buf) {
+        if (p->h_pack_pinned && c->cuMemFreeHost) {
+            c->cuMemFreeHost(p->h_pack_buf);
+        } else {
+            free(p->h_pack_buf);
+        }
+    }
     if (p->mod) c->cuModuleUnload(p->mod);
     free(p);
 }
@@ -703,9 +715,27 @@ static int cuda_inet_loop(
 
     if (init_cells > 0) {
         if (p->h_pack_cap < init_cells) {
-            uint32_t *nb = (uint32_t *)realloc(p->h_pack_buf, (size_t)init_cells * 16);
-            if (!nb) return -5;
-            p->h_pack_buf = nb;
+            if (p->h_pack_buf) {
+                if (p->h_pack_pinned && c->cuMemFreeHost) {
+                    c->cuMemFreeHost(p->h_pack_buf);
+                } else {
+                    free(p->h_pack_buf);
+                }
+                p->h_pack_buf = NULL;
+                p->h_pack_cap = 0;
+                p->h_pack_pinned = 0;
+            }
+            void *nb = NULL;
+            size_t need_bytes = (size_t)init_cells * 16;
+            if (c->cuMemHostAlloc && c->cuMemHostAlloc(&nb, need_bytes, 0) == 0 && nb != NULL) {
+                p->h_pack_buf = (uint32_t *)nb;
+                p->h_pack_pinned = 1;
+            } else {
+                nb = malloc(need_bytes);
+                if (!nb) return -5;
+                p->h_pack_buf = (uint32_t *)nb;
+                p->h_pack_pinned = 0;
+            }
             p->h_pack_cap = init_cells;
         }
         cuda_pack_cells(init_cells, tags_in, ports_in, p->h_pack_buf);
@@ -729,7 +759,7 @@ static int cuda_inet_loop(
     init_ctrs[INET_CTR_TOUCHED] = 0u;
     init_ctrs[INET_CTR_OLDFP] = init_cells;
     init_ctrs[INET_CTR_LOOPMAX] = max_supersteps;
-    init_ctrs[INET_CTR_ACTTH] = (init_active <= 256u) ? 512u : 0xFFFFFFFFu;
+    init_ctrs[INET_CTR_ACTTH] = (init_active <= 512u) ? 1024u : 0xFFFFFFFFu;
     init_ctrs[INET_CTR_PARITY] = 0u;
     init_ctrs[INET_CTR_SOFTLIM] = max_cells;
     init_ctrs[INET_CTR_FHEAD] = 0u;
@@ -762,11 +792,11 @@ static int cuda_inet_loop(
         };
         uint32_t host_ctrs[INET_CTR_LEN];
 
-        /* Pass 1: if narrow start (<= 256 active pairs), launch 1 persistent block
-         * so low-parallelism chains finish at ~50 ns/barrier with zero cross-SM traffic. */
-        if (cur_active <= 256u) {
+        /* Pass 1: if narrow start (<= 512 active pairs), launch 1 persistent block
+         * of 128 threads so low-parallelism chains finish with zero cross-SM traffic. */
+        if (cur_active <= 512u) {
             c->cuEventRecord(p->ev0, NULL);
-            if (c->cuLaunchCooperativeKernel(p->fn_coop, 1, 1, 1, 64, 1, 1, 0, NULL, args_coop) != 0) {
+            if (c->cuLaunchCooperativeKernel(p->fn_coop, 1, 1, 1, 128, 1, 1, 0, NULL, args_coop) != 0) {
                 rc = -7;
             }
             c->cuEventRecord(p->ev1, NULL);
@@ -783,13 +813,19 @@ static int cuda_inet_loop(
             }
         }
 
-        /* Pass 2: if frontier grew > 512 (or started wide), run ALL remaining
-         * supersteps to normal form in ONE full-GPU cooperative grid launch. */
+        /* Pass 2: if frontier grew > 1024 (or started wide), run ALL remaining
+         * supersteps to normal form in ONE full-GPU cooperative grid launch.
+         * Scale grid blocks to workload arena size to minimize barrier latency on
+         * deep-step/narrow-tail workloads while keeping full SM occupancy on wide nets. */
         if (rc == 0 && cur_active > 0 && exact_steps < max_supersteps) {
             uint32_t wide_th = 0xFFFFFFFFu;
+            uint32_t grid_blocks = p->coop_grid;
+            if (max_pairs <= 1500000u && grid_blocks > (uint32_t)(c->sm_count * 4)) {
+                grid_blocks = (uint32_t)(c->sm_count * 4);
+            }
             c->cuMemcpyHtoD(p->d_ctrs + (size_t)INET_CTR_ACTTH * 4, &wide_th, 4);
             c->cuEventRecord(p->ev0, NULL);
-            if (c->cuLaunchCooperativeKernel(p->fn_coop, p->coop_grid, 1, 1, 64, 1, 1, 0, NULL, args_coop) != 0) {
+            if (c->cuLaunchCooperativeKernel(p->fn_coop, grid_blocks, 1, 1, 128, 1, 1, 0, NULL, args_coop) != 0) {
                 rc = -7;
             }
             c->cuEventRecord(p->ev1, NULL);
@@ -1009,14 +1045,26 @@ typedef struct CudaDeltaVMProg {
     CudaCtx *c;
     CUmodule mod;
     CUfunction fn;
+    CUfunction fn_warp;
     CUevent ev0;
     CUevent ev1;
     CUdeviceptr d_params;
     CUdeviceptr d_weights;
     uint64_t cap_weights;
+    uint32_t cached_w_len;
+    uint64_t cached_w_hash;
     CUdeviceptr d_state;
     uint64_t cap_state;
 } CudaDeltaVMProg;
+
+static uint64_t dvm_hash_weights(const uint32_t *w, uint32_t n) {
+    uint64_t h = 14695981039346656037ULL;
+    for (uint32_t i = 0; i < n; ++i) {
+        h ^= (uint64_t)w[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
 
 static int cuda_dvm_ensure(CudaCtx *c, CUdeviceptr *ptr, uint64_t *cap, uint64_t need) {
     if (need == 0) need = 4;
@@ -1071,6 +1119,9 @@ CudaDeltaVMProg *cuda_dvm_compile(
         cuda_dvm_destroy(p);
         return NULL;
     }
+    if (c->cuModuleGetFunction(&p->fn_warp, p->mod, "delta_looped_vm_warp") != 0) {
+        p->fn_warp = NULL;
+    }
     free(ptx);
 
     if (c->cuMemAlloc(&p->d_params, 16) != 0) {
@@ -1104,18 +1155,24 @@ int cuda_dvm_exec(
     CudaCtx *c = p->c;
     uint64_t w_bytes = (uint64_t)w_len * 4u;
     uint64_t s_bytes = (uint64_t)state_len * 4u;
+    uint64_t old_w_cap = p->cap_weights;
     if (cuda_dvm_ensure(c, &p->d_weights, &p->cap_weights, w_bytes) != 0 ||
         cuda_dvm_ensure(c, &p->d_state, &p->cap_state, s_bytes) != 0) {
         return -2;
     }
+    if (p->cap_weights != old_w_cap) p->cached_w_len = 0u;
 
     double t0 = cuda_now_ms();
     uint32_t params[4] = { batch, dk, ticks, w_stride };
+    uint64_t w_hash = dvm_hash_weights(weights, w_len);
+    int need_w_upload = (p->cached_w_len != w_len || p->cached_w_hash != w_hash);
     if (c->cuMemcpyHtoD(p->d_params, params, 16) != 0 ||
-        c->cuMemcpyHtoD(p->d_weights, weights, (size_t)w_bytes) != 0 ||
+        (need_w_upload && c->cuMemcpyHtoD(p->d_weights, weights, (size_t)w_bytes) != 0) ||
         c->cuMemcpyHtoD(p->d_state, state_io, (size_t)s_bytes) != 0) {
         return -3;
     }
+    p->cached_w_len = w_len;
+    p->cached_w_hash = w_hash;
 
     uint32_t len_p = 4u;
     uint32_t len_w = w_len;
@@ -1125,10 +1182,26 @@ int cuda_dvm_exec(
         &p->d_weights, &len_w,
         &p->d_state, &len_s
     };
+
+    const char *mode_env = getenv("DGPU_DVM_MODE");
+    CUfunction launch_fn = p->fn;
     uint32_t grid_x = (batch + 63u) / 64u;
+    uint32_t block_x = 64u;
+    unsigned int smem_bytes = 0u;
+
+    int force_thread = (mode_env && strcmp(mode_env, "thread") == 0);
+    int force_warp = (mode_env && strcmp(mode_env, "warp") == 0);
+
+    if (!force_thread && p->fn_warp && dk <= 1000u && (force_warp || batch < 2048u || (dk >= 300u && batch <= 8192u))) {
+        launch_fn = p->fn_warp;
+        grid_x = (batch + 3u) / 4u;
+        block_x = 128u;
+        smem_bytes = (unsigned int)(4u * 3u * dk * 4u);
+    }
+
     double tg0 = cuda_now_ms();
     if (p->ev0 && p->ev1 && c->cuEventRecord) c->cuEventRecord(p->ev0, NULL);
-    int rc = c->cuLaunchKernel(p->fn, grid_x, 1, 1, 64, 1, 1, 0, NULL, args, NULL);
+    int rc = c->cuLaunchKernel(launch_fn, grid_x, 1, 1, block_x, 1, 1, smem_bytes, NULL, args, NULL);
     if (rc != 0) return -4;
     if (p->ev0 && p->ev1 && c->cuEventRecord && c->cuEventSynchronize && c->cuEventElapsedTime) {
         c->cuEventRecord(p->ev1, NULL);

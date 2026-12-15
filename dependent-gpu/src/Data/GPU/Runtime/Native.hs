@@ -3,11 +3,11 @@
 {-# LANGUAGE ForeignFunctionInterface #-}
 {-# LANGUAGE GADTs #-}
 
-{- | Optional native GPU imperative shell over @wgpu-native@ and CUDA.
+{- | Optional native compute imperative shell over @wgpu-native@, CUDA, and x86-64 AVX-512.
 
-Enable native backends via Cabal flags @-f+wgpu@ and/or @-f+cuda@. When both
-flags are disabled (the default), this module still compiles with zero C,
-Vulkan, or CUDA dependencies so Haddock and WebAssembly builds work cleanly.
+Enable native backends via Cabal flags @-f+wgpu@, @-f+cuda@, and/or @-f+avx512@.
+When all flags are disabled (the default), this module still compiles with zero
+C, Vulkan, CUDA, or OpenMP dependencies so Haddock and WebAssembly builds work cleanly.
 -}
 module Data.GPU.Runtime.Native (
     Backend (..),
@@ -33,15 +33,17 @@ module Data.GPU.Runtime.Native (
     withDeltaVMProg,
     execDeltaVMBatch,
     execDeltaVMBatchRaw,
+    execDeltaVMBatchPtr,
 ) where
 
 import Data.GPU.DeltaVM (DeltaVMState (..), DeltaVMWeights (..))
 import Data.GPU.INet.Bridge (FlatINet (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Word (Word32)
+import Foreign.Ptr (Ptr)
 import GHC.List (List)
 
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 import Control.Exception (bracket)
 import Data.GPU.DeltaVM (packDeltaVMBatch, unpackDeltaVMBatch)
 import Data.GPU.INet.Bridge (epNone, tagFree)
@@ -50,22 +52,26 @@ import Data.GPU.Kernel.Dependent (
     KernelSpec (..),
     atomicCountKernel,
     deltaLoopedVMKernel,
-    inetCoopLoopKernel,
     inetGatherRootsKernel,
     inetLinkDiscoverKernel,
     inetRewriteKernel,
-    inetSmallLoopKernel,
     inetStepPrepKernel,
     reduceSumKernel,
     saxpyKernel,
     vecAddKernel,
  )
+#ifdef DEPENDENT_GPU_WGPU
+import Data.GPU.Kernel.Dependent (inetSmallLoopKernel)
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+import Data.GPU.Kernel.Dependent (inetCoopLoopKernel)
+#endif
 import Data.Word (Word64)
 import Foreign.C.String (CString, peekCString, withCString)
 import Foreign.C.Types (CDouble (..), CInt (..), CSize (..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (peekArray, pokeArray, withArray)
-import Foreign.Ptr (Ptr, castPtr, nullPtr)
+import Foreign.Ptr (castPtr, nullPtr)
 import Foreign.Storable (Storable, peek, sizeOf)
 #endif
 
@@ -74,16 +80,20 @@ import Data.GPU.Emit.WGSL (emitWGSL)
 #endif
 
 #ifdef DEPENDENT_GPU_CUDA
-import Data.GPU.Emit.CUDA (emitCUDA)
+import Data.GPU.Emit.CUDA (emitCUDA, emitDeltaVMWarpCUDA)
+#endif
+
+#ifdef DEPENDENT_GPU_AVX512
+import Data.GPU.Emit.AVX512 (emitAVX512, emitDeltaVMAVX512)
 #endif
 
 -- | Native compute backend selected at runtime for the same pure @KernelSpec@.
-data Backend = BackendWGSL | BackendCUDA
+data Backend = BackendWGSL | BackendCUDA | BackendAVX512
     deriving (Eq, Show)
 
--- | Backends compiled into this build via Cabal flags @wgpu@ and @cuda@.
+-- | Backends compiled into this build via Cabal flags @wgpu@, @cuda@, and @avx512@.
 supportedBackends :: List Backend
-supportedBackends = wgpuBackendList ++ cudaBackendList
+supportedBackends = wgpuBackendList ++ cudaBackendList ++ avx512BackendList
 
 wgpuBackendList :: List Backend
 #ifdef DEPENDENT_GPU_WGPU
@@ -99,6 +109,13 @@ cudaBackendList = [BackendCUDA]
 cudaBackendList = []
 #endif
 
+avx512BackendList :: List Backend
+#ifdef DEPENDENT_GPU_AVX512
+avx512BackendList = [BackendAVX512]
+#else
+avx512BackendList = []
+#endif
+
 #ifdef DEPENDENT_GPU_WGPU
 data WgpuCtx
 data WgpuINetProg
@@ -111,37 +128,59 @@ data CudaINetProg
 data CudaDeltaVMProg
 #endif
 
--- | Active native GPU handle tagged with its execution backend.
-#if defined(DEPENDENT_GPU_WGPU) && defined(DEPENDENT_GPU_CUDA)
-data GpuCtx = CtxWGSL (Ptr WgpuCtx) | CtxCUDA (Ptr CudaCtx)
-#elif defined(DEPENDENT_GPU_WGPU)
-data GpuCtx = CtxWGSL (Ptr WgpuCtx)
-#elif defined(DEPENDENT_GPU_CUDA)
-data GpuCtx = CtxCUDA (Ptr CudaCtx)
+#ifdef DEPENDENT_GPU_AVX512
+data AvxCtx
+data AvxINetProg
+data AvxDeltaVMProg
+#endif
+
+-- | Active native compute handle tagged with its execution backend.
+#if !defined(DEPENDENT_GPU_WGPU) && !defined(DEPENDENT_GPU_CUDA) && !defined(DEPENDENT_GPU_AVX512)
+data GpuCtx
+
+-- | Compiled reusable Interaction Calculus program handle.
+data INetProg
+
+-- | Compiled reusable DeltaNet Looped Transformer VM program handle.
+data DeltaVMProg
 #else
 data GpuCtx
+    = CtxDisabled
+#ifdef DEPENDENT_GPU_WGPU
+    | CtxWGSL (Ptr WgpuCtx)
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+    | CtxCUDA (Ptr CudaCtx)
+#endif
+#ifdef DEPENDENT_GPU_AVX512
+    | CtxAVX512 (Ptr AvxCtx)
 #endif
 
--- | Compiled reusable GPU Interaction Calculus program handle.
-#if defined(DEPENDENT_GPU_WGPU) && defined(DEPENDENT_GPU_CUDA)
-data INetProg = ProgWGSL (Ptr WgpuINetProg) | ProgCUDA (Ptr CudaINetProg)
-#elif defined(DEPENDENT_GPU_WGPU)
-data INetProg = ProgWGSL (Ptr WgpuINetProg)
-#elif defined(DEPENDENT_GPU_CUDA)
-data INetProg = ProgCUDA (Ptr CudaINetProg)
-#else
+-- | Compiled reusable Interaction Calculus program handle.
 data INetProg
+    = ProgDisabled
+#ifdef DEPENDENT_GPU_WGPU
+    | ProgWGSL (Ptr WgpuINetProg)
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+    | ProgCUDA (Ptr CudaINetProg)
+#endif
+#ifdef DEPENDENT_GPU_AVX512
+    | ProgAVX512 (Ptr AvxINetProg)
 #endif
 
--- | Compiled reusable GPU DeltaNet Looped Transformer VM program handle.
-#if defined(DEPENDENT_GPU_WGPU) && defined(DEPENDENT_GPU_CUDA)
-data DeltaVMProg = DvmWGSL (Ptr WgpuDeltaVMProg) | DvmCUDA (Ptr CudaDeltaVMProg)
-#elif defined(DEPENDENT_GPU_WGPU)
-data DeltaVMProg = DvmWGSL (Ptr WgpuDeltaVMProg)
-#elif defined(DEPENDENT_GPU_CUDA)
-data DeltaVMProg = DvmCUDA (Ptr CudaDeltaVMProg)
-#else
+-- | Compiled reusable DeltaNet Looped Transformer VM program handle.
 data DeltaVMProg
+    = DvmDisabled
+#ifdef DEPENDENT_GPU_WGPU
+    | DvmWGSL (Ptr WgpuDeltaVMProg)
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+    | DvmCUDA (Ptr CudaDeltaVMProg)
+#endif
+#ifdef DEPENDENT_GPU_AVX512
+    | DvmAVX512 (Ptr AvxDeltaVMProg)
+#endif
 #endif
 
 -- | Length-indexed host buffer handle enforcing static shape agreement.
@@ -394,6 +433,107 @@ foreign import ccall safe "cuda_dvm_exec"
         IO CInt
 #endif
 
+#ifdef DEPENDENT_GPU_AVX512
+foreign import ccall safe "avx_ctx_create"
+    c_avx_ctx_create :: CString -> CSize -> IO (Ptr AvxCtx)
+
+foreign import ccall safe "avx_ctx_destroy"
+    c_avx_ctx_destroy :: Ptr AvxCtx -> IO ()
+
+foreign import ccall safe "avx_run_compute"
+    c_avx_run_compute ::
+        Ptr AvxCtx ->
+        CString ->
+        CString ->
+        Word32 ->
+        Word32 ->
+        Ptr (Ptr ()) ->
+        Ptr Word64 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr () ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "avx_run_inet"
+    c_avx_run_inet ::
+        Ptr AvxCtx ->
+        CString ->
+        CString ->
+        CString ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "avx_inet_compile"
+    c_avx_inet_compile :: Ptr AvxCtx -> CString -> CString -> CString -> CString -> Ptr CDouble -> IO (Ptr AvxINetProg)
+
+foreign import ccall safe "avx_inet_destroy"
+    c_avx_inet_destroy :: Ptr AvxINetProg -> IO ()
+
+foreign import ccall safe "avx_inet_exec_roots"
+    c_avx_inet_exec_roots ::
+        Ptr AvxINetProg ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr CDouble ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "avx_dvm_compile"
+    c_avx_dvm_compile :: Ptr AvxCtx -> CString -> CString -> Ptr CDouble -> IO (Ptr AvxDeltaVMProg)
+
+foreign import ccall safe "avx_dvm_destroy"
+    c_avx_dvm_destroy :: Ptr AvxDeltaVMProg -> IO ()
+
+foreign import ccall safe "avx_dvm_exec"
+    c_avx_dvm_exec ::
+        Ptr AvxDeltaVMProg ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr CDouble ->
+        Ptr CDouble ->
+        IO CInt
+#endif
+
 withWgpuCtx :: (GpuCtx -> String -> IO a) -> IO a
 #ifdef DEPENDENT_GPU_WGPU
 withWgpuCtx action =
@@ -432,12 +572,32 @@ withCudaCtx action =
 withCudaCtx _ = error "dependent-gpu was built without -f+cuda (BackendCUDA disabled)"
 #endif
 
--- | Acquire a native GPU context for the chosen backend and report adapter info.
+withAvx512Ctx :: (GpuCtx -> String -> IO a) -> IO a
+#ifdef DEPENDENT_GPU_AVX512
+withAvx512Ctx action =
+    allocaBytes 512 $ \infoBuf ->
+        bracket
+            ( do
+                p <- c_avx_ctx_create infoBuf 512
+                if p == nullPtr
+                    then error "avx_ctx_create failed"
+                    else do
+                        info <- peekCString infoBuf
+                        pure (p, info)
+            )
+            (\(p, _) -> c_avx_ctx_destroy p)
+            (\(p, info) -> action (CtxAVX512 p) info)
+#else
+withAvx512Ctx _ = error "dependent-gpu was built without -f+avx512 (BackendAVX512 disabled)"
+#endif
+
+-- | Acquire a native compute context for the chosen backend and report adapter info.
 withGpuCtx :: Backend -> (GpuCtx -> String -> IO a) -> IO a
 withGpuCtx BackendWGSL = withWgpuCtx
 withGpuCtx BackendCUDA = withCudaCtx
+withGpuCtx BackendAVX512 = withAvx512Ctx
 
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 natToInt :: Nat -> Int
 natToInt Zero = 0
 natToInt (Succ n) = 1 + natToInt n
@@ -458,6 +618,7 @@ runComputeRaw ::
     Ptr () ->
     Ptr CDouble ->
     IO CInt
+runComputeRaw CtxDisabled _ _ _ _ _ _ _ _ _ _ _ _ = error "backend disabled"
 #ifdef DEPENDENT_GPU_WGPU
 runComputeRaw (CtxWGSL pCtx) spec cEntry workgroups _wgSize numBufs pInPtrs pSizes _pElems pRw outIdx pOut pMs =
     withCString (emitWGSL spec) $ \cWgsl ->
@@ -467,6 +628,11 @@ runComputeRaw (CtxWGSL pCtx) spec cEntry workgroups _wgSize numBufs pInPtrs pSiz
 runComputeRaw (CtxCUDA pCtx) spec cEntry workgroups wgSize numBufs pInPtrs pSizes pElems pRw outIdx pOut pMs =
     withCString (emitCUDA spec) $ \cCuda ->
         c_cuda_run_compute pCtx cCuda cEntry workgroups wgSize numBufs pInPtrs pSizes pElems pRw outIdx pOut pMs
+#endif
+#ifdef DEPENDENT_GPU_AVX512
+runComputeRaw (CtxAVX512 pCtx) spec cEntry workgroups _wgSize numBufs pInPtrs pSizes pElems pRw outIdx pOut pMs =
+    withCString (emitAVX512 spec) $ \cAvx ->
+        c_avx_run_compute pCtx cAvx cEntry workgroups numBufs pInPtrs pSizes pElems pRw outIdx pOut pMs
 #endif
 
 dispatchKernel ::
@@ -564,6 +730,7 @@ runINetRaw ::
     Ptr Word32 ->
     Ptr CDouble ->
     IO CInt
+runINetRaw CtxDisabled _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = error "backend disabled"
 #ifdef DEPENDENT_GPU_WGPU
 runINetRaw (CtxWGSL pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs =
     withCString (emitWGSL inetStepPrepKernel) $ \cPr ->
@@ -580,8 +747,16 @@ runINetRaw (CtxCUDA pCtx) maxCells bookEnd initCells maxPairs initActive maxAllo
                 withCString (emitCUDA inetCoopLoopKernel) $ \cLp ->
                     c_cuda_run_inet pCtx cPr cRw cLk cLp maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs
 #endif
+#ifdef DEPENDENT_GPU_AVX512
+runINetRaw (CtxAVX512 pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs =
+    withCString (emitAVX512 inetStepPrepKernel) $ \cPr ->
+        withCString (emitAVX512 inetRewriteKernel) $ \cRw ->
+            withCString (emitAVX512 inetLinkDiscoverKernel) $ \cLk ->
+                c_avx_run_inet pCtx cPr cRw cLk maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs
+#endif
 
 compileINetRaw :: GpuCtx -> IO (INetProg, Double)
+compileINetRaw CtxDisabled = error "backend disabled"
 #ifdef DEPENDENT_GPU_WGPU
 compileINetRaw (CtxWGSL pCtx) =
     alloca $ \pMs ->
@@ -612,13 +787,31 @@ compileINetRaw (CtxCUDA pCtx) =
                                     CDouble ms <- peek pMs
                                     pure (ProgCUDA p, ms)
 #endif
+#ifdef DEPENDENT_GPU_AVX512
+compileINetRaw (CtxAVX512 pCtx) =
+    alloca $ \pMs ->
+        withCString (emitAVX512 inetStepPrepKernel) $ \cPr ->
+            withCString (emitAVX512 inetRewriteKernel) $ \cRw ->
+                withCString (emitAVX512 inetLinkDiscoverKernel) $ \cLk ->
+                    withCString (emitAVX512 inetGatherRootsKernel) $ \cGt -> do
+                        p <- c_avx_inet_compile pCtx cPr cRw cLk cGt pMs
+                        if p == nullPtr
+                            then error "avx_inet_compile failed"
+                            else do
+                                CDouble ms <- peek pMs
+                                pure (ProgAVX512 p, ms)
+#endif
 
 destroyINetRaw :: INetProg -> IO ()
+destroyINetRaw ProgDisabled = pure ()
 #ifdef DEPENDENT_GPU_WGPU
 destroyINetRaw (ProgWGSL p) = c_wgpu_inet_destroy p
 #endif
 #ifdef DEPENDENT_GPU_CUDA
 destroyINetRaw (ProgCUDA p) = c_cuda_inet_destroy p
+#endif
+#ifdef DEPENDENT_GPU_AVX512
+destroyINetRaw (ProgAVX512 p) = c_avx_inet_destroy p
 #endif
 
 execINetRootsRaw ::
@@ -645,17 +838,21 @@ execINetRootsRaw ::
     Ptr CDouble ->
     Ptr CDouble ->
     IO CInt
+execINetRootsRaw ProgDisabled = error "backend disabled"
 #ifdef DEPENDENT_GPU_WGPU
 execINetRootsRaw (ProgWGSL p) = c_wgpu_inet_exec_roots p
 #endif
 #ifdef DEPENDENT_GPU_CUDA
 execINetRootsRaw (ProgCUDA p) = c_cuda_inet_exec_roots p
 #endif
+#ifdef DEPENDENT_GPU_AVX512
+execINetRootsRaw (ProgAVX512 p) = c_avx_inet_exec_roots p
+#endif
 #endif
 
 -- | Execute @vecAddKernel@ on two length-matched @DVec n Float@ buffers.
 runVecAdd :: forall {n :: Nat}. GpuCtx -> DVec n Float -> DVec n Float -> IO (DVec n Float, Double)
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 runVecAdd ctx (UnsafeDVec xs) (UnsafeDVec ys) = do
     let wg = (length xs + 63) `div` 64
     (out, ms) <- runBinaryKernel ctx vecAddKernel 64 wg xs ys
@@ -666,7 +863,7 @@ runVecAdd _ _ _ = error "dependent-gpu was built without native backends (-f+wgp
 
 -- | Execute @saxpyKernel@ (@2.5 * x + y@) on two length-matched @DVec n Float@ buffers.
 runSaxpy :: forall {n :: Nat}. GpuCtx -> DVec n Float -> DVec n Float -> IO (DVec n Float, Double)
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 runSaxpy ctx (UnsafeDVec xs) (UnsafeDVec ys) = do
     let wg = (length xs + 63) `div` 64
     (out, ms) <- runBinaryKernel ctx saxpyKernel 64 wg xs ys
@@ -677,7 +874,7 @@ runSaxpy _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu
 
 -- | Execute proof-checked @reduceSumKernel@ (64-element workgroup/block tree reduction).
 runReduceSum :: forall {n :: Nat}. GpuCtx -> DVec n Float -> IO (List Float, Double)
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 runReduceSum ctx (UnsafeDVec xs) = do
     let n = length xs
         numGroups = (n + 63) `div` 64
@@ -702,7 +899,7 @@ runReduceSum _ _ = error "dependent-gpu was built without native backends (-f+wg
 
 -- | Execute @atomicCountKernel@ (32-bit unsigned atomicAdd into 8 histogram bins).
 runAtomicCount :: forall {n :: Nat}. GpuCtx -> DVec n Word32 -> IO (List Word32, Double)
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 runAtomicCount ctx (UnsafeDVec xs) = do
     let n = length xs
         bins = 8 :: Int
@@ -732,7 +929,7 @@ runAtomicCount _ _ = error "dependent-gpu was built without native backends (-f+
 @inetRewriteKernel@ and @inetLinkDiscoverKernel@.
 -}
 runINetGPU :: GpuCtx -> FlatINet -> Int -> Int -> IO INetRunResult
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 runINetGPU ctx net maxCells maxSupersteps = do
     let bookEnd = natToInt (fiBookEnd net)
         maxAlloc = max 4 (natToInt (fiMaxTmpl net))
@@ -796,7 +993,7 @@ runINetGPU _ _ _ _ = error "dependent-gpu was built without native backends (-f+
 handle plus one-time shader/PTX compilation time in milliseconds.
 -}
 withINetProg :: GpuCtx -> (INetProg -> Double -> IO a) -> IO a
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 withINetProg ctx action =
     bracket
         (compileINetRaw ctx)
@@ -810,7 +1007,7 @@ withINetProg _ _ = error "dependent-gpu was built without native backends (-f+wg
 reduced root tags and 32-bit payloads along with pure GPU and end-to-end times.
 -}
 execINetRoots :: INetProg -> FlatINet -> Int -> Int -> Int -> IO INetRootResult
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 execINetRoots prog net maxCells maxPairs maxSupersteps = do
     let bookEnd = natToInt (fiBookEnd net)
         maxAlloc = max 4 (natToInt (fiMaxTmpl net))
@@ -880,8 +1077,9 @@ execINetRoots prog net maxCells maxPairs maxSupersteps = do
 execINetRoots _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
 #endif
 
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 compileDeltaVMRaw :: GpuCtx -> IO (DeltaVMProg, Double)
+compileDeltaVMRaw CtxDisabled = error "backend disabled"
 #ifdef DEPENDENT_GPU_WGPU
 compileDeltaVMRaw (CtxWGSL pCtx) =
     withCString (emitWGSL deltaLoopedVMKernel) $ \cSrc ->
@@ -896,7 +1094,7 @@ compileDeltaVMRaw (CtxWGSL pCtx) =
 #endif
 #ifdef DEPENDENT_GPU_CUDA
 compileDeltaVMRaw (CtxCUDA pCtx) =
-    withCString (emitCUDA deltaLoopedVMKernel) $ \cSrc ->
+    withCString (emitCUDA deltaLoopedVMKernel ++ "\n" ++ emitDeltaVMWarpCUDA) $ \cSrc ->
         withCString (kernelEntry deltaLoopedVMKernel) $ \cEntry ->
             alloca $ \pMs -> do
                 p <- c_cuda_dvm_compile pCtx cSrc cEntry pMs
@@ -906,13 +1104,29 @@ compileDeltaVMRaw (CtxCUDA pCtx) =
                         CDouble ms <- peek pMs
                         pure (DvmCUDA p, ms)
 #endif
+#ifdef DEPENDENT_GPU_AVX512
+compileDeltaVMRaw (CtxAVX512 pCtx) =
+    withCString emitDeltaVMAVX512 $ \cSrc ->
+        withCString "delta_looped_vm_avx512" $ \cEntry ->
+            alloca $ \pMs -> do
+                p <- c_avx_dvm_compile pCtx cSrc cEntry pMs
+                if p == nullPtr
+                    then error "avx_dvm_compile failed for delta_looped_vm_avx512"
+                    else do
+                        CDouble ms <- peek pMs
+                        pure (DvmAVX512 p, ms)
+#endif
 
 destroyDeltaVMRaw :: DeltaVMProg -> IO ()
+destroyDeltaVMRaw DvmDisabled = pure ()
 #ifdef DEPENDENT_GPU_WGPU
 destroyDeltaVMRaw (DvmWGSL p) = c_wgpu_dvm_destroy p
 #endif
 #ifdef DEPENDENT_GPU_CUDA
 destroyDeltaVMRaw (DvmCUDA p) = c_cuda_dvm_destroy p
+#endif
+#ifdef DEPENDENT_GPU_AVX512
+destroyDeltaVMRaw (DvmAVX512 p) = c_avx_dvm_destroy p
 #endif
 
 execDeltaVMRaw ::
@@ -928,11 +1142,15 @@ execDeltaVMRaw ::
     Ptr CDouble ->
     Ptr CDouble ->
     IO CInt
+execDeltaVMRaw DvmDisabled = error "backend disabled"
 #ifdef DEPENDENT_GPU_WGPU
 execDeltaVMRaw (DvmWGSL p) = c_wgpu_dvm_exec p
 #endif
 #ifdef DEPENDENT_GPU_CUDA
 execDeltaVMRaw (DvmCUDA p) = c_cuda_dvm_exec p
+#endif
+#ifdef DEPENDENT_GPU_AVX512
+execDeltaVMRaw (DvmAVX512 p) = c_avx_dvm_exec p
 #endif
 #endif
 
@@ -940,14 +1158,14 @@ execDeltaVMRaw (DvmCUDA p) = c_cuda_dvm_exec p
 one-time shader/PTX compilation time in milliseconds.
 -}
 withDeltaVMProg :: GpuCtx -> (DeltaVMProg -> Double -> IO a) -> IO a
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 withDeltaVMProg ctx action =
     bracket
         (compileDeltaVMRaw ctx)
         (\(p, _) -> destroyDeltaVMRaw p)
         (\(p, ms) -> action p ms)
 #else
-withDeltaVMProg _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+withDeltaVMProg _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda / -f+avx512)"
 #endif
 
 {- | Execute a pre-packed SoA batch buffer on 'DeltaVMProg', returning the
@@ -960,7 +1178,7 @@ execDeltaVMBatchRaw ::
     Word32 ->
     List Word32 ->
     IO (List Word32, Double, Double)
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 execDeltaVMBatchRaw prog batch weights ticks soaInit = do
     let dk = dwAlphabet weights
         wStride = dwTableStride weights
@@ -992,7 +1210,50 @@ execDeltaVMBatchRaw prog batch weights ticks soaInit = do
                             outFlat <- peekArray sLen pState
                             pure (outFlat, gpuMs, e2eMs)
 #else
-execDeltaVMBatchRaw _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+execDeltaVMBatchRaw _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda / -f+avx512)"
+#endif
+
+{- | Execute a pre-packed SoA batch buffer in-place from a raw 'Ptr' on
+'DeltaVMProg' without list marshaling, returning @(gpuMs, e2eMs)@.
+-}
+execDeltaVMBatchPtr ::
+    DeltaVMProg ->
+    Word32 ->
+    DeltaVMWeights ->
+    Word32 ->
+    Ptr Word32 ->
+    Word32 ->
+    IO (Double, Double)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
+execDeltaVMBatchPtr prog batch weights ticks pState sLen = do
+    let dk = dwAlphabet weights
+        wStride = dwTableStride weights
+        wFlat = dwFlatWeights weights
+        wLen = length wFlat
+    withArray wFlat $ \pWeights ->
+        alloca $ \pGpuMs ->
+            alloca $ \pE2EMs -> do
+                rc <-
+                    execDeltaVMRaw
+                        prog
+                        batch
+                        dk
+                        ticks
+                        wStride
+                        pWeights
+                        (fromIntegral wLen)
+                        pState
+                        sLen
+                        pGpuMs
+                        pE2EMs
+                if rc /= 0
+                    then error ("GPU DeltaVM pointer execution failed with code " ++ show rc)
+                    else do
+                        CDouble gpuMs <- peek pGpuMs
+                        CDouble e2eMs <- peek pE2EMs
+                        pure (gpuMs, e2eMs)
+#else
+execDeltaVMBatchPtr _ _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda / -f+avx512)"
 #endif
 
 {- | Execute a batch of @B@ independent 'DeltaVMState' instances in parallel on
@@ -1004,7 +1265,7 @@ execDeltaVMBatch ::
     Word32 ->
     List DeltaVMState ->
     IO DeltaVMRunResult
-#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA) || defined(DEPENDENT_GPU_AVX512)
 execDeltaVMBatch prog weights ticks states =
     case states of
         [] -> pure (DeltaVMRunResult [] 0 0)

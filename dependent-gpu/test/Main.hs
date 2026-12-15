@@ -48,7 +48,8 @@ import Data.GPU.DeltaVM.Comb (
     goiProbeScottBool,
     goiProbeScottNatAt,
  )
-import Data.GPU.Emit.CUDA (emitCUDA)
+import Data.GPU.Emit.AVX512 (emitAVX512, emitDeltaVMAVX512)
+import Data.GPU.Emit.CUDA (emitCUDA, emitDeltaVMWarpCUDA)
 import Data.GPU.Emit.WGSL (emitWGSL)
 import Data.GPU.INet.Bridge (
     BCITerm (..),
@@ -212,15 +213,27 @@ testPureCore = do
         "var<workgroup> shared_mem : array<f32, 64>;" `isInfixOf` wRed && "workgroupBarrier();" `isInfixOf` wRed
     assertTrue "emitCUDA reduceSumKernel emits __shared__ + __syncthreads" $
         "__shared__ float shared_mem[64];" `isInfixOf` cRed && "__syncthreads();" `isInfixOf` cRed
-    assertTrue "emitWGSL/CUDA atomicCountKernel emit atomicAdd" $
-        "array<atomic<u32>>" `isInfixOf` wAtm && "atomicAdd(&buf_1[bin], 1u);" `isInfixOf` wAtm && "atomicAdd(&buf_1[bin], 1u);" `isInfixOf` cAtm
+    assertTrue "emitWGSL/CUDA atomicCountKernel emit atomicAdd / warp-aggregated atomicAdd" $
+        "array<atomic<u32>>" `isInfixOf` wAtm
+            && "atomicAdd(&buf_1[bin], 1u);" `isInfixOf` wAtm
+            && "dgpu_warp_atomic_add_d1(&buf_1[bin]);" `isInfixOf` cAtm
     assertTrue "emitWGSL/CUDA inetRewriteKernel emit compact allocator + freeRing + FWD tombstone" $
         "0xFFFFFFFEu" `isInfixOf` wRw
             && "0xFFFFFFFEu" `isInfixOf` cRw
             && "atomicAdd(&buf_2[0u], 4u)" `isInfixOf` wRw
-            && "atomicAdd(&buf_2[0u], 4u)" `isInfixOf` cRw
+            && "dgpu_warp_atomic_add_uc(&buf_2[0u], 4u)" `isInfixOf` cRw
             && "atomicAdd(&buf_2[448u]" `isInfixOf` wRw
-            && "atomicAdd(&buf_2[512u]" `isInfixOf` cRw
+            && "dgpu_warp_atomic_add_uc(&buf_2[512u]" `isInfixOf` cRw
+    let aVec = emitAVX512 vecAddKernel
+        aRed = emitAVX512 reduceSumKernel
+        aRw = emitAVX512 inetRewriteKernel
+        aDvm = emitDeltaVMAVX512
+    assertTrue "emitAVX512 emits OpenMP SIMD, phased reduceSum, lock-free atomic INet, and 16-wide AVX-512 DeltaVM" $
+        "#pragma omp simd" `isInfixOf` aVec
+            && "shared_mem[64];" `isInfixOf` aRed
+            && "atomic_fetch_add_explicit(&buf_2[0u], 4u" `isInfixOf` aRw
+            && "_mm512_i32gather_epi32" `isInfixOf` aDvm
+            && "delta_looped_vm_avx512(" `isInfixOf` aDvm
     assertTrue "emitWGSL/CUDA inetLinkDiscoverKernel emit atomicLoad/in-place FWD chase" $
         "atomicLoad(&buf_2[0u])" `isInfixOf` wLk
             && "0xFFFFFFFCu" `isInfixOf` wLk
@@ -300,6 +313,29 @@ testPureCore = do
     checkProgNum "recursive treeSum(4, 3)" (mkTreeSumProg 4 3)
     checkProgNum "recursive fib(7)" (mkFibProg 7)
     checkProgNum "bitonicSort(depth=3, N=8, seed=17) sorted+checksum" (mkBitonicCheckProg 3 17)
+    -- Verify O(k) optimal DUP sharing on 2^16 = 65,536 compositions of period-5 permutation rot5:
+    let rot5E =
+            FLam "t"
+                $ FLetPair "a" "r1" (FVar "t")
+                $ FLetPair "b" "r2" (FVar "r1")
+                $ FLetPair "c" "r3" (FVar "r2")
+                $ FLetPair "d" "e" (FVar "r3")
+                $ FPair (FVar "b") (FPair (FVar "c") (FPair (FVar "d") (FPair (FVar "e") (FVar "a"))))
+        buildExp2 0 f inpE = FLetPair "x0" "_r" (FApp f inpE) (FVar "x0")
+        buildExp2 i f inpE =
+            let nm = "f" ++ show i
+             in FLet nm f (buildExp2 (i - 1) (FLam "x" (FApp (FVar nm) (FApp (FVar nm) (FVar "x")))) inpE)
+        inp5E = FPair (FNum 100) (FPair (FNum 101) (FPair (FNum 102) (FPair (FNum 103) (FNum 104))))
+        church16Net = compileProgram (FProg [] (buildExp2 (16 :: Int) rot5E inp5E))
+        church16Res = reduceINetCPU (natFromInt 64) church16Net
+        church16Got = readoutAllRoots roFuel (cpuTags church16Res) (cpuPorts church16Res) (fiRootCells church16Net)
+    assertTrue
+        ( printf
+            "Optimal DUP sharing churchExp2(k=16, 2^16=65536 rot5) == 101 in O(k) (steps=%d, inter=%d)"
+            (natToInt (cpuSupersteps church16Res))
+            (natToInt (cpuInteractions church16Res))
+        )
+        (church16Got == [RTNum 101] && natToInt (cpuSupersteps church16Res) <= 32 && natToInt (cpuInteractions church16Res) <= 400)
     checkProgNum "MicroHs SKI combinator arithmetic S' (+) (S' (+) (* 3) (+ 5)) (C (-) 2) 11" $
         FProg
             []
@@ -527,12 +563,16 @@ testPureCore = do
     -- Verify certified DeltaLoopedTP (6-layer LoopedTProgram + orthogonal-key DeltaNet RAM) pure core:
     let dvmWgsl = emitWGSL deltaLoopedVMKernel
         dvmCuda = emitCUDA deltaLoopedVMKernel
+        dvmWarpCuda = emitDeltaVMWarpCUDA
     assertTrue
         "emitWGSL deltaLoopedVMKernel emits 3-buffer WebGPU 1.0 shader"
         ("fn delta_looped_vm" `isInfixOf` dvmWgsl && "@binding(2)" `isInfixOf` dvmWgsl)
     assertTrue
-        "emitCUDA deltaLoopedVMKernel emits __global__ CUDA C kernel"
-        ("delta_looped_vm(" `isInfixOf` dvmCuda && "extern \"C\" __global__" `isInfixOf` dvmCuda)
+        "emitCUDA deltaLoopedVMKernel + emitDeltaVMWarpCUDA emit CUDA C kernels"
+        ( "delta_looped_vm(" `isInfixOf` dvmCuda
+            && "extern \"C\" __global__" `isInfixOf` dvmCuda
+            && "delta_looped_vm_warp(" `isInfixOf` dvmWarpCuda
+        )
 
     let checkDvmPure label graph cap ticks initStk expSt expPort expStk = do
             let g = goiGraphSize graph
@@ -1192,6 +1232,7 @@ main = do
     let backendsToRun = case mSel of
             Just "wgsl" -> filter (== BackendWGSL) supportedBackends
             Just "cuda" -> filter (== BackendCUDA) supportedBackends
+            Just "avx512" -> filter (== BackendAVX512) supportedBackends
             Just "none" -> []
             _ -> supportedBackends
     mapM_ testNativeBackend backendsToRun

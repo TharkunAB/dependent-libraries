@@ -42,6 +42,8 @@ module Data.GPU.Kernel.Dependent (
 
     -- * Concrete Dependent Haskell kernels
     wg64,
+    wg128,
+    wg256,
     vecAddKernel,
     saxpyKernel,
     reduceSumKernel,
@@ -415,6 +417,8 @@ type N8 = Succ (Succ (Succ (Succ N4)))
 type N16 = plus N8 N8
 type N32 = plus N16 N16
 type N64 = plus N32 N32
+type N128 = plus N64 N64
+type N256 = plus N128 N128
 
 s2 :: SNat N2
 s2 = SS (SS SZ)
@@ -433,55 +437,19 @@ s32 = SS (SS (SS (SS (SS (SS (SS (SS (SS (SS (SS (SS (SS (SS (SS (SS s16))))))))
 
 -- | Singleton for workgroup/block size 64.
 wg64 :: SNat N64
-wg64 =
-    SS
-        ( SS
-            ( SS
-                ( SS
-                    ( SS
-                        ( SS
-                            ( SS
-                                ( SS
-                                    ( SS
-                                        ( SS
-                                            ( SS
-                                                ( SS
-                                                    ( SS
-                                                        ( SS
-                                                            ( SS
-                                                                ( SS
-                                                                    ( SS
-                                                                        ( SS
-                                                                            ( SS
-                                                                                ( SS
-                                                                                    ( SS
-                                                                                        ( SS
-                                                                                            ( SS
-                                                                                                ( SS
-                                                                                                    (SS (SS (SS (SS (SS (SS (SS (SS s32))))))))
-                                                                                                )
-                                                                                            )
-                                                                                        )
-                                                                                    )
-                                                                                )
-                                                                            )
-                                                                        )
-                                                                    )
-                                                                )
-                                                            )
-                                                        )
-                                                    )
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
+wg64 = addSNat s32 s32
+
+addSNat :: forall {a :: Nat} {b :: Nat}. SNat a -> SNat b -> SNat (plus a b)
+addSNat SZ sb = sb
+addSNat (SS sa) sb = SS (addSNat sa sb)
+
+-- | Singleton for block size 128 (used by CUDA cooperative superstep loops).
+wg128 :: SNat N128
+wg128 = addSNat wg64 wg64
+
+-- | Singleton for block size 256.
+wg256 :: SNat N256
+wg256 = addSNat wg128 wg128
 
 nat0, nat1, nat2, nat3, nat4, nat5, nat6, nat7, nat8, nat9, nat10, nat11, nat12, nat13, nat14, nat15, nat16, nat20, nat32, nat64 :: Nat
 nat0 = Zero
@@ -2019,8 +1987,8 @@ inetLinkDiscoverKernel =
 --     SBarrier (WebGPU WGSL Naga uniformity-safe fast path when actCnt <= thresh).
 --   * isCoop = True: full-GPU multi-SM dynamic cooperative loop using
 --     SGridBarrier (CUDA cuLaunchCooperativeKernel running to completion in 1 launch).
-mkINetLoopKernel :: Bool -> List Char -> KernelSpec N64 N8 INetLoopCtx
-mkINetLoopKernel isCoop entryName =
+mkINetLoopKernel :: forall {wg :: Nat}. SNat wg -> NonZero wg -> Bool -> List Char -> KernelSpec wg N8 INetLoopCtx
+mkINetLoopKernel swg nzWg isCoop entryName =
     let hCells = BHere
         hActA = BThere BHere
         hActB = BThere (BThere BHere)
@@ -2133,8 +2101,8 @@ mkINetLoopKernel isCoop entryName =
                     ]
      in MkKernel
             { kernelEntry = entryName
-            , kernelWorkgroup = wg64
-            , kernelWorkgroupNZ = IsNonZero
+            , kernelWorkgroup = swg
+            , kernelWorkgroupNZ = nzWg
             , kernelBindings =
                 VCons
                     (MkBinding ReadWrite TyU32)
@@ -2168,15 +2136,16 @@ active frontier fits within the configured threshold, eliminating host submit
 round-trips on narrow phases in WebGPU WGSL.
 -}
 inetSmallLoopKernel :: KernelSpec N64 N8 INetLoopCtx
-inetSmallLoopKernel = mkINetLoopKernel False "inet_small_loop"
+inetSmallLoopKernel = mkINetLoopKernel wg64 IsNonZero False "inet_small_loop"
 
 {- | Full-GPU multi-SM cooperative persistent superstep kernel for CUDA.
 
 Executes arbitrary superstep chains to completion inside one
-@cuLaunchCooperativeKernel@ dispatch using @cooperative_groups::this_grid().sync()@.
+@cuLaunchCooperativeKernel@ dispatch using @cooperative_groups::this_grid().sync()@
+with 128 threads per block for high SM occupancy and low grid-barrier latency.
 -}
-inetCoopLoopKernel :: KernelSpec N64 N8 INetLoopCtx
-inetCoopLoopKernel = mkINetLoopKernel True "inet_coop_loop"
+inetCoopLoopKernel :: KernelSpec N128 N8 INetLoopCtx
+inetCoopLoopKernel = mkINetLoopKernel wg128 IsNonZero True "inet_coop_loop"
 
 -- Gather-roots context (4 buffers):
 --   buf_0: cells     (ReadOnly,  u32, stride 4 per cell)

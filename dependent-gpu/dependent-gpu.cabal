@@ -27,6 +27,7 @@ extra-doc-files:
   README.md
 
 extra-source-files:
+  cbits/avx512_shim.c
   cbits/cuda_shim.c
   cbits/wgpu_shim.c
   examples/verifiedDepth4.comb
@@ -59,10 +60,16 @@ flag cuda
   default: False
   manual: True
 
+flag avx512
+  description: Enable the native x86-64 AVX-512 + OpenMP CPU backend via gcc and dlopen.
+  default: False
+  manual: True
+
 library
   exposed-modules:
     Data.GPU.DeltaVM
     Data.GPU.DeltaVM.Comb
+    Data.GPU.Emit.AVX512
     Data.GPU.Emit.CUDA
     Data.GPU.Emit.WGSL
     Data.GPU.INet.Bridge
@@ -90,6 +97,12 @@ library
   if flag(cuda)
     cpp-options: -DDEPENDENT_GPU_CUDA
     c-sources: cbits/cuda_shim.c
+    cc-options: -O2
+    extra-libraries: dl
+
+  if flag(avx512)
+    cpp-options: -DDEPENDENT_GPU_AVX512
+    c-sources: cbits/avx512_shim.c
     cc-options: -O2
     extra-libraries: dl
 
