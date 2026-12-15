@@ -1,14 +1,17 @@
 cabal-version: 3.0
 name: dependent-math
-version: 0.4.1.0
-synopsis: Relations, algebra, automata, lambda/combinator calculi, logic, and categories
+version: 0.5.0.0
+synopsis: Relations, algebra, matrices, combinatory logic, realizability, and categories
 description:
   Certified isomorphisms and embeddings, binary relation and total-order
-  bundles, algebraic structures and homomorphisms, finite equality-constrained
-  tree automata, de Bruijn lambda calculus and Tromp BLC, unified combinator
-  and Iota calculi, Hilbert/substructural logic, Edinburgh LF tree and DAG
-  proof checkers, Goedel System T normalization and confluence, retained value
-  witnesses, and setoid-enriched categorical foundations built on
+  bundles, algebraic structures, semirings, dimension-indexed semiring
+  matrices, finite equality-constrained tree automata, de Bruijn lambda
+  calculus, Tromp BLC, Scott encodings, unified combinator and Iota calculi,
+  total/substructural/exponential combinatory algebras, Geometry of Interaction
+  token machines and Lafont interaction combinators, Hilbert/substructural,
+  Edinburgh LF, Goedel System T, and intuitionistic adjoint logic, retained
+  value witnesses, slice categories, triposes, realizability assemblies, CwFs,
+  realizability toposes, and setoid-enriched categorical foundations built on
   @dependent-base@.
 
 homepage: https://github.com/TharkunAB/dependent-libraries
@@ -154,7 +157,9 @@ test-suite dependent-math-laws
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+    AdjointRealizabilityLaws
     CategoryLaws
+    CombinatoryLinearLaws
     CombLambdaLaws
     LatticeFixtures
     LogicLaws

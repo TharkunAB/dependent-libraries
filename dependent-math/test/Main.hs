@@ -6,8 +6,10 @@
 
 module Main (main) where
 
+import AdjointRealizabilityLaws (checkAdjointRealizabilityLaws)
 import CategoryLaws (checkCategoryTheory)
 import CombLambdaLaws (checkCombLambdaLaws)
+import CombinatoryLinearLaws (checkCombinatoryLinearLaws)
 import Control.Exception (ErrorCall, evaluate, try)
 import Data.Algebra.Dependent qualified as Alg
 import Data.Bool.Dependent ((||) (..))
@@ -1315,6 +1317,6 @@ checkPrefixBit =
 main :: IO ()
 main = do
     strictOrdersOk <- checkIntWordOrderStrictness
-    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws && checkLogicLaws
+    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws && checkLogicLaws && checkCombinatoryLinearLaws && checkAdjointRealizabilityLaws
         then pure ()
         else fail "dependent-math test suite failed"
