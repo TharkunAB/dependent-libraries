@@ -20,6 +20,8 @@ module Data.GPU.INet.CombLoader (
     parseCombV84,
 
     -- * Lowering to functional Interaction Calculus programs
+    CombLoweringMode (..),
+    combModuleToFProgWith,
     combModuleToFProg,
 
     -- * Result observers for Scott-encoded and scalar normal forms
@@ -487,6 +489,74 @@ reifyNeu !vid (HNIf c t f) =
         (f', vid3) = reifyHOAS vid2 f
      in (FIf c' t' f', vid3)
 
+-- | Lowering mode selecting pure Interaction Combinators vs hardware GPU ALU cells.
+data CombLoweringMode
+    = {- | Lower strictly pure combinators (@CON@/@DUP@/@ERA@/@REF@/@CLO@) with zero
+      @NUM@/@OP2@/@SWI@ hardware cells, suitable for graph rendering and pure GoI pipelines.
+      -}
+      PureCombinators
+    | {- | Lower integer/character literals and arithmetic/comparison primitives directly
+      to unboxed 32-bit hardware @NUM@/@OP2@/@SWI@ GPU cells.
+      -}
+      HardwarePrimops
+    deriving (Eq, Show)
+
+supportedHardwarePrims :: [String]
+supportedHardwarePrims =
+    [ "seq"
+    , "=="
+    , "/="
+    , "<"
+    , "<="
+    , ">"
+    , ">="
+    , "+"
+    , "+#"
+    , "-"
+    , "-#"
+    , "*"
+    , "*#"
+    , "xor"
+    , "xorI#"
+    , "and"
+    , "andI#"
+    , "or"
+    , "orI#"
+    , "shr"
+    , "shl"
+    , "min"
+    , "max"
+    , "==#"
+    , "/=#"
+    , "<#"
+    , "<=#"
+    , ">#"
+    , ">=#"
+    ]
+
+validateExprForMode :: CombLoweringMode -> LoadedCombExpr -> Either String ()
+validateExprForMode mode = go
+  where
+    go (LCComb _) = Right ()
+    go (LCVar _) = Right ()
+    go (LCApp f a) = go f >> go a
+    go (LCInt n) = case mode of
+        PureCombinators ->
+            Left ("PureCombinators mode forbids hardware integer literal " ++ show n ++ " (pass HardwarePrimops / --primops)")
+        HardwarePrimops -> Right ()
+    go (LCChar c) = case mode of
+        PureCombinators ->
+            Left ("PureCombinators mode forbids hardware character literal " ++ show c ++ " (pass HardwarePrimops / --primops)")
+        HardwarePrimops -> Right ()
+    go (LCPrim p) = case mode of
+        PureCombinators
+            | p == "seq" -> Right ()
+            | otherwise ->
+                Left ("PureCombinators mode forbids hardware primitive " ++ show p ++ " (pass HardwarePrimops / --primops)")
+        HardwarePrimops
+            | p `elem` supportedHardwarePrims -> Right ()
+            | otherwise -> Left ("Data.GPU.INet.CombLoader: unsupported primitive " ++ show p)
+
 lowerDef :: (String, LoadedCombExpr) -> (String, FExpr)
 lowerDef (name, LCApp (LCComb MCY) body) =
     let hv = hApp (evalToHOAS body) (HNeu (HNRef name))
@@ -496,9 +566,12 @@ lowerDef (name, body) =
     let (expr, _) = reifyHOAS 0 (evalToHOAS body)
      in (name, expr)
 
--- | Lower a loaded MicroHs / Combinate module into a compilable 'FProg'.
-combModuleToFProg :: LoadedCombModule -> FProg
-combModuleToFProg (LoadedCombModule rootName defs) =
+{- | Lower a loaded MicroHs / Combinate module into a compilable 'FProg' under
+the chosen 'CombLoweringMode'.
+-}
+combModuleToFProgWith :: CombLoweringMode -> LoadedCombModule -> Either String FProg
+combModuleToFProgWith mode (LoadedCombModule rootName defs) = do
+    mapM_ (validateExprForMode mode . snd) defs
     let lowered = map lowerDef defs
         -- Inline the root definition body as fpMain so scalar/constant roots
         -- reduce directly at the boundary port without waiting on a bare FRef.
@@ -506,10 +579,19 @@ combModuleToFProg (LoadedCombModule rootName defs) =
             Just (FRef next) | next /= n -> resolveRoot next
             Just body -> body
             Nothing -> FRef n
-     in FProg
+    Right
+        FProg
             { fpDefs = lowered
             , fpMain = resolveRoot rootName
             }
+
+{- | Lower a loaded MicroHs / Combinate module into a compilable 'FProg' using
+'HardwarePrimops' mode.
+-}
+combModuleToFProg :: LoadedCombModule -> FProg
+combModuleToFProg m = case combModuleToFProgWith HardwarePrimops m of
+    Right prog -> prog
+    Left err -> error err
 
 --------------------------------------------------------------------------------
 -- Result Observers for Scott-Encoded Values & Scalars

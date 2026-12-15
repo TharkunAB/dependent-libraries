@@ -27,9 +27,16 @@ import Data.GPU.INet.Bridge (
     tagEra,
     tagFwd,
     tagNum,
+    tagOp1Base,
+    tagOp2,
+    tagSwi,
  )
 import Data.GPU.INet.CombLoader (
+    CombLoweringMode (..),
+    LoadedCombExpr (..),
+    LoadedCombModule (..),
     combModuleToFProg,
+    combModuleToFProgWith,
     observeScottBool,
     observeScottNat,
     parseCombJson,
@@ -306,6 +313,32 @@ testPureCore = do
     checkLoadedEval ".comb v8.4 VerifiedTreeVec.verifiedTreeCount6 (64 leaves)" (parseCombV84 v6Comb) observeScottNat 28
     checkLoadedEval "JSON VerifiedTreeVec.verifiedTreeCount8 (256 leaves)" (parseCombJson v8Json) observeScottNat 84
     checkLoadedEval ".comb v8.4 VerifiedTreeVec.verifiedTreeCount8 (256 leaves)" (parseCombV84 v8Comb) observeScottNat 84
+
+    -- Verify CombLoweringMode: PureCombinators emits zero NUM/OP2/SWI/OP1 cells and rejects hardware primops.
+    let hasHwAluTag t = t == tagNum || t == tagOp2 || t == tagSwi || (t >= tagOp1Base && t < 32)
+    case parseCombV84 v6Comb >>= combModuleToFProgWith PureCombinators of
+        Left err -> do
+            putStrLn ("  FAIL: PureCombinators VerifiedTreeVec.verifiedTreeCount6: " ++ err)
+            exitFailure
+        Right pureProg ->
+            let pureNet = compileProgram pureProg
+             in assertTrue
+                    "CombLoweringMode PureCombinators emits 0 hardware NUM/OP2/SWI/OP1 cells on VerifiedTreeVec.count6"
+                    (not (any hasHwAluTag (fiTags pureNet)))
+    let hwSampleMod = LoadedCombModule "main" [("main", LCApp (LCApp (LCPrim "+") (LCInt 19)) (LCInt 23))]
+    assertTrue
+        "CombLoweringMode PureCombinators rejects hardware integer/primop module"
+        (case combModuleToFProgWith PureCombinators hwSampleMod of Left _ -> True; Right _ -> False)
+    assertTrue
+        "CombLoweringMode HardwarePrimops lowers (+ 19 23) == 42 to hardware NUM/OP2"
+        ( case combModuleToFProgWith HardwarePrimops hwSampleMod of
+            Right p ->
+                let n = compileProgram p
+                    r = reduceINetCPU (natFromInt 32) n
+                    got = readoutAllRoots roFuel (cpuTags r) (cpuPorts r) (fiRootCells n)
+                 in any (== tagNum) (fiTags n) && any (== tagOp2) (fiTags n) && got == [RTNum 42]
+            Left _ -> False
+        )
 
 loadExampleFile :: String -> IO String
 loadExampleFile name = do

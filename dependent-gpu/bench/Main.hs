@@ -12,8 +12,13 @@ bit-for-bit against the native Haskell reference before timing is reported.
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, xor, (.&.))
-import Data.GPU.INet.Bridge (FlatINet (..), tagNum)
-import Data.GPU.INet.CombLoader (combModuleToFProg, observeScottNat, parseCombV84)
+import Data.GPU.INet.Bridge (FlatINet (..), tagNum, tagOp1Base, tagOp2, tagSwi)
+import Data.GPU.INet.CombLoader (
+    CombLoweringMode (..),
+    combModuleToFProgWith,
+    observeScottNat,
+    parseCombV84,
+ )
 import Data.GPU.INet.Compile (
     CombExpr (..),
     CombOp (..),
@@ -496,50 +501,54 @@ runGpuBench prog net maxCells maxPairs maxSteps iters = do
         e2eMed = median (map irrE2EMs rs)
     pure (r0, gpuMed, e2eMed)
 
-runCpuSuite :: IORef Word32 -> Word32 -> Int -> IO ()
-runCpuSuite seedRef seed caps = do
+runCpuSuite :: CombLoweringMode -> IORef Word32 -> Word32 -> Int -> IO ()
+runCpuSuite combMode seedRef seed caps = do
     let parDepth = if caps <= 1 then 0 else 5
         sortParDepth = if caps <= 1 then 0 else 4
         chunks = if caps <= 1 then 1 else caps * 2
-    printf "\n=== GHC -O2 CPU Baseline (capabilities=%d, seed=%u) ===\n" caps seed
+    printf "\n=== GHC -O2 CPU Baseline (capabilities=%d, seed=%u, mode=%s) ===\n" caps seed (show combMode)
 
-    -- 1. treeSum
-    forM_ [14, 16, 18] $ \d -> do
-        (ans, ms) <- benchPure 5 seedRef (\s -> treeSumHsPar parDepth d s)
-        printf "  CPU(-N%d) treeSum(d=%2d, leaves=%6d)   ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
+    case combMode of
+        HardwarePrimops -> do
+            -- 1. treeSum
+            forM_ [14, 16, 18] $ \d -> do
+                (ans, ms) <- benchPure 5 seedRef (\s -> treeSumHsPar parDepth d s)
+                printf "  CPU(-N%d) treeSum(d=%2d, leaves=%6d)   ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
 
-    -- 2. bitonicSort
-    forM_ [8, 10, 12] $ \d -> do
-        (ans, ms) <- benchPure 5 seedRef (\s -> bitonicCheckHs sortParDepth d s)
-        printf "  CPU(-N%d) bitonicSort(d=%2d, N=%5d)   ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
+            -- 2. bitonicSort
+            forM_ [8, 10, 12] $ \d -> do
+                (ans, ms) <- benchPure 5 seedRef (\s -> bitonicCheckHs sortParDepth d s)
+                printf "  CPU(-N%d) bitonicSort(d=%2d, N=%5d)   ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
 
-    -- 3. SKI combinator batch (both combinator reducer & direct native Haskell)
-    forM_ [4096, 16384, 65536] $ \n -> do
-        (ansComb, msComb) <- benchPure 3 seedRef (\s -> sumRangePar chunks evalCombLane s 0 n)
-        (ansDir, msDir) <- benchPure 5 seedRef (\s -> sumRangePar chunks skiDirectLane s 0 n)
-        if ansComb /= ansDir
-            then do
-                putStrLn "  FAIL: SKI combinator vs direct Haskell mismatch!"
-                exitFailure
-            else
-                printf
-                    "  CPU(-N%d) SKI-batch(N=%5d)           sum=%10u  combEval=%8.3f ms | directNative=%8.3f ms\n"
-                    caps
-                    n
-                    ansComb
-                    msComb
-                    msDir
+            -- 3. SKI combinator batch (both combinator reducer & direct native Haskell)
+            forM_ [4096, 16384, 65536] $ \n -> do
+                (ansComb, msComb) <- benchPure 3 seedRef (\s -> sumRangePar chunks evalCombLane s 0 n)
+                (ansDir, msDir) <- benchPure 5 seedRef (\s -> sumRangePar chunks skiDirectLane s 0 n)
+                if ansComb /= ansDir
+                    then do
+                        putStrLn "  FAIL: SKI combinator vs direct Haskell mismatch!"
+                        exitFailure
+                    else
+                        printf
+                            "  CPU(-N%d) SKI-batch(N=%5d)           sum=%10u  combEval=%8.3f ms | directNative=%8.3f ms\n"
+                            caps
+                            n
+                            ansComb
+                            msComb
+                            msDir
 
-    -- 4. Recursive fib batch
-    forM_ [256, 1024] $ \n -> do
-        let fibLane i = fibHs (11 + (i .&. 3))
-        (ans, ms) <- benchPure 5 seedRef (\s -> sumRangePar chunks fibLane s 0 n)
-        printf "  CPU(-N%d) fib-batch(N=%4d, n=11..14)  sum=%10u  median=%8.3f ms\n" caps n ans ms
+            -- 4. Recursive fib batch
+            forM_ [256, 1024] $ \n -> do
+                let fibLane i = fibHs (11 + (i .&. 3))
+                (ans, ms) <- benchPure 5 seedRef (\s -> sumRangePar chunks fibLane s 0 n)
+                printf "  CPU(-N%d) fib-batch(N=%4d, n=11..14)  sum=%10u  median=%8.3f ms\n" caps n ans ms
+        PureCombinators ->
+            putStrLn "  (--pure-combinators: skipping hardware-ALU workloads; running strictly pure CON/DUP/ERA closures)"
 
     -- 5. Real verified proof-carrying .ohs closures (VerifiedTreeVec.hs) via evalFProg
-    v4Prog <- loadVerifiedComb "verifiedDepth4.comb"
-    v6Prog <- loadVerifiedComb "verifiedTreeCount6.comb"
-    v8Prog <- loadVerifiedComb "verifiedTreeCount8.comb"
+    v4Prog <- loadVerifiedComb combMode "verifiedDepth4.comb"
+    v6Prog <- loadVerifiedComb combMode "verifiedTreeCount6.comb"
+    v8Prog <- loadVerifiedComb combMode "verifiedTreeCount8.comb"
     forM_
         [ ("VerifiedTreeVec.depth4(1x)", 1 :: Int, v4Prog)
         , ("VerifiedTreeVec.depth4(32x)", 32, v4Prog)
@@ -559,8 +568,8 @@ evalVerifiedLane (FProg defs mainE) !s =
         VNum v -> v
         _ -> 0
 
-loadVerifiedComb :: String -> IO FProg
-loadVerifiedComb name = do
+loadVerifiedComb :: CombLoweringMode -> String -> IO FProg
+loadVerifiedComb mode name = do
     r1 <- tryIOError (readFile ("examples/" ++ name))
     s <- case r1 of
         Right content -> pure content
@@ -571,16 +580,26 @@ loadVerifiedComb name = do
                 Left err -> do
                     putStrLn ("  FAIL: could not read " ++ name ++ ": " ++ show err)
                     exitFailure
-    case parseCombV84 s of
+    case parseCombV84 s >>= combModuleToFProgWith mode of
         Left err -> do
-            putStrLn ("  FAIL: parseCombV84 " ++ name ++ ": " ++ err)
+            putStrLn ("  FAIL: loadVerifiedComb " ++ name ++ ": " ++ err)
             exitFailure
-        Right m -> pure (observeScottNat (combModuleToFProg m))
+        Right rawProg -> do
+            let hasHwAlu t = t == tagNum || t == tagOp2 || t == tagSwi || (t >= tagOp1Base && t < 32)
+            case mode of
+                PureCombinators ->
+                    let rawNet = compileProgram rawProg
+                     in if any hasHwAlu (fiTags rawNet)
+                            then do
+                                putStrLn ("  FAIL: PureCombinators emitted hardware ALU cell in " ++ name)
+                                exitFailure
+                            else pure (observeScottNat rawProg)
+                HardwarePrimops -> pure (observeScottNat rawProg)
 
-runGpuSuite :: Backend -> Word32 -> Bool -> IO ()
-runGpuSuite backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
+runGpuSuite :: CombLoweringMode -> Backend -> Word32 -> Bool -> IO ()
+runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
     withINetProg ctx $ \prog compileMs -> do
-        printf "\n=== Compiled GPU Interaction Calculus (%s | %s) ===\n" (show backend) adapterInfo
+        printf "\n=== Compiled GPU Interaction Calculus (%s | %s | mode=%s) ===\n" (show backend) adapterInfo (show combMode)
         printf "  One-time kernel compile: %.2f ms\n" compileMs
 
         let verifyNum label got expected =
@@ -590,119 +609,123 @@ runGpuSuite backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
                         printf "  FAIL: %s mismatch! got=%u expected=%u\n" label got expected
                         exitFailure
 
-        -- 1. treeSum
-        let treeConfigs =
-                if isSmallOnly
-                    then [(14, 2000000, 1000000)]
-                    else [(14, 2000000, 1000000), (16, 6000000, 2000000), (18, 22000000, 6000000)]
-        forM_ treeConfigs $ \(d, maxC, maxP) -> do
-            let expV = treeSumHsSeq d seed
-                net = compileProgram (mkTreeSumProg d seed)
-            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 512 3
-            let gotV = case (irrRootTags r, irrRootVals r) of
-                    ([t], [v]) | t == tagNum -> v
-                    _ -> 0xDEADBEEF
-            verifyNum ("treeSum d=" ++ show d) gotV expV
-            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
-            printf
-                "  GPU treeSum(d=%2d, leaves=%6d)     ans=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
-                d
-                ((1 :: Int) `shiftL` fromIntegral d)
-                gotV
-                (irrSupersteps r)
-                (irrInteractions r)
-                (irrFinalCells r)
-                gpuMs
-                mips
-                e2eMs
+        case combMode of
+            HardwarePrimops -> do
+                -- 1. treeSum
+                let treeConfigs =
+                        if isSmallOnly
+                            then [(14, 2000000, 1000000)]
+                            else [(14, 2000000, 1000000), (16, 6000000, 2000000), (18, 22000000, 6000000)]
+                forM_ treeConfigs $ \(d, maxC, maxP) -> do
+                    let expV = treeSumHsSeq d seed
+                        net = compileProgram (mkTreeSumProg d seed)
+                    (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 512 3
+                    let gotV = case (irrRootTags r, irrRootVals r) of
+                            ([t], [v]) | t == tagNum -> v
+                            _ -> 0xDEADBEEF
+                    verifyNum ("treeSum d=" ++ show d) gotV expV
+                    let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+                    printf
+                        "  GPU treeSum(d=%2d, leaves=%6d)     ans=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                        d
+                        ((1 :: Int) `shiftL` fromIntegral d)
+                        gotV
+                        (irrSupersteps r)
+                        (irrInteractions r)
+                        (irrFinalCells r)
+                        gpuMs
+                        mips
+                        e2eMs
 
-        -- 2. bitonicSort
-        let bitonicConfigs =
-                if isSmallOnly
-                    then [(8, 1000000, 500000)]
-                    else [(8, 1000000, 500000), (10, 5000000, 2000000), (12, 24000000, 6000000)]
-        forM_ bitonicConfigs $ \(d, maxC, maxP) -> do
-            let expV = bitonicCheckHs 0 d seed
-                net = compileProgram (mkBitonicCheckProg d seed)
-            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 1024 3
-            let gotV = case (irrRootTags r, irrRootVals r) of
-                    ([t], [v]) | t == tagNum -> v
-                    _ -> 0xDEADBEEF
-            verifyNum ("bitonicSort d=" ++ show d) gotV expV
-            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
-            printf
-                "  GPU bitonicSort(d=%2d, N=%5d)     ans=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
-                d
-                ((1 :: Int) `shiftL` fromIntegral d)
-                gotV
-                (irrSupersteps r)
-                (irrInteractions r)
-                (irrFinalCells r)
-                gpuMs
-                mips
-                e2eMs
+                -- 2. bitonicSort
+                let bitonicConfigs =
+                        if isSmallOnly
+                            then [(8, 1000000, 500000)]
+                            else [(8, 1000000, 500000), (10, 5000000, 2000000), (12, 24000000, 6000000)]
+                forM_ bitonicConfigs $ \(d, maxC, maxP) -> do
+                    let expV = bitonicCheckHs 0 d seed
+                        net = compileProgram (mkBitonicCheckProg d seed)
+                    (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 1024 3
+                    let gotV = case (irrRootTags r, irrRootVals r) of
+                            ([t], [v]) | t == tagNum -> v
+                            _ -> 0xDEADBEEF
+                    verifyNum ("bitonicSort d=" ++ show d) gotV expV
+                    let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+                    printf
+                        "  GPU bitonicSort(d=%2d, N=%5d)     ans=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                        d
+                        ((1 :: Int) `shiftL` fromIntegral d)
+                        gotV
+                        (irrSupersteps r)
+                        (irrInteractions r)
+                        (irrFinalCells r)
+                        gpuMs
+                        mips
+                        e2eMs
 
-        -- 3. SKI combinator batch
-        let skiConfigs =
-                if isSmallOnly
-                    then [(4096, 2000000, 1000000)]
-                    else [(4096, 2000000, 1000000), (16384, 6000000, 2000000), (65536, 24000000, 6000000)]
-        forM_ skiConfigs $ \(n, maxC, maxP) -> do
-            let expSum = sumRangePar 1 skiDirectLane seed 0 n
-                net = mkSKIBatchNet seed n
-            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 256 3
-            let allNums = all (== tagNum) (irrRootTags r)
-                gotSum = sum (irrRootVals r)
-            if not allNums
-                then do
-                    putStrLn "  FAIL: SKI batch root did not reduce to NUM!"
-                    exitFailure
-                else verifyNum ("SKI batch N=" ++ show n) gotSum expSum
-            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
-            printf
-                "  GPU SKI-batch(N=%5d)             sum=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
-                n
-                gotSum
-                (irrSupersteps r)
-                (irrInteractions r)
-                (irrFinalCells r)
-                gpuMs
-                mips
-                e2eMs
+                -- 3. SKI combinator batch
+                let skiConfigs =
+                        if isSmallOnly
+                            then [(4096, 2000000, 1000000)]
+                            else [(4096, 2000000, 1000000), (16384, 6000000, 2000000), (65536, 24000000, 6000000)]
+                forM_ skiConfigs $ \(n, maxC, maxP) -> do
+                    let expSum = sumRangePar 1 skiDirectLane seed 0 n
+                        net = mkSKIBatchNet seed n
+                    (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 256 3
+                    let allNums = all (== tagNum) (irrRootTags r)
+                        gotSum = sum (irrRootVals r)
+                    if not allNums
+                        then do
+                            putStrLn "  FAIL: SKI batch root did not reduce to NUM!"
+                            exitFailure
+                        else verifyNum ("SKI batch N=" ++ show n) gotSum expSum
+                    let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+                    printf
+                        "  GPU SKI-batch(N=%5d)             sum=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                        n
+                        gotSum
+                        (irrSupersteps r)
+                        (irrInteractions r)
+                        (irrFinalCells r)
+                        gpuMs
+                        mips
+                        e2eMs
 
-        -- 4. Recursive fib batch
-        let fibConfigs =
-                if isSmallOnly
-                    then [(256, 4000000, 1500000)]
-                    else [(256, 4000000, 1500000), (1024, 16000000, 4000000)]
-        forM_ fibConfigs $ \(n, maxC, maxP) -> do
-            let fibLane i = fibHs (11 + (i .&. 3))
-                expSum = sumRangePar 1 fibLane seed 0 n
-                net = mkFibBatchNet seed n 11
-            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 512 3
-            let allNums = all (== tagNum) (irrRootTags r)
-                gotSum = sum (irrRootVals r)
-            if not allNums
-                then do
-                    putStrLn "  FAIL: fib batch root did not reduce to NUM!"
-                    exitFailure
-                else verifyNum ("fib batch N=" ++ show n) gotSum expSum
-            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
-            printf
-                "  GPU fib-batch(N=%4d, n=11..14)    sum=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
-                n
-                gotSum
-                (irrSupersteps r)
-                (irrInteractions r)
-                (irrFinalCells r)
-                gpuMs
-                mips
-                e2eMs
+                -- 4. Recursive fib batch
+                let fibConfigs =
+                        if isSmallOnly
+                            then [(256, 4000000, 1500000)]
+                            else [(256, 4000000, 1500000), (1024, 16000000, 4000000)]
+                forM_ fibConfigs $ \(n, maxC, maxP) -> do
+                    let fibLane i = fibHs (11 + (i .&. 3))
+                        expSum = sumRangePar 1 fibLane seed 0 n
+                        net = mkFibBatchNet seed n 11
+                    (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 512 3
+                    let allNums = all (== tagNum) (irrRootTags r)
+                        gotSum = sum (irrRootVals r)
+                    if not allNums
+                        then do
+                            putStrLn "  FAIL: fib batch root did not reduce to NUM!"
+                            exitFailure
+                        else verifyNum ("fib batch N=" ++ show n) gotSum expSum
+                    let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+                    printf
+                        "  GPU fib-batch(N=%4d, n=11..14)    sum=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                        n
+                        gotSum
+                        (irrSupersteps r)
+                        (irrInteractions r)
+                        (irrFinalCells r)
+                        gpuMs
+                        mips
+                        e2eMs
+            PureCombinators ->
+                putStrLn "  (--pure-combinators: verified 0 hardware NUM/OP2/SWI cells in pure combinator bodies)"
 
         -- 5. Real verified proof-carrying .ohs closures (VerifiedTreeVec.hs)
-        v4Prog <- loadVerifiedComb "verifiedDepth4.comb"
-        v6Prog <- loadVerifiedComb "verifiedTreeCount6.comb"
-        v8Prog <- loadVerifiedComb "verifiedTreeCount8.comb"
+        v4Prog <- loadVerifiedComb combMode "verifiedDepth4.comb"
+        v6Prog <- loadVerifiedComb combMode "verifiedTreeCount6.comb"
+        v8Prog <- loadVerifiedComb combMode "verifiedTreeCount8.comb"
         let ohsConfigs =
                 if isSmallOnly
                     then
@@ -744,27 +767,33 @@ runGpuSuite backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
 forM_ :: (Monad m) => [a] -> (a -> m b) -> m ()
 forM_ xs f = mapM_ f xs
 
+parseCliArgs :: [String] -> (CombLoweringMode, Word32)
+parseCliArgs = go HardwarePrimops 42
+  where
+    go mode seed [] = (mode, seed)
+    go _ seed ("--primops" : rest) = go HardwarePrimops seed rest
+    go _ seed ("--pure-combinators" : rest) = go PureCombinators seed rest
+    go mode _ (s : rest) = go mode (read s :: Word32) rest
+
 main :: IO ()
 main = do
     args <- getArgs
-    let seedRaw = case args of
-            (s : _) -> read s :: Word32
-            [] -> 42
+    let (combMode, seedRaw) = parseCliArgs args
     seedRef <- newIORef seedRaw
     seed <- readIORef seedRef
     caps <- getNumCapabilities
 
     mMode <- lookupEnv "BENCH_MODE"
     case mMode of
-        Just "cpu" -> runCpuSuite seedRef seed caps
+        Just "cpu" -> runCpuSuite combMode seedRef seed caps
         Just "cuda" ->
             case filter (== BackendCUDA) supportedBackends of
-                [b] -> runGpuSuite b seed False
+                [b] -> runGpuSuite combMode b seed False
                 _ -> putStrLn "CUDA backend not enabled (-f+cuda)"
         Just "wgsl" ->
             case filter (== BackendWGSL) supportedBackends of
-                [b] -> runGpuSuite b seed True
+                [b] -> runGpuSuite combMode b seed True
                 _ -> putStrLn "WGSL backend not enabled (-f+wgpu)"
         _ -> do
-            runCpuSuite seedRef seed caps
-            mapM_ (\b -> runGpuSuite b seed (b == BackendWGSL)) supportedBackends
+            runCpuSuite combMode seedRef seed caps
+            mapM_ (\b -> runGpuSuite combMode b seed (b == BackendWGSL)) supportedBackends
