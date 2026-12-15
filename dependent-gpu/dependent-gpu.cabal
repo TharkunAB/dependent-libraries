@@ -31,10 +31,13 @@ extra-source-files:
   cbits/wgpu_shim.c
   examples/verifiedDepth4.comb
   examples/verifiedDepth4.json
+  examples/verifiedDepth4_superopt.comb
   examples/verifiedTreeCount6.comb
   examples/verifiedTreeCount6.json
+  examples/verifiedTreeCount6_superopt.comb
   examples/verifiedTreeCount8.comb
   examples/verifiedTreeCount8.json
+  examples/verifiedTreeCount8_superopt.comb
   examples/VerifiedTreeVec.hs
   js/webgpu_shim.mjs
 

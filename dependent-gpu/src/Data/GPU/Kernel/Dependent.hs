@@ -97,12 +97,15 @@ buffers (within the WebGPU core 8-buffer limit):
         0 = FREE, 1 = ROOT, 2 = ERA, 3 = CON, 4 = NUM (u32 val in word 2),
         5 = SWI, 6 = REF ((len << 20) | base in word 2),
         7 = CLO (env ep in word 2, template ref in word 3),
+        8 = SC1 (1-ary fused scalar supercombinator; out ep in word 2, (len << 20) | pc in word 3),
         16 + op = OP1(op) (out ep in word 2, curried u32 in word 3; op in 0..14),
         32 + op = OP2(op) (opcode in tag; op in 0..11),
-        64 + level = DUP(level), 0xFFFFFFFE = FWD (in-place forwarding tombstone).
+        48 + fn = SC1C(fn) (curried 2-ary fused scalar; out ep in word 2, lhs u32 in word 3; fn in 0..15),
+        64 + fn = SC2(fn) (2-ary fused scalar; directory fnId in tag; fn in 0..15),
+        128 + level = DUP(level), 0xFFFFFFFE = FWD (in-place forwarding tombstone).
       word 1 = SPrin endpoint (or fwd0 when tag == FWD).
       word 2 = SAux1 endpoint (or fwd1 when FWD, or u32 payload for NUM/REF).
-      word 3 = SAux2 endpoint (or fwd2 when FWD, or u32 payload for OP1/CLO).
+      word 3 = SAux2 endpoint (or fwd2 when FWD, or u32 payload for OP1/CLO/SC1/SC1C).
       Endpoints: 0xFFFFFFFF = NONE, 0xFFFFFFFE = EXT (template placeholder),
       otherwise `(cellId << 2) | slot` with `slot` in `{1 = SPrin, 2 = SAux1,
       3 = SAux2}` so `cells[ep]` addresses the port directly and
@@ -476,7 +479,7 @@ wg64 =
             )
         )
 
-nat0, nat1, nat2, nat3, nat4, nat5, nat6, nat7, nat8, nat9, nat10, nat11, nat12, nat13, nat16, nat20, nat32, nat64 :: Nat
+nat0, nat1, nat2, nat3, nat4, nat5, nat6, nat7, nat8, nat9, nat10, nat11, nat12, nat13, nat14, nat15, nat16, nat20, nat32, nat64 :: Nat
 nat0 = Zero
 nat1 = Succ nat0
 nat2 = Succ nat1
@@ -491,6 +494,8 @@ nat10 = Succ nat9
 nat11 = Succ nat10
 nat12 = Succ nat11
 nat13 = Succ nat12
+nat14 = Succ nat13
+nat15 = Succ nat14
 nat16 = plus nat8 nat8
 nat20 = plus nat16 nat4
 nat32 = plus nat16 nat16
@@ -641,13 +646,14 @@ wg1 = SS SZ
 --   buf_0: counters (ReadWriteAtomic, u32, 576 entries = 18 cache-line-aligned counters)
 type INetPrepCtx = VCons (MkBinding ReadWriteAtomic TyU32) VNil
 
--- Phase 1 context (6 buffers <= 8 WebGPU core limit):
---   buf_0: cells    (ReadWrite, u32, stride 4 per cell: [tag, p0, p1/pay, p2/pay])
---   buf_1: activeIn (ReadOnly,  u32, pairs [u0, v0, u1, v1, ...])
---   buf_2: counters (ReadWriteAtomic, u32, 576 entries)
---   buf_3: touched  (ReadWrite, u32, deduplicated neighbor cell IDs)
---   buf_4: seenStep (ReadWriteAtomic, u32, per-cell monotonic stepId stamp)
---   buf_5: freeRing (ReadWrite, u32, two-generation lock-free cell recycling ring)
+-- Phase 1 context (7 buffers <= 8 WebGPU core limit):
+--   buf_0: cells      (ReadWrite, u32, stride 4 per cell: [tag, p0, p1/pay, p2/pay])
+--   buf_1: activeIn   (ReadOnly,  u32, pairs [u0, v0, u1, v1, ...])
+--   buf_2: counters   (ReadWriteAtomic, u32, 576 entries)
+--   buf_3: touched    (ReadWrite, u32, deduplicated neighbor cell IDs)
+--   buf_4: seenStep   (ReadWriteAtomic, u32, per-cell monotonic stepId stamp)
+--   buf_5: freeRing   (ReadWrite, u32, two-generation lock-free cell recycling ring)
+--   buf_6: scalarCode (ReadOnly,  u32, fused 4-register scalar supercombinator bytecode)
 type INetRewriteCtx =
     VCons
         (MkBinding ReadWrite TyU32)
@@ -659,7 +665,10 @@ type INetRewriteCtx =
                     (MkBinding ReadWrite TyU32)
                     ( VCons
                         (MkBinding ReadWriteAtomic TyU32)
-                        (VCons (MkBinding ReadWrite TyU32) VNil)
+                        ( VCons
+                            (MkBinding ReadWrite TyU32)
+                            (VCons (MkBinding ReadOnly TyU32) VNil)
+                        )
                     )
                 )
             )
@@ -685,14 +694,15 @@ type INetLinkCtx =
             )
         )
 
--- Persistent superstep loop context (7 buffers <= 8 WebGPU core minimum):
---   buf_0: cells    (ReadWrite, u32, stride 4 per cell)
---   buf_1: actA     (ReadWrite, u32, ping-pong active pairs buffer A)
---   buf_2: actB     (ReadWrite, u32, ping-pong active pairs buffer B)
---   buf_3: counters (ReadWriteAtomic, u32, 576 entries)
---   buf_4: touched  (ReadWrite, u32, deduplicated neighbor cell IDs)
---   buf_5: seenStep (ReadWriteAtomic, u32, per-cell monotonic stepId stamp)
---   buf_6: freeRing (ReadWrite, u32, two-generation lock-free cell recycling ring)
+-- Persistent superstep loop context (8 buffers == WebGPU core minimum):
+--   buf_0: cells      (ReadWrite, u32, stride 4 per cell)
+--   buf_1: actA       (ReadWrite, u32, ping-pong active pairs buffer A)
+--   buf_2: actB       (ReadWrite, u32, ping-pong active pairs buffer B)
+--   buf_3: counters   (ReadWriteAtomic, u32, 576 entries)
+--   buf_4: touched    (ReadWrite, u32, deduplicated neighbor cell IDs)
+--   buf_5: seenStep   (ReadWriteAtomic, u32, per-cell monotonic stepId stamp)
+--   buf_6: freeRing   (ReadWrite, u32, two-generation lock-free cell recycling ring)
+--   buf_7: scalarCode (ReadOnly,  u32, fused 4-register scalar supercombinator bytecode)
 type INetLoopCtx =
     VCons
         (MkBinding ReadWrite TyU32)
@@ -706,7 +716,10 @@ type INetLoopCtx =
                         (MkBinding ReadWrite TyU32)
                         ( VCons
                             (MkBinding ReadWriteAtomic TyU32)
-                            (VCons (MkBinding ReadWrite TyU32) VNil)
+                            ( VCons
+                                (MkBinding ReadWrite TyU32)
+                                (VCons (MkBinding ReadOnly TyU32) VNil)
+                            )
                         )
                     )
                 )
@@ -805,7 +818,7 @@ epPort :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32 -> Nat -> GP
 epPort cell Zero = EShl cell nat2
 epPort cell slot = EBitOr (EShl cell nat2) (ELitU32 slot)
 
-tagFree, tagRoot, tagEra, tagCon, tagNum, tagSwi, tagRef, tagClo, tagOp1Base, tagOp2Base, tagDupBase, tagFwd, epNone, epExt :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32
+tagFree, tagRoot, tagEra, tagCon, tagNum, tagSwi, tagRef, tagClo, tagSc1, tagOp1Base, tagOp2Base, tagSc1CBase, tagSc2Base, tagDupBase, tagFwd, epNone, epExt :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32
 tagFree = ELitU32 nat0
 tagRoot = ELitU32 nat1
 tagEra = ELitU32 nat2
@@ -814,9 +827,12 @@ tagNum = ELitU32 nat4
 tagSwi = ELitU32 nat5
 tagRef = ELitU32 nat6
 tagClo = ELitU32 nat7
+tagSc1 = ELitU32 nat8
 tagOp1Base = ELitU32 nat16
 tagOp2Base = ELitU32 nat32
-tagDupBase = ELitU32 nat64
+tagSc1CBase = ELitU32Hex "48"
+tagSc2Base = ELitU32 nat64
+tagDupBase = ELitU32Hex "128"
 tagFwd = ELitU32Hex "0xFFFFFFFE"
 epNone = ELitU32Hex "0xFFFFFFFF"
 epExt = ELitU32Hex "0xFFFFFFFE"
@@ -825,15 +841,15 @@ epExt = ELitU32Hex "0xFFFFFFFE"
 tagHasAux1 :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32 -> GPUExpr ctx TyBool
 tagHasAux1 t =
     EOr
-        (EOr (EEq t tagCon) (EEq t tagSwi))
-        (EOr (EEq t tagClo) (EGe t tagOp1Base))
+        (EEq t tagCon)
+        (EAnd (EGe t tagSwi) (ENe t tagRef))
 
 -- True when live cell tag `t` stores an auxiliary endpoint in word 3 (`SAux2`).
 tagHasAux2 :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32 -> GPUExpr ctx TyBool
 tagHasAux2 t =
     EOr
         (EOr (EEq t tagCon) (EEq t tagSwi))
-        (EGe t tagOp2Base)
+        (EOr (EAnd (EGe t tagOp2Base) (ELt t tagSc1CBase)) (EGe t tagSc2Base))
 
 -- Shared Phase 1 rewrite body parameterized over storage buffer handles.
 emitINetPhase1Body ::
@@ -844,10 +860,12 @@ emitINetPhase1Body ::
     HasBinding ctx ReadWrite TyU32 ->
     HasBinding ctx ReadWriteAtomic TyU32 ->
     HasBinding ctx ReadWrite TyU32 ->
+    HasBinding ctx ReadOnly TyU32 ->
     GPUStmt ctx
-emitINetPhase1Body hCells loadPairUV hCtrs hTouched hSeen hFree =
+emitINetPhase1Body hCells loadPairUV hCtrs hTouched hSeen hFree hScalar =
     let wrCell p v = SWriteBuf WriteToRW hCells p v
         rdCell p = EReadBuf ReadFromRW hCells p
+        rdScalar p = EReadBuf ReadFromRO hScalar p
         wrTag c v = wrCell (epPort c nat0) v
         rdTag c = rdCell (epPort c nat0)
 
@@ -1024,8 +1042,10 @@ emitINetPhase1Body hCells loadPairUV hCtrs hTouched hSeen hFree =
                     )
 
         isOp1Tag t = EAnd (EGe t tagOp1Base) (ELt t tagOp2Base)
-        isOp2Tag t = EAnd (EGe t tagOp2Base) (ELt t tagDupBase)
-        isUnaryTag t = EOr (isOp1Tag t) (EEq t tagClo)
+        isOp2Tag t = EAnd (EGe t tagOp2Base) (ELt t tagSc1CBase)
+        isSc1CTag t = EAnd (EGe t tagSc1CBase) (ELt t tagSc2Base)
+        isSc2Tag t = EAnd (EGe t tagSc2Base) (ELt t tagDupBase)
+        isUnaryTag t = EOr (EOr (isOp1Tag t) (isSc1CTag t)) (EOr (EEq t tagClo) (EEq t tagSc1))
 
         -- Helper: ERA cell `eCell` erasing binary cell `bCell` (CON/DUP/OP2/SWI).
         -- Reuses 0-ary `eCell` in-place as `eL`, allocating only 1 cell `eR`.
@@ -1265,13 +1285,14 @@ emitINetPhase1Body hCells loadPairUV hCtrs hTouched hSeen hFree =
                     , emitPushDead1 "cl" cloC
                     ]
 
-        -- Helper: NUM `numC` currying binary OP2 `op2C` into OP1 in-place (0 allocations).
+        -- Helper: NUM `numC` currying binary OP2 (32+op -> 16+op) or SC2 (64+fn -> 48+fn)
+        -- in-place with zero allocations.
         emitNumOp2 numC op2C op2Tag =
             seqAll
                 [ SLetU32 "no2X" (rdCell (epPort numC nat2))
                 , SLetU32 "no2Rhs" (rdCell (epPort op2C nat2))
                 , SLetU32 "no2Out" (rdCell (epPort op2C nat3))
-                , wrTag numC (EAdd tagOp1Base (ESub op2Tag tagOp2Base))
+                , wrTag numC (ESub op2Tag (ELitU32 nat16))
                 , wrCell (epPort numC nat1) (EVar "no2Rhs")
                 , wrCell (epPort numC nat2) (EVar "no2Out")
                 , wrCell (epPort numC nat3) (EVar "no2X")
@@ -1281,6 +1302,149 @@ emitINetPhase1Body hCells loadPairUV hCtrs hTouched hSeen hFree =
                 , markTouchedCell "no2" numC
                 , emitPushDead1 "no2" op2C
                 ]
+
+        -- Helper: NUM `numC` evaluating a fused register-only scalar supercombinator
+        -- (`SC1` or curried `SC1C`) in GPU registers with zero allocations.
+        emitNumScalar numC scC descExpr arg0Expr arg1Expr =
+            let r0 = EVar "scR0"
+                r1 = EVar "scR1"
+                r2 = EVar "scR2"
+                r3 = EVar "scR3"
+                pc = EVar "scPc"
+                scEnd = EVar "scEnd"
+                ins = EVar "scIns"
+                op = EVar "scOp"
+                dst = EVar "scDst"
+                va = EVar "scVa"
+                vb = EVar "scVb"
+                vc = EVar "scVc"
+                res = EVar "scRes"
+                selReg idxE =
+                    ESelectU32
+                        (EEq idxE (ELitU32 nat0))
+                        r0
+                        ( ESelectU32
+                            (EEq idxE (ELitU32 nat1))
+                            r1
+                            (ESelectU32 (EEq idxE (ELitU32 nat2)) r2 r3)
+                        )
+             in seqAll
+                    [ SLetU32 "scDesc" descExpr
+                    , SVarU32 "scPc" (EBitAnd (EVar "scDesc") (ELitU32Hex "0x000FFFFF"))
+                    , SLetU32 "scEnd" (EAdd pc (EShr (EVar "scDesc") nat20))
+                    , SLetU32 "scOut" (rdCell (epPort scC nat2))
+                    , SVarU32 "scR0" arg0Expr
+                    , SVarU32 "scR1" arg1Expr
+                    , SVarU32 "scR2" (ELitU32 nat0)
+                    , SVarU32 "scR3" (ELitU32 nat0)
+                    , SWhile
+                        (ELt pc scEnd)
+                        ( seqAll
+                            [ SLetU32 "scIns" (rdScalar pc)
+                            , SAssignU32 "scPc" (EAdd pc (ELitU32 nat1))
+                            , SLetU32 "scOp" (EBitAnd ins (ELitU32 nat15))
+                            , SLetU32 "scImm" (EBitAnd (EShr ins nat4) (ELitU32 nat1))
+                            , SLetU32 "scDst" (EBitAnd (EShr ins nat5) (ELitU32 nat3))
+                            , SLetU32 "scA" (EBitAnd (EShr ins nat7) (ELitU32 nat3))
+                            , SLetU32 "scB" (EBitAnd (EShr ins nat9) (ELitU32 nat3))
+                            , SLetU32 "scVa" (selReg (EVar "scA"))
+                            , SVarU32 "scVb" (selReg (EVar "scB"))
+                            , SVarU32 "scRes" (ELitU32 nat0)
+                            , SIfElse
+                                (EEq op (ELitU32 nat12))
+                                ( seqAll
+                                    [ SAssignU32 "scRes" (rdScalar pc)
+                                    , SAssignU32 "scPc" (EAdd pc (ELitU32 nat1))
+                                    ]
+                                )
+                                ( SIfElse
+                                    (EEq op (ELitU32 nat13))
+                                    ( seqAll
+                                        [ SLetU32 "scC" (EBitAnd (EShr ins nat11) (ELitU32 nat3))
+                                        , SLetU32 "scVc" (selReg (EVar "scC"))
+                                        , SAssignU32 "scRes" (ESelectU32 (ENe vc (ELitU32 nat0)) va vb)
+                                        ]
+                                    )
+                                    ( SIfElse
+                                        (EEq op (ELitU32 nat14))
+                                        (SAssignU32 "scRes" va)
+                                        ( seqAll
+                                            [ SIf
+                                                (ENe (EVar "scImm") (ELitU32 nat0))
+                                                ( seqAll
+                                                    [ SAssignU32 "scVb" (rdScalar pc)
+                                                    , SAssignU32 "scPc" (EAdd pc (ELitU32 nat1))
+                                                    ]
+                                                )
+                                            , SIfElse
+                                                (EEq op (ELitU32 nat0))
+                                                (SAssignU32 "scRes" (EAdd va vb))
+                                                ( SIfElse
+                                                    (EEq op (ELitU32 nat1))
+                                                    (SAssignU32 "scRes" (ESub va vb))
+                                                    ( SIfElse
+                                                        (EEq op (ELitU32 nat2))
+                                                        (SAssignU32 "scRes" (EMul va vb))
+                                                        ( SIfElse
+                                                            (EEq op (ELitU32 nat3))
+                                                            (SAssignU32 "scRes" (EBitXor va vb))
+                                                            ( SIfElse
+                                                                (EEq op (ELitU32 nat4))
+                                                                (SAssignU32 "scRes" (EBitAnd va vb))
+                                                                ( SIfElse
+                                                                    (EEq op (ELitU32 nat5))
+                                                                    (SAssignU32 "scRes" (EBitOr va vb))
+                                                                    ( SIfElse
+                                                                        (EEq op (ELitU32 nat6))
+                                                                        (SAssignU32 "scRes" (ESelectU32 (ELt va vb) (ELitU32 nat1) (ELitU32 nat0)))
+                                                                        ( SIfElse
+                                                                            (EEq op (ELitU32 nat7))
+                                                                            (SAssignU32 "scRes" (ESelectU32 (EEq va vb) (ELitU32 nat1) (ELitU32 nat0)))
+                                                                            ( SIfElse
+                                                                                (EEq op (ELitU32 nat8))
+                                                                                (SAssignU32 "scRes" (EShrVar va vb))
+                                                                                ( SIfElse
+                                                                                    (EEq op (ELitU32 nat9))
+                                                                                    (SAssignU32 "scRes" (EShlVar va vb))
+                                                                                    ( SIfElse
+                                                                                        (EEq op (ELitU32 nat10))
+                                                                                        (SAssignU32 "scRes" (ESelectU32 (ELt va vb) va vb))
+                                                                                        (SAssignU32 "scRes" (ESelectU32 (ELt va vb) vb va))
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            ]
+                                        )
+                                    )
+                                )
+                            , SIfElse
+                                (EEq dst (ELitU32 nat0))
+                                (SAssignU32 "scR0" res)
+                                ( SIfElse
+                                    (EEq dst (ELitU32 nat1))
+                                    (SAssignU32 "scR1" res)
+                                    ( SIfElse
+                                        (EEq dst (ELitU32 nat2))
+                                        (SAssignU32 "scR2" res)
+                                        (SAssignU32 "scR3" res)
+                                    )
+                                )
+                            ]
+                        )
+                    , wrCell (epPort numC nat1) (EVar "scOut")
+                    , wrCell (epPort numC nat2) r0
+                    , wrCell (epPort scC nat2) (epPort numC nat1)
+                    , wrTag scC tagFwd
+                    , markTouchedCell "sc" numC
+                    , emitPushDead1 "sc" scC
+                    ]
 
         -- Helper: NUM `numC` evaluating curried OP1 `op1C` into NUM in-place (0 allocations).
         emitNumOp1 numC op1C op1Tag =
@@ -1428,15 +1592,40 @@ emitINetPhase1Body hCells loadPairUV hCtrs hTouched hSeen hFree =
                 (EGe otherTag tagDupBase)
                 (emitDupNullary otherC numC)
                 ( SIfElse
-                    (isOp2Tag otherTag)
+                    (EOr (isOp2Tag otherTag) (isSc2Tag otherTag))
                     (emitNumOp2 numC otherC otherTag)
                     ( SIfElse
                         (isOp1Tag otherTag)
                         (emitNumOp1 numC otherC otherTag)
                         ( SIfElse
-                            (EEq otherTag tagSwi)
-                            (emitNumSwi numC otherC)
-                            (seqAll [wrTag numC tagFree, wrTag otherC tagFree, emitPushDead2 "ni" numC otherC])
+                            (EOr (EEq otherTag tagSc1) (isSc1CTag otherTag))
+                            ( seqAll
+                                [ SLetU32 "scNumV" (rdCell (epPort numC nat2))
+                                , SLetU32 "scPay" (rdCell (epPort otherC nat3))
+                                , SVarU32 "scD" (ELitU32 nat0)
+                                , SVarU32 "scA0" (ELitU32 nat0)
+                                , SVarU32 "scA1" (ELitU32 nat0)
+                                , SIfElse
+                                    (EEq otherTag tagSc1)
+                                    ( seqAll
+                                        [ SAssignU32 "scD" (EVar "scPay")
+                                        , SAssignU32 "scA0" (EVar "scNumV")
+                                        ]
+                                    )
+                                    ( seqAll
+                                        [ SAssignU32 "scD" (rdScalar (ESub otherTag tagSc1CBase))
+                                        , SAssignU32 "scA0" (EVar "scPay")
+                                        , SAssignU32 "scA1" (EVar "scNumV")
+                                        ]
+                                    )
+                                , emitNumScalar numC otherC (EVar "scD") (EVar "scA0") (EVar "scA1")
+                                ]
+                            )
+                            ( SIfElse
+                                (EEq otherTag tagSwi)
+                                (emitNumSwi numC otherC)
+                                (seqAll [wrTag numC tagFree, wrTag otherC tagFree, emitPushDead2 "ni" numC otherC])
+                            )
                         )
                     )
                 )
@@ -1596,10 +1785,10 @@ emitINetPhase1Body hCells loadPairUV hCtrs hTouched hSeen hFree =
                                                         (EEq vTV tagNum)
                                                         (emitNumInteract vV vU vTU)
                                                         ( SIfElse
-                                                            (EAnd (isOp1Tag vTU) (EGe vTV tagDupBase))
+                                                            (EAnd (isUnaryTag vTU) (EGe vTV tagDupBase))
                                                             (emitDupUnary vV vU vTU)
                                                             ( SIfElse
-                                                                (EAnd (isOp1Tag vTV) (EGe vTU tagDupBase))
+                                                                (EAnd (isUnaryTag vTV) (EGe vTU tagDupBase))
                                                                 (emitDupUnary vU vV vTV)
                                                                 emitCommute
                                                             )
@@ -1732,9 +1921,10 @@ emitINetPhase2Body hCells writeNextAct hCtrs crTu hTouched crFr hFree =
 
 {- | Phase 1 of the lock-free Interaction Calculus superstep: rewrites all active
 pairs in parallel via a grid-stride loop over the unified 16-byte cell arena
-with in-place forwarding, 0-ary reuse, and two-generation freelist recycling.
+with in-place forwarding, 0-ary reuse, two-generation freelist recycling, and
+fused register-only scalar supercombinator bytecode execution.
 -}
-inetRewriteKernel :: KernelSpec N64 N6 INetRewriteCtx
+inetRewriteKernel :: KernelSpec N64 N7 INetRewriteCtx
 inetRewriteKernel =
     let hCells = BHere
         hActIn = BThere BHere
@@ -1742,6 +1932,7 @@ inetRewriteKernel =
         hTouched = BThere (BThere (BThere BHere))
         hSeen = BThere (BThere (BThere (BThere BHere)))
         hFree = BThere (BThere (BThere (BThere (BThere BHere))))
+        hScalar = BThere (BThere (BThere (BThere (BThere (BThere BHere)))))
         loadUV idxE =
             seqAll
                 [ SAssignU32 "u" (EReadBuf ReadFromRO hActIn (EShl idxE nat1))
@@ -1762,7 +1953,10 @@ inetRewriteKernel =
                                 (MkBinding ReadWrite TyU32)
                                 ( VCons
                                     (MkBinding ReadWriteAtomic TyU32)
-                                    (VCons (MkBinding ReadWrite TyU32) VNil)
+                                    ( VCons
+                                        (MkBinding ReadWrite TyU32)
+                                        (VCons (MkBinding ReadOnly TyU32) VNil)
+                                    )
                                 )
                             )
                         )
@@ -1773,7 +1967,7 @@ inetRewriteKernel =
                     [ SLetU32 "actCnt" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrActIn)
                     , SIf
                         (ENe (EVar "actCnt") (ELitU32 nat0))
-                        (emitINetPhase1Body hCells loadUV hCtrs hTouched hSeen hFree)
+                        (emitINetPhase1Body hCells loadUV hCtrs hTouched hSeen hFree hScalar)
                     ]
             }
 
@@ -1816,12 +2010,12 @@ inetLinkDiscoverKernel =
                     ]
             }
 
--- Shared persistent superstep loop generator (7 buffers <= 8 WebGPU core limit):
+-- Shared persistent superstep loop generator (8 buffers == WebGPU core minimum):
 --   * isCoop = False: 1-workgroup statically uniform 64-step loop using
 --     SBarrier (WebGPU WGSL Naga uniformity-safe fast path when actCnt <= thresh).
 --   * isCoop = True: full-GPU multi-SM dynamic cooperative loop using
 --     SGridBarrier (CUDA cuLaunchCooperativeKernel running to completion in 1 launch).
-mkINetLoopKernel :: Bool -> List Char -> KernelSpec N64 N7 INetLoopCtx
+mkINetLoopKernel :: Bool -> List Char -> KernelSpec N64 N8 INetLoopCtx
 mkINetLoopKernel isCoop entryName =
     let hCells = BHere
         hActA = BThere BHere
@@ -1830,6 +2024,7 @@ mkINetLoopKernel isCoop entryName =
         hTouched = BThere (BThere (BThere (BThere BHere)))
         hSeen = BThere (BThere (BThere (BThere (BThere BHere))))
         hFree = BThere (BThere (BThere (BThere (BThere (BThere BHere)))))
+        hScalar = BThere (BThere (BThere (BThere (BThere (BThere (BThere BHere))))))
         bar = case isCoop of
             True -> SGridBarrier
             False -> SBarrier
@@ -1882,7 +2077,7 @@ mkINetLoopKernel isCoop entryName =
                         (SAtomicStoreU32 AtomicOnU32 hCtrs ctrActIn (ELitU32 nat0))
                     ]
                 )
-        phase1 = emitINetPhase1Body hCells loadUV hCtrs hTouched hSeen hFree
+        phase1 = emitINetPhase1Body hCells loadUV hCtrs hTouched hSeen hFree hScalar
         phase2 = emitINetPhase2Body hCells wrAct hCtrs ReadFromRW hTouched ReadFromRW hFree
         loopBody = case isCoop of
             False ->
@@ -1949,7 +2144,10 @@ mkINetLoopKernel isCoop entryName =
                                     (MkBinding ReadWrite TyU32)
                                     ( VCons
                                         (MkBinding ReadWriteAtomic TyU32)
-                                        (VCons (MkBinding ReadWrite TyU32) VNil)
+                                        ( VCons
+                                            (MkBinding ReadWrite TyU32)
+                                            (VCons (MkBinding ReadOnly TyU32) VNil)
+                                        )
                                     )
                                 )
                             )
@@ -1965,7 +2163,7 @@ Runs up to 64 supersteps per GPU dispatch using @workgroupBarrier()@ when the
 active frontier fits within the configured threshold, eliminating host submit
 round-trips on narrow phases in WebGPU WGSL.
 -}
-inetSmallLoopKernel :: KernelSpec N64 N7 INetLoopCtx
+inetSmallLoopKernel :: KernelSpec N64 N8 INetLoopCtx
 inetSmallLoopKernel = mkINetLoopKernel False "inet_small_loop"
 
 {- | Full-GPU multi-SM cooperative persistent superstep kernel for CUDA.
@@ -1973,7 +2171,7 @@ inetSmallLoopKernel = mkINetLoopKernel False "inet_small_loop"
 Executes arbitrary superstep chains to completion inside one
 @cuLaunchCooperativeKernel@ dispatch using @cooperative_groups::this_grid().sync()@.
 -}
-inetCoopLoopKernel :: KernelSpec N64 N7 INetLoopCtx
+inetCoopLoopKernel :: KernelSpec N64 N8 INetLoopCtx
 inetCoopLoopKernel = mkINetLoopKernel True "inet_coop_loop"
 
 -- Gather-roots context (4 buffers):

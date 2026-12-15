@@ -394,6 +394,14 @@ static void cuda_pack_cells(
             gt = 7u;
             w2 = cuda_pack_gpu_ep(p1);
             w3 = p3;
+        } else if (ht == 9u) {
+            gt = 8u;
+            w2 = cuda_pack_gpu_ep(p1);
+            w3 = p3;
+        } else if (ht == 10u) {
+            gt = 64u + p3;
+            w2 = cuda_pack_gpu_ep(p1);
+            w3 = cuda_pack_gpu_ep(p2);
         } else if (ht == 4u) {
             gt = 4u;
             w2 = p3;
@@ -402,8 +410,12 @@ static void cuda_pack_cells(
             gt = ht;
             w2 = cuda_pack_gpu_ep(p1);
             w3 = p3;
-        } else if (ht >= 32u && ht != 0xFFFFFFFEu) {
-            gt = ht + 32u;
+        } else if (ht >= 32u && ht < 48u) {
+            gt = ht + 16u;
+            w2 = cuda_pack_gpu_ep(p1);
+            w3 = p3;
+        } else if (ht >= 64u && ht != 0xFFFFFFFEu) {
+            gt = ht + 64u;
             w2 = cuda_pack_gpu_ep(p1);
             w3 = cuda_pack_gpu_ep(p2);
         } else {
@@ -431,11 +443,21 @@ static void cuda_unpack_cells(
         uint32_t w3 = cells_in[c * 4u + 3u];
         uint32_t ht, p0, p1, p2, p3;
         p0 = cuda_unpack_host_ep(w1);
-        if (gt >= 32u && gt < 64u) {
+        if (gt >= 32u && gt < 48u) {
             ht = 5u;
             p1 = cuda_unpack_host_ep(w2);
             p2 = cuda_unpack_host_ep(w3);
             p3 = gt - 32u;
+        } else if (gt >= 48u && gt < 64u) {
+            ht = gt - 16u;
+            p1 = cuda_unpack_host_ep(w2);
+            p2 = 0xFFFFFFFFu;
+            p3 = w3;
+        } else if (gt >= 64u && gt < 80u) {
+            ht = 10u;
+            p1 = cuda_unpack_host_ep(w2);
+            p2 = cuda_unpack_host_ep(w3);
+            p3 = gt - 64u;
         } else if (gt == 5u) {
             ht = 6u;
             p1 = cuda_unpack_host_ep(w2);
@@ -451,6 +473,11 @@ static void cuda_unpack_cells(
             p1 = cuda_unpack_host_ep(w2);
             p2 = 0xFFFFFFFFu;
             p3 = w3;
+        } else if (gt == 8u) {
+            ht = 9u;
+            p1 = cuda_unpack_host_ep(w2);
+            p2 = 0xFFFFFFFFu;
+            p3 = w3;
         } else if (gt == 4u) {
             ht = 4u;
             p1 = 0xFFFFFFFFu;
@@ -461,8 +488,8 @@ static void cuda_unpack_cells(
             p1 = cuda_unpack_host_ep(w2);
             p2 = 0xFFFFFFFFu;
             p3 = w3;
-        } else if (gt >= 64u && gt != 0xFFFFFFFEu) {
-            ht = gt - 32u;
+        } else if (gt >= 128u && gt != 0xFFFFFFFEu) {
+            ht = gt - 64u;
             p1 = cuda_unpack_host_ep(w2);
             p2 = cuda_unpack_host_ep(w3);
             p3 = 0u;
@@ -493,6 +520,7 @@ typedef struct CudaINetProg {
     CUevent ev1;
     uint32_t cap_cells;
     uint32_t cap_pairs;
+    uint32_t cap_scalar;
     uint32_t seen_epoch;
     uint32_t h_pack_cap;
     uint32_t *h_pack_buf;
@@ -503,11 +531,13 @@ typedef struct CudaINetProg {
     CUdeviceptr d_touched;
     CUdeviceptr d_seen;
     CUdeviceptr d_free;
+    CUdeviceptr d_scalar;
 } CudaINetProg;
 
-static int cuda_inet_ensure_arena(CudaINetProg *p, uint32_t max_cells, uint32_t max_pairs) {
+static int cuda_inet_ensure_arena(CudaINetProg *p, uint32_t max_cells, uint32_t max_pairs, uint32_t scalar_len) {
     CudaCtx *c = p->ctx;
-    if (p->cap_cells >= max_cells && p->cap_pairs >= max_pairs && p->d_ctrs != 0) {
+    uint32_t want_sc = scalar_len < 4096u ? 4096u : scalar_len;
+    if (p->cap_cells >= max_cells && p->cap_pairs >= max_pairs && p->cap_scalar >= want_sc && p->d_ctrs != 0) {
         return 0;
     }
     if (p->d_cells) { c->cuMemFree(p->d_cells); p->d_cells = 0; }
@@ -517,8 +547,10 @@ static int cuda_inet_ensure_arena(CudaINetProg *p, uint32_t max_cells, uint32_t 
     if (p->d_touched) { c->cuMemFree(p->d_touched); p->d_touched = 0; }
     if (p->d_seen) { c->cuMemFree(p->d_seen); p->d_seen = 0; }
     if (p->d_free) { c->cuMemFree(p->d_free); p->d_free = 0; }
+    if (p->d_scalar) { c->cuMemFree(p->d_scalar); p->d_scalar = 0; }
     p->cap_cells = 0;
     p->cap_pairs = 0;
+    p->cap_scalar = 0;
     p->seen_epoch = 0;
 
     if (c->cuMemAlloc(&p->d_cells, (size_t)max_cells * 16) != 0 ||
@@ -527,12 +559,15 @@ static int cuda_inet_ensure_arena(CudaINetProg *p, uint32_t max_cells, uint32_t 
         c->cuMemAlloc(&p->d_ctrs, INET_CTR_BYTES) != 0 ||
         c->cuMemAlloc(&p->d_touched, (size_t)max_cells * 4) != 0 ||
         c->cuMemAlloc(&p->d_seen, (size_t)max_cells * 4) != 0 ||
-        c->cuMemAlloc(&p->d_free, (size_t)max_cells * 4) != 0) {
+        c->cuMemAlloc(&p->d_free, (size_t)max_cells * 4) != 0 ||
+        c->cuMemAlloc(&p->d_scalar, (size_t)want_sc * 4) != 0) {
         return -6;
     }
     c->cuMemsetD8(p->d_seen, 0, (size_t)max_cells * 4);
+    c->cuMemsetD8(p->d_scalar, 0, (size_t)want_sc * 4);
     p->cap_cells = max_cells;
     p->cap_pairs = max_pairs;
+    p->cap_scalar = want_sc;
     return 0;
 }
 
@@ -630,6 +665,7 @@ void cuda_inet_destroy(CudaINetProg *p) {
     if (p->d_touched) c->cuMemFree(p->d_touched);
     if (p->d_seen) c->cuMemFree(p->d_seen);
     if (p->d_free) c->cuMemFree(p->d_free);
+    if (p->d_scalar) c->cuMemFree(p->d_scalar);
     free(p->h_pack_buf);
     if (p->mod) c->cuModuleUnload(p->mod);
     free(p);
@@ -647,6 +683,8 @@ static int cuda_inet_loop(
     const uint32_t *tags_in,
     const uint32_t *ports_in,
     const uint32_t *active_in,
+    const uint32_t *scalar_in,
+    uint32_t scalar_len,
     uint32_t *out_final_cells,
     uint32_t *out_supersteps,
     uint32_t *out_interactions,
@@ -654,7 +692,7 @@ static int cuda_inet_loop(
 ) {
     CudaCtx *c = p->ctx;
     (void)max_alloc;
-    int rc = cuda_inet_ensure_arena(p, max_cells, max_pairs);
+    int rc = cuda_inet_ensure_arena(p, max_cells, max_pairs, scalar_len);
     if (rc != 0) return rc;
 
     if (p->seen_epoch > 0xFFFF0000u - max_supersteps) {
@@ -675,6 +713,9 @@ static int cuda_inet_loop(
     }
     if (init_active > 0) {
         c->cuMemcpyHtoD(p->d_actA, active_in, (size_t)init_active * 8);
+    }
+    if (scalar_len > 0 && scalar_in != NULL) {
+        c->cuMemcpyHtoD(p->d_scalar, scalar_in, (size_t)scalar_len * 4);
     }
 
     uint32_t init_ctrs[INET_CTR_LEN];
@@ -703,6 +744,7 @@ static int cuda_inet_loop(
     uint32_t len_act = max_pairs * 2u;
     uint32_t len_ctrs = INET_CTR_LEN;
     uint32_t len_touched = max_cells;
+    uint32_t len_scalar = p->cap_scalar;
 
     uint32_t cur_cells = init_cells;
     uint32_t cur_active = init_active;
@@ -711,11 +753,12 @@ static int cuda_inet_loop(
     double total_gpu_ms = 0.0;
 
     if (p->fn_coop && p->coop_grid > 0 && cur_active > 0 && max_supersteps > 0) {
-        void *args_coop[14] = {
+        void *args_coop[16] = {
             &p->d_cells, &len_cells,
             &p->d_actA, &len_act, &p->d_actB, &len_act,
             &p->d_ctrs, &len_ctrs, &p->d_touched, &len_touched,
-            &p->d_seen, &len_touched, &p->d_free, &len_touched
+            &p->d_seen, &len_touched, &p->d_free, &len_touched,
+            &p->d_scalar, &len_scalar
         };
         uint32_t host_ctrs[INET_CTR_LEN];
 
@@ -765,17 +808,17 @@ static int cuda_inet_loop(
     } else {
         /* Fallback batched multi-kernel path for non-cooperative devices. */
         void *args_prep[2] = { &p->d_ctrs, &len_ctrs };
-        void *args_rw0[12] = {
+        void *args_rw0[14] = {
             &p->d_cells, &len_cells,
             &p->d_actA, &len_act, &p->d_ctrs, &len_ctrs,
             &p->d_touched, &len_touched, &p->d_seen, &len_touched,
-            &p->d_free, &len_touched
+            &p->d_free, &len_touched, &p->d_scalar, &len_scalar
         };
-        void *args_rw1[12] = {
+        void *args_rw1[14] = {
             &p->d_cells, &len_cells,
             &p->d_actB, &len_act, &p->d_ctrs, &len_ctrs,
             &p->d_touched, &len_touched, &p->d_seen, &len_touched,
-            &p->d_free, &len_touched
+            &p->d_free, &len_touched, &p->d_scalar, &len_scalar
         };
         void *args_lk0[10] = {
             &p->d_cells, &len_cells,
@@ -845,6 +888,8 @@ int cuda_inet_exec_roots(
     const uint32_t *tags_in,
     const uint32_t *ports_in,
     const uint32_t *active_in,
+    const uint32_t *scalar_in,
+    uint32_t scalar_len,
     const uint32_t *root_cells,
     uint32_t num_roots,
     uint32_t *root_tags_out,
@@ -857,14 +902,14 @@ int cuda_inet_exec_roots(
 ) {
     if (!p || max_cells == 0 || max_pairs == 0) return -1;
     CudaCtx *c = p->ctx;
-    int prep = cuda_inet_ensure_arena(p, max_cells, max_pairs);
+    int prep = cuda_inet_ensure_arena(p, max_cells, max_pairs, scalar_len);
     if (prep != 0) return prep;
 
     double t0 = cuda_now_ms();
     uint32_t final_cells = 0;
     int rc = cuda_inet_loop(
         p, max_cells, book_end, init_cells, max_pairs, init_active, max_alloc,
-        max_supersteps, tags_in, ports_in, active_in,
+        max_supersteps, tags_in, ports_in, active_in, scalar_in, scalar_len,
         &final_cells, out_supersteps, out_interactions, out_gpu_ms
     );
     if (rc == 0 && num_roots > 0) {
@@ -926,6 +971,8 @@ int cuda_run_inet(
     uint32_t *tags_io,
     uint32_t *ports_io,
     const uint32_t *active_in,
+    const uint32_t *scalar_in,
+    uint32_t scalar_len,
     uint32_t *out_final_cells,
     uint32_t *out_supersteps,
     uint32_t *out_interactions,
@@ -936,7 +983,7 @@ int cuda_run_inet(
     uint32_t cur_cells = 0;
     int rc = cuda_inet_loop(
         p, max_cells, book_end, init_cells, max_pairs, init_active, max_alloc,
-        max_supersteps, tags_io, ports_io, active_in,
+        max_supersteps, tags_io, ports_io, active_in, scalar_in, scalar_len,
         &cur_cells, out_supersteps, out_interactions, out_reduce_ms
     );
     if (rc == 0 && cur_cells > 0) {

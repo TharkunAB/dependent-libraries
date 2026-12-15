@@ -201,6 +201,8 @@ foreign import ccall safe "wgpu_run_inet"
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr CDouble ->
@@ -225,6 +227,8 @@ foreign import ccall safe "wgpu_inet_exec_roots"
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
         Ptr Word32 ->
         Word32 ->
         Ptr Word32 ->
@@ -279,6 +283,8 @@ foreign import ccall safe "cuda_run_inet"
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Word32 ->
+        Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr CDouble ->
@@ -303,6 +309,8 @@ foreign import ccall safe "cuda_inet_exec_roots"
         Ptr Word32 ->
         Ptr Word32 ->
         Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
         Ptr Word32 ->
         Word32 ->
         Ptr Word32 ->
@@ -479,25 +487,27 @@ runINetRaw ::
     Ptr Word32 ->
     Ptr Word32 ->
     Ptr Word32 ->
+    Word32 ->
+    Ptr Word32 ->
     Ptr Word32 ->
     Ptr Word32 ->
     Ptr CDouble ->
     IO CInt
 #ifdef DEPENDENT_GPU_WGPU
-runINetRaw (CtxWGSL pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs =
+runINetRaw (CtxWGSL pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs =
     withCString (emitWGSL inetStepPrepKernel) $ \cPr ->
         withCString (emitWGSL inetRewriteKernel) $ \cRw ->
             withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk ->
                 withCString (emitWGSL inetSmallLoopKernel) $ \cLp ->
-                    c_wgpu_run_inet pCtx cPr cRw cLk cLp maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
+                    c_wgpu_run_inet pCtx cPr cRw cLk cLp maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs
 #endif
 #ifdef DEPENDENT_GPU_CUDA
-runINetRaw (CtxCUDA pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs =
+runINetRaw (CtxCUDA pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs =
     withCString (emitCUDA inetStepPrepKernel) $ \cPr ->
         withCString (emitCUDA inetRewriteKernel) $ \cRw ->
             withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
                 withCString (emitCUDA inetCoopLoopKernel) $ \cLp ->
-                    c_cuda_run_inet pCtx cPr cRw cLk cLp maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
+                    c_cuda_run_inet pCtx cPr cRw cLk cLp maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pSc scLen pFC pSt pIn pMs
 #endif
 
 compileINetRaw :: GpuCtx -> IO (INetProg, Double)
@@ -552,6 +562,8 @@ execINetRootsRaw ::
     Ptr Word32 ->
     Ptr Word32 ->
     Ptr Word32 ->
+    Ptr Word32 ->
+    Word32 ->
     Ptr Word32 ->
     Word32 ->
     Ptr Word32 ->
@@ -656,50 +668,55 @@ runINetGPU ctx net maxCells maxSupersteps = do
         initCells = natToInt (fiNumCells net)
         initActive = length (fiActive net) `div` 2
         maxPairs = maxCells
+        scCode = fiScalarCode net
+        scLen = length scCode
     allocaBytes (maxCells * 4) $ \pTags ->
         allocaBytes (maxCells * 16) $ \pPorts -> do
             pokeArray pTags (fiTags net ++ replicate (maxCells - initCells) tagFree)
             pokeArray pPorts (fiPorts net ++ replicate ((maxCells - initCells) * 4) epNone)
             withArray (if null (fiActive net) then [0, 0] else fiActive net) $ \pAct ->
-                alloca $ \pFinalCells ->
-                    alloca $ \pSteps ->
-                        alloca $ \pInters ->
-                            alloca $ \pMs -> do
-                                rc <-
-                                    runINetRaw
-                                        ctx
-                                        (fromIntegral maxCells)
-                                        (fromIntegral bookEnd)
-                                        (fromIntegral initCells)
-                                        (fromIntegral maxPairs)
-                                        (fromIntegral initActive)
-                                        (fromIntegral maxAlloc)
-                                        (fromIntegral maxSupersteps)
-                                        pTags
-                                        pPorts
-                                        pAct
-                                        pFinalCells
-                                        pSteps
-                                        pInters
-                                        pMs
-                                if rc /= 0
-                                    then error ("GPU INet reduction failed with code " ++ show rc)
-                                    else do
-                                        fc <- fromIntegral <$> peek pFinalCells
-                                        st <- fromIntegral <$> peek pSteps
-                                        ni <- fromIntegral <$> peek pInters
-                                        CDouble ms <- peek pMs
-                                        outTags <- peekArray fc pTags
-                                        outPorts <- peekArray (fc * 4) pPorts
-                                        pure
-                                            INetRunResult
-                                                { irTags = outTags
-                                                , irPorts = outPorts
-                                                , irFinalCells = fc
-                                                , irSupersteps = st
-                                                , irInteractions = ni
-                                                , irReduceMs = ms
-                                                }
+                withArray (if null scCode then [0] else scCode) $ \pSc ->
+                    alloca $ \pFinalCells ->
+                        alloca $ \pSteps ->
+                            alloca $ \pInters ->
+                                alloca $ \pMs -> do
+                                    rc <-
+                                        runINetRaw
+                                            ctx
+                                            (fromIntegral maxCells)
+                                            (fromIntegral bookEnd)
+                                            (fromIntegral initCells)
+                                            (fromIntegral maxPairs)
+                                            (fromIntegral initActive)
+                                            (fromIntegral maxAlloc)
+                                            (fromIntegral maxSupersteps)
+                                            pTags
+                                            pPorts
+                                            pAct
+                                            pSc
+                                            (fromIntegral scLen)
+                                            pFinalCells
+                                            pSteps
+                                            pInters
+                                            pMs
+                                    if rc /= 0
+                                        then error ("GPU INet reduction failed with code " ++ show rc)
+                                        else do
+                                            fc <- fromIntegral <$> peek pFinalCells
+                                            st <- fromIntegral <$> peek pSteps
+                                            ni <- fromIntegral <$> peek pInters
+                                            CDouble ms <- peek pMs
+                                            outTags <- peekArray fc pTags
+                                            outPorts <- peekArray (fc * 4) pPorts
+                                            pure
+                                                INetRunResult
+                                                    { irTags = outTags
+                                                    , irPorts = outPorts
+                                                    , irFinalCells = fc
+                                                    , irSupersteps = st
+                                                    , irInteractions = ni
+                                                    , irReduceMs = ms
+                                                    }
 #else
 runINetGPU _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
 #endif
@@ -730,59 +747,64 @@ execINetRoots prog net maxCells maxPairs maxSupersteps = do
         initActive = length (fiActive net) `div` 2
         roots = fiRootCells net
         numRoots = length roots
+        scCode = fiScalarCode net
+        scLen = length scCode
     withArray (if null (fiTags net) then [tagFree] else fiTags net) $ \pTags ->
         withArray (if null (fiPorts net) then [epNone, epNone, epNone, 0] else fiPorts net) $ \pPorts ->
             withArray (if null (fiActive net) then [0, 0] else fiActive net) $ \pAct ->
-                withArray (if null roots then [0] else roots) $ \pRoots ->
-                    allocaBytes (max 1 numRoots * 4) $ \pOutTags ->
-                        allocaBytes (max 1 numRoots * 4) $ \pOutVals ->
-                            alloca $ \pFC ->
-                                alloca $ \pSteps ->
-                                    alloca $ \pInters ->
-                                        alloca $ \pGpuMs ->
-                                            alloca $ \pE2EMs -> do
-                                                rc <-
-                                                    execINetRootsRaw
-                                                        prog
-                                                        (fromIntegral maxCells)
-                                                        (fromIntegral bookEnd)
-                                                        (fromIntegral initCells)
-                                                        (fromIntegral maxPairs)
-                                                        (fromIntegral initActive)
-                                                        (fromIntegral maxAlloc)
-                                                        (fromIntegral maxSupersteps)
-                                                        pTags
-                                                        pPorts
-                                                        pAct
-                                                        pRoots
-                                                        (fromIntegral numRoots)
-                                                        pOutTags
-                                                        pOutVals
-                                                        pFC
-                                                        pSteps
-                                                        pInters
-                                                        pGpuMs
-                                                        pE2EMs
-                                                if rc /= 0
-                                                    then error ("GPU INet root execution failed with code " ++ show rc)
-                                                    else do
-                                                        fc <- fromIntegral <$> peek pFC
-                                                        st <- fromIntegral <$> peek pSteps
-                                                        ni <- fromIntegral <$> peek pInters
-                                                        CDouble gpuMs <- peek pGpuMs
-                                                        CDouble e2eMs <- peek pE2EMs
-                                                        rTags <- peekArray numRoots pOutTags
-                                                        rVals <- peekArray numRoots pOutVals
-                                                        pure
-                                                            INetRootResult
-                                                                { irrRootTags = rTags
-                                                                , irrRootVals = rVals
-                                                                , irrFinalCells = fc
-                                                                , irrSupersteps = st
-                                                                , irrInteractions = ni
-                                                                , irrGpuMs = gpuMs
-                                                                , irrE2EMs = e2eMs
-                                                                }
+                withArray (if null scCode then [0] else scCode) $ \pSc ->
+                    withArray (if null roots then [0] else roots) $ \pRoots ->
+                        allocaBytes (max 1 numRoots * 4) $ \pOutTags ->
+                            allocaBytes (max 1 numRoots * 4) $ \pOutVals ->
+                                alloca $ \pFC ->
+                                    alloca $ \pSteps ->
+                                        alloca $ \pInters ->
+                                            alloca $ \pGpuMs ->
+                                                alloca $ \pE2EMs -> do
+                                                    rc <-
+                                                        execINetRootsRaw
+                                                            prog
+                                                            (fromIntegral maxCells)
+                                                            (fromIntegral bookEnd)
+                                                            (fromIntegral initCells)
+                                                            (fromIntegral maxPairs)
+                                                            (fromIntegral initActive)
+                                                            (fromIntegral maxAlloc)
+                                                            (fromIntegral maxSupersteps)
+                                                            pTags
+                                                            pPorts
+                                                            pAct
+                                                            pSc
+                                                            (fromIntegral scLen)
+                                                            pRoots
+                                                            (fromIntegral numRoots)
+                                                            pOutTags
+                                                            pOutVals
+                                                            pFC
+                                                            pSteps
+                                                            pInters
+                                                            pGpuMs
+                                                            pE2EMs
+                                                    if rc /= 0
+                                                        then error ("GPU INet root execution failed with code " ++ show rc)
+                                                        else do
+                                                            fc <- fromIntegral <$> peek pFC
+                                                            st <- fromIntegral <$> peek pSteps
+                                                            ni <- fromIntegral <$> peek pInters
+                                                            CDouble gpuMs <- peek pGpuMs
+                                                            CDouble e2eMs <- peek pE2EMs
+                                                            rTags <- peekArray numRoots pOutTags
+                                                            rVals <- peekArray numRoots pOutVals
+                                                            pure
+                                                                INetRootResult
+                                                                    { irrRootTags = rTags
+                                                                    , irrRootVals = rVals
+                                                                    , irrFinalCells = fc
+                                                                    , irrSupersteps = st
+                                                                    , irrInteractions = ni
+                                                                    , irrGpuMs = gpuMs
+                                                                    , irrE2EMs = e2eMs
+                                                                    }
 #else
 execINetRoots _ _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
 #endif

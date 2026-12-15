@@ -12,7 +12,7 @@ bit-for-bit against the native Haskell reference before timing is reported.
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, xor, (.&.))
-import Data.GPU.INet.Bridge (FlatINet (..), tagNum, tagOp1Base, tagOp2, tagSwi)
+import Data.GPU.INet.Bridge (FlatINet (..), tagDupBase, tagNum, tagOp1Base, tagOp2, tagSc1, tagSc2, tagSwi)
 import Data.GPU.INet.CombLoader (
     CombLoweringMode (..),
     combModuleToFProgWith,
@@ -28,6 +28,7 @@ import Data.GPU.INet.Compile (
     FVal (..),
     compileBatchPrograms,
     compileProgram,
+    compileProgramWith,
     evalFOp,
     evalFProg,
     lowerComb,
@@ -591,7 +592,8 @@ runGpuBench ::
     Int ->
     IO (INetRootResult, Double, Double)
 runGpuBench prog net maxCells maxPairs maxSteps iters = do
-    -- One warm-up run (also initializes reusable arena), then `iters` timed runs.
+    -- Warm-up runs initialize the reusable arena and wake GPU boost clocks after host-side net compilation.
+    _ <- execINetRoots prog net maxCells maxPairs maxSteps
     r0 <- execINetRoots prog net maxCells maxPairs maxSteps
     rs <- mapM (\_ -> execINetRoots prog net maxCells maxPairs maxSteps) [1 .. iters]
     let gpuMed = median (map irrGpuMs rs)
@@ -693,13 +695,19 @@ loadVerifiedComb mode name = do
             putStrLn ("  FAIL: loadVerifiedComb " ++ name ++ ": " ++ err)
             exitFailure
         Right rawProg -> do
-            let hasHwAlu t = t == tagNum || t == tagOp2 || t == tagSwi || (t >= tagOp1Base && t < 32)
+            let hasHwAlu t =
+                    t == tagNum
+                        || t == tagOp2
+                        || t == tagSwi
+                        || t == tagSc1
+                        || t == tagSc2
+                        || (t >= tagOp1Base && t < tagDupBase)
             case mode of
                 PureCombinators ->
-                    let rawNet = compileProgram rawProg
-                     in if any hasHwAlu (fiTags rawNet)
+                    let rawNet = compileProgramWith PureCombinators rawProg
+                     in if any hasHwAlu (fiTags rawNet) || not (null (fiScalarCode rawNet))
                             then do
-                                putStrLn ("  FAIL: PureCombinators emitted hardware ALU cell in " ++ name)
+                                putStrLn ("  FAIL: PureCombinators emitted hardware ALU/scalar cell in " ++ name)
                                 exitFailure
                             else pure (observeScottNat rawProg)
                 HardwarePrimops -> pure (observeScottNat rawProg)
@@ -802,7 +810,7 @@ runGpuSuite combMode backend seed = withGpuCtx backend $ \ctx adapterInfo ->
                 -- 3. SKI combinator batch
                 let skiConfigs
                         | isSoftware = [(4096, 2000000, 1000000)]
-                        | isWgsl = [(4096, 2000000, 1000000), (16384, 4000000, 2000000)]
+                        | isWgsl = [(4096, 2000000, 1000000), (16384, 4000000, 2000000), (65536, 4000000, 2000000)]
                         | otherwise = [(4096, 2000000, 1000000), (16384, 6000000, 2000000), (65536, 24000000, 6000000)]
                 forM_ skiConfigs $ \(n, maxC, maxP) -> do
                     let expSum = sumRangePar 1 skiDirectLane seed 0 n
@@ -890,31 +898,49 @@ runGpuSuite combMode backend seed = withGpuCtx backend $ \ctx adapterInfo ->
             PureCombinators ->
                 putStrLn "  (--pure-combinators: verified 0 hardware NUM/OP2/SWI cells in pure combinator bodies)"
 
-        -- 5. Real verified proof-carrying .ohs closures (VerifiedTreeVec.hs)
+        -- 5. Real verified proof-carrying .ohs closures (VerifiedTreeVec.hs: plain vs --superopt)
         v4Prog <- loadVerifiedComb combMode "verifiedDepth4.comb"
         v6Prog <- loadVerifiedComb combMode "verifiedTreeCount6.comb"
         v8Prog <- loadVerifiedComb combMode "verifiedTreeCount8.comb"
+        v4SupProg <- loadVerifiedComb combMode "verifiedDepth4_superopt.comb"
+        v6SupProg <- loadVerifiedComb combMode "verifiedTreeCount6_superopt.comb"
+        v8SupProg <- loadVerifiedComb combMode "verifiedTreeCount8_superopt.comb"
         let ohsConfigs
                 | isSoftware =
                     [ ("VerifiedTreeVec.depth4(1x)", 1 :: Int, 4 :: Word32, v4Prog, 262144, 262144, 4096)
+                    , ("VerifiedTreeVec.depth4-so(1x)", 1, 4, v4SupProg, 262144, 262144, 4096)
                     , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                    , ("VerifiedTreeVec.count6-so(1x)", 1, 28, v6SupProg, 262144, 262144, 2048)
                     , ("VerifiedTreeVec.count6(16x)", 16, 28, v6Prog, 3145728, 3145728, 2048)
+                    , ("VerifiedTreeVec.count6-so(16x)", 16, 28, v6SupProg, 3145728, 3145728, 2048)
                     ]
                 | isWgsl =
                     [ ("VerifiedTreeVec.depth4(1x)", 1, 4, v4Prog, 262144, 262144, 4096)
+                    , ("VerifiedTreeVec.depth4-so(1x)", 1, 4, v4SupProg, 262144, 262144, 4096)
                     , ("VerifiedTreeVec.depth4(32x)", 32, 4, v4Prog, 2000000, 1000000, 4096)
+                    , ("VerifiedTreeVec.depth4-so(32x)", 32, 4, v4SupProg, 2000000, 1000000, 4096)
                     , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                    , ("VerifiedTreeVec.count6-so(1x)", 1, 28, v6SupProg, 262144, 262144, 2048)
                     , ("VerifiedTreeVec.count6(64x)", 64, 28, v6Prog, 3000000, 2000000, 2048)
+                    , ("VerifiedTreeVec.count6-so(64x)", 64, 28, v6SupProg, 3000000, 2000000, 2048)
                     , ("VerifiedTreeVec.count8(1x)", 1, 84, v8Prog, 1048576, 1048576, 4096)
+                    , ("VerifiedTreeVec.count8-so(1x)", 1, 84, v8SupProg, 1048576, 1048576, 4096)
                     , ("VerifiedTreeVec.count8(16x)", 16, 84, v8Prog, 3000000, 2000000, 4096)
+                    , ("VerifiedTreeVec.count8-so(16x)", 16, 84, v8SupProg, 3000000, 2000000, 4096)
                     ]
                 | otherwise =
                     [ ("VerifiedTreeVec.depth4(1x)", 1, 4, v4Prog, 262144, 262144, 4096)
+                    , ("VerifiedTreeVec.depth4-so(1x)", 1, 4, v4SupProg, 262144, 262144, 4096)
                     , ("VerifiedTreeVec.depth4(32x)", 32, 4, v4Prog, 6000000, 2000000, 4096)
+                    , ("VerifiedTreeVec.depth4-so(32x)", 32, 4, v4SupProg, 6000000, 2000000, 4096)
                     , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                    , ("VerifiedTreeVec.count6-so(1x)", 1, 28, v6SupProg, 262144, 262144, 2048)
                     , ("VerifiedTreeVec.count6(64x)", 64, 28, v6Prog, 12000000, 3000000, 2048)
+                    , ("VerifiedTreeVec.count6-so(64x)", 64, 28, v6SupProg, 12000000, 3000000, 2048)
                     , ("VerifiedTreeVec.count8(1x)", 1, 84, v8Prog, 1048576, 1048576, 4096)
+                    , ("VerifiedTreeVec.count8-so(1x)", 1, 84, v8SupProg, 1048576, 1048576, 4096)
                     , ("VerifiedTreeVec.count8(16x)", 16, 84, v8Prog, 14000000, 3000000, 4096)
+                    , ("VerifiedTreeVec.count8-so(16x)", 16, 84, v8SupProg, 14000000, 3000000, 4096)
                     ]
         forM_ ohsConfigs $ \(lbl, n, expEach, FProg defs mainE, maxC, maxP, maxSt) -> do
             let net = compileBatchPrograms defs (replicate n mainE)

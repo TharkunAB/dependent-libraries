@@ -20,7 +20,10 @@ module Data.GPU.INet.Bridge (
     tagSwi,
     tagRef,
     tagClo,
+    tagSc1,
+    tagSc2,
     tagOp1Base,
+    tagSc1CBase,
     tagDupBase,
     tagDup,
     tagFwd,
@@ -33,7 +36,7 @@ module Data.GPU.INet.Bridge (
     refBase,
     refLen,
 
-    -- * Unboxed 32-bit binary opcodes
+    -- * Unboxed 32-bit binary opcodes and fused scalar register bytecode
     opAdd,
     opSub,
     opMul,
@@ -49,6 +52,11 @@ module Data.GPU.INet.Bridge (
     opShrR,
     opShlR,
     opLtR,
+    scLoadImm,
+    scSelect,
+    scMov,
+    packScInst,
+    execScalarCode,
 
     -- * Flat SoA net representation
     FlatINet (..),
@@ -104,7 +112,7 @@ partial list indexing (`!!`) and unchecked typeclass dictionaries.
 -- Total Word32 Primop Helpers
 --------------------------------------------------------------------------------
 
-w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w16, w32 :: Word32
+w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w16, w32, w64 :: Word32
 w0 = W32# (wordToWord32# 0##)
 w1 = W32# (wordToWord32# 1##)
 w2 = W32# (wordToWord32# 2##)
@@ -122,6 +130,7 @@ w13 = W32# (wordToWord32# 13##)
 w14 = W32# (wordToWord32# 14##)
 w16 = W32# (wordToWord32# 16##)
 w32 = W32# (wordToWord32# 32##)
+w64 = W32# (wordToWord32# 64##)
 
 addW32 :: Word32 -> Word32 -> Word32
 addW32 (W32# a) (W32# b) = W32# (wordToWord32# (plusWord# (word32ToWord# a) (word32ToWord# b)))
@@ -267,13 +276,25 @@ tagRef = w7
 tagClo :: Word32
 tagClo = w8
 
+-- | Tag for a 1-ary fused register-only scalar supercombinator (@9@; @(len << 20) | pc@ in slot 3).
+tagSc1 :: Word32
+tagSc1 = w9
+
+-- | Tag for a 2-ary fused register-only scalar supercombinator (@10@; directory @fnId@ in slot 3).
+tagSc2 :: Word32
+tagSc2 = w10
+
 -- | Base tag for curried unary operators (@16 + op@; curried lhs in slot 3).
 tagOp1Base :: Word32
 tagOp1Base = w16
 
--- | Base tag for level-tagged duplicators (@32 + level@).
+-- | Base tag for curried 2-ary fused scalar supercombinators (@32 + fnId@; curried lhs in slot 3).
+tagSc1CBase :: Word32
+tagSc1CBase = w32
+
+-- | Base tag for level-tagged duplicators (@64 + level@).
 tagDupBase :: Word32
-tagDupBase = w32
+tagDupBase = w64
 
 -- | Tag for a Phase-1 forwarding tombstone (@0xFFFFFFFE@).
 tagFwd :: Word32
@@ -287,9 +308,9 @@ epNone = W32# (wordToWord32# 0xFFFFFFFF##)
 epExt :: Word32
 epExt = W32# (wordToWord32# 0xFFFFFFFE##)
 
--- | Level-tagged duplicator combinator tag (@32 + level@).
+-- | Level-tagged duplicator combinator tag (@64 + level@).
 tagDup :: Word32 -> Word32
-tagDup lvl = addW32 w32 lvl
+tagDup lvl = addW32 w64 lvl
 
 -- | Pack @(tmplBase, tmplLen)@ into a @REF@ cell's 32-bit payload @(len << 20) | base@.
 packRefPayload :: Word32 -> Word32 -> Word32
@@ -324,6 +345,26 @@ opShrR, opShlR, opLtR :: Word32
 opShrR = w12
 opShlR = w13
 opLtR = w14
+
+-- | Scalar register-machine bytecode opcodes beyond binary ALU @0..11@.
+scLoadImm, scSelect, scMov :: Word32
+scLoadImm = w12
+scSelect = w13
+scMov = w14
+
+{- | Pack a 4-register scalar bytecode instruction word.
+
+Bit layout: @op:4 | isImm:1 | dst:2 | srcA:2 | srcB:2 | srcC:2@.
+-}
+packScInst :: Word32 -> Word32 -> Word32 -> Word32 -> Word32 -> Word32 -> Word32
+packScInst (W32# op) (W32# imm) (W32# dst) (W32# sa) (W32# sb) (W32# sc) =
+    let b0 = and# (word32ToWord# op) 15##
+        b1 = uncheckedShiftL# (and# (word32ToWord# imm) 1##) 4#
+        b2 = uncheckedShiftL# (and# (word32ToWord# dst) 3##) 5#
+        b3 = uncheckedShiftL# (and# (word32ToWord# sa) 3##) 7#
+        b4 = uncheckedShiftL# (and# (word32ToWord# sb) 3##) 9#
+        b5 = uncheckedShiftL# (and# (word32ToWord# sc) 3##) 11#
+     in W32# (wordToWord32# (or# (or# (or# b0 b1) (or# b2 b3)) (or# b4 b5)))
 
 -- | Pack @(cellId, slot)@ into a 32-bit endpoint @(cellId << 2) | slot@.
 packEp :: Word32 -> Word32 -> Word32
@@ -458,6 +499,7 @@ data FlatINet = FlatINet
     , fiTags :: List Word32
     , fiPorts :: List Word32
     , fiActive :: List Word32
+    , fiScalarCode :: List Word32
     }
     deriving (Eq, Show)
 
@@ -549,6 +591,7 @@ finalizeBuild roots st =
             , fiTags = tags
             , fiPorts = ports
             , fiActive = active
+            , fiScalarCode = []
             }
 
 compileBCIAt :: Word32 -> BCITerm -> BuildState -> BuildState
@@ -735,6 +778,7 @@ packBatchGo cellNat _ rootAcc tagAcc portAcc actAcc [] =
             , fiTags = concatL (reverseL tagAcc)
             , fiPorts = concatL (reverseL portAcc)
             , fiActive = concatL (reverseL actAcc)
+            , fiScalarCode = []
             }
 packBatchGo cellNat cellOff rootAcc tagAcc portAcc actAcc (net : rest) =
     let roots' = mapL (addW32 cellOff) (fiRootCells net)
@@ -768,14 +812,97 @@ data Phase1State = Phase1State
     , p1Tags :: Trie Word32
     , p1Ports :: Trie Word32
     , p1Fwd :: Trie Word32
+    , p1Scalar :: Trie Word32
     , p1Fired :: Nat
     }
 
 isOp1TagW32 :: Word32 -> Bool
-isOp1TagW32 t = andB (geW32 t tagOp1Base) (ltW32 t tagDupBase)
+isOp1TagW32 t = andB (geW32 t tagOp1Base) (ltW32 t tagSc1CBase)
+
+isSc1CTagW32 :: Word32 -> Bool
+isSc1CTagW32 t = andB (geW32 t tagSc1CBase) (ltW32 t tagDupBase)
 
 isUnaryTagW32 :: Word32 -> Bool
-isUnaryTagW32 t = orB (isOp1TagW32 t) (eqW32 t tagClo)
+isUnaryTagW32 t =
+    orB
+        (orB (isOp1TagW32 t) (isSc1CTagW32 t))
+        (orB (eqW32 t tagClo) (eqW32 t tagSc1))
+
+getReg4 :: Word32 -> Word32 -> Word32 -> Word32 -> Word32 -> Word32
+getReg4 idx r0 r1 r2 r3 =
+    case eqW32 idx w0 of
+        True -> r0
+        False -> case eqW32 idx w1 of
+            True -> r1
+            False -> case eqW32 idx w2 of
+                True -> r2
+                False -> r3
+
+execScalarTrie ::
+    Nat ->
+    Trie Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32
+execScalarTrie Zero _ _ _ r0 _ _ _ = r0
+execScalarTrie (Succ fuel) codeTr pc scEnd r0 r1 r2 r3 =
+    case ltW32 pc scEnd of
+        False -> r0
+        True ->
+            let ins = trieLookup trieDepth pc w0 codeTr
+                pc1 = addW32 pc w1
+                op = andW32 ins (W32# (wordToWord32# 15##))
+                isImm = andW32 (shrVarW32 ins w4) w1
+                dst = andW32 (shrVarW32 ins w5) w3
+                srcA = andW32 (shrVarW32 ins w7) w3
+                srcB = andW32 (shrVarW32 ins w9) w3
+                srcC = andW32 (shrVarW32 ins w11) w3
+                va = getReg4 srcA r0 r1 r2 r3
+                vbReg = getReg4 srcB r0 r1 r2 r3
+                vc = getReg4 srcC r0 r1 r2 r3
+                immWord = trieLookup trieDepth pc1 w0 codeTr
+                pc2 = addW32 pc1 w1
+                stepRes =
+                    case eqW32 op scLoadImm of
+                        True -> immWord
+                        False -> case eqW32 op scSelect of
+                            True -> case neW32 vc w0 of
+                                True -> va
+                                False -> vbReg
+                            False -> case eqW32 op scMov of
+                                True -> va
+                                False ->
+                                    let vb = case neW32 isImm w0 of
+                                            True -> immWord
+                                            False -> vbReg
+                                     in evalOpW32 op va vb
+                nextPc =
+                    case orB (eqW32 op scLoadImm) (andB (ltW32 op scLoadImm) (neW32 isImm w0)) of
+                        True -> pc2
+                        False -> pc1
+                r0' = case eqW32 dst w0 of
+                    True -> stepRes
+                    False -> r0
+                r1' = case eqW32 dst w1 of
+                    True -> stepRes
+                    False -> r1
+                r2' = case eqW32 dst w2 of
+                    True -> stepRes
+                    False -> r2
+                r3' = case eqW32 dst w3 of
+                    True -> stepRes
+                    False -> r3
+             in execScalarTrie fuel codeTr nextPc scEnd r0' r1' r2' r3'
+
+-- | Execute a slice @[pc, pc + len)@ of scalar register bytecode on @(arg0, arg1)@.
+execScalarCode :: List Word32 -> Word32 -> Word32 -> Word32 -> Word32 -> Word32
+execScalarCode code pc len arg0 arg1 =
+    let codeTr = trieFromList w0 code TEmpty
+     in execScalarTrie maxTmplFuel codeTr pc (addW32 pc len) arg0 arg1 w0 w0
 
 evalOpW32 :: Word32 -> Word32 -> Word32 -> Word32
 evalOpW32 op x y =
@@ -851,7 +978,7 @@ applyEraBin eC bC st =
         p8 = trieInsert trieDepth (packEp eR w3) w0 p7
         f1 = trieInsert trieDepth (packEp bC w1) (packEp eL w0) (p1Fwd st)
         f2 = trieInsert trieDepth (packEp bC w2) (packEp eR w0) f1
-     in Phase1State
+     in st
             { p1CellsNat = Succ (Succ (p1CellsNat st))
             , p1CellsW32 = addW32 eL w2
             , p1Tags = t4
@@ -881,7 +1008,7 @@ applyEraAny eC oC oT st =
                         p3 = trieInsert trieDepth (packEp e1 w2) epNone p2
                         p4 = trieInsert trieDepth (packEp e1 w3) w0 p3
                         f1 = trieInsert trieDepth (packEp oC w1) (packEp e1 w0) (p1Fwd st)
-                     in Phase1State
+                     in st
                             { p1CellsNat = Succ (p1CellsNat st)
                             , p1CellsW32 = addW32 e1 w1
                             , p1Tags = t3
@@ -913,7 +1040,7 @@ applyDupNullary dupC nullC st =
         p8 = trieInsert trieDepth (packEp cR w3) pNull p7
         f1 = trieInsert trieDepth (packEp dupC w1) (packEp cL w0) (p1Fwd st)
         f2 = trieInsert trieDepth (packEp dupC w2) (packEp cR w0) f1
-     in Phase1State
+     in st
             { p1CellsNat = Succ (Succ (p1CellsNat st))
             , p1CellsW32 = addW32 cL w2
             , p1Tags = t4
@@ -953,7 +1080,7 @@ applyDupUnary dupC op1C op1T st =
         f1 = trieInsert trieDepth (packEp dupC w1) (packEp oL w0) (p1Fwd st)
         f2 = trieInsert trieDepth (packEp dupC w2) (packEp oR w0) f1
         f3 = trieInsert trieDepth (packEp op1C w1) (packEp dRes w0) f2
-     in Phase1State
+     in st
             { p1CellsNat = Succ (Succ (Succ (p1CellsNat st)))
             , p1CellsW32 = addW32 oL w3
             , p1Tags = t5
@@ -1138,7 +1265,7 @@ applyNumOp2 numC op2C st =
         p4 = trieInsert trieDepth (packEp c w3) vx p3
         f1 = trieInsert trieDepth (packEp op2C w1) (packEp c w0) (p1Fwd st)
         f2 = trieInsert trieDepth (packEp op2C w2) (packEp c w1) f1
-     in Phase1State
+     in st
             { p1CellsNat = Succ (p1CellsNat st)
             , p1CellsW32 = addW32 c w1
             , p1Tags = t3
@@ -1163,7 +1290,86 @@ applyNumOp1 numC op1C op1T st =
         p3 = trieInsert trieDepth (packEp c w2) epNone p2
         p4 = trieInsert trieDepth (packEp c w3) outVal p3
         f1 = trieInsert trieDepth (packEp op1C w1) (packEp c w0) (p1Fwd st)
-     in Phase1State
+     in st
+            { p1CellsNat = Succ (p1CellsNat st)
+            , p1CellsW32 = addW32 c w1
+            , p1Tags = t3
+            , p1Ports = p4
+            , p1Fwd = f1
+            , p1Fired = Succ (p1Fired st)
+            }
+
+applyNumSc1 :: Word32 -> Word32 -> Phase1State -> Phase1State
+applyNumSc1 numC scC st =
+    let arg0 = trieLookup trieDepth (packEp numC w3) w0 (p1Ports st)
+        desc = trieLookup trieDepth (packEp scC w3) w0 (p1Ports st)
+        pc = refBase desc
+        len = refLen desc
+        outVal = execScalarTrie maxTmplFuel (p1Scalar st) pc (addW32 pc len) arg0 w0 w0 w0
+        resEp = trieLookup trieDepth (packEp scC w1) epNone (p1Ports st)
+        c = p1CellsW32 st
+        t1 = trieInsert trieDepth c tagNum (p1Tags st)
+        t2 = trieInsert trieDepth numC tagFree t1
+        t3 = trieInsert trieDepth scC tagFwd t2
+        p1 = trieInsert trieDepth (packEp c w0) resEp (p1Ports st)
+        p2 = trieInsert trieDepth (packEp c w1) epNone p1
+        p3 = trieInsert trieDepth (packEp c w2) epNone p2
+        p4 = trieInsert trieDepth (packEp c w3) outVal p3
+        f1 = trieInsert trieDepth (packEp scC w1) (packEp c w0) (p1Fwd st)
+     in st
+            { p1CellsNat = Succ (p1CellsNat st)
+            , p1CellsW32 = addW32 c w1
+            , p1Tags = t3
+            , p1Ports = p4
+            , p1Fwd = f1
+            , p1Fired = Succ (p1Fired st)
+            }
+
+applyNumSc2 :: Word32 -> Word32 -> Phase1State -> Phase1State
+applyNumSc2 numC sc2C st =
+    let vx = trieLookup trieDepth (packEp numC w3) w0 (p1Ports st)
+        fnId = trieLookup trieDepth (packEp sc2C w3) w0 (p1Ports st)
+        y = trieLookup trieDepth (packEp sc2C w1) epNone (p1Ports st)
+        res = trieLookup trieDepth (packEp sc2C w2) epNone (p1Ports st)
+        c = p1CellsW32 st
+        t1 = trieInsert trieDepth c (addW32 tagSc1CBase fnId) (p1Tags st)
+        t2 = trieInsert trieDepth numC tagFree t1
+        t3 = trieInsert trieDepth sc2C tagFwd t2
+        p1 = trieInsert trieDepth (packEp c w0) y (p1Ports st)
+        p2 = trieInsert trieDepth (packEp c w1) res p1
+        p3 = trieInsert trieDepth (packEp c w2) epNone p2
+        p4 = trieInsert trieDepth (packEp c w3) vx p3
+        f1 = trieInsert trieDepth (packEp sc2C w1) (packEp c w0) (p1Fwd st)
+        f2 = trieInsert trieDepth (packEp sc2C w2) (packEp c w1) f1
+     in st
+            { p1CellsNat = Succ (p1CellsNat st)
+            , p1CellsW32 = addW32 c w1
+            , p1Tags = t3
+            , p1Ports = p4
+            , p1Fwd = f2
+            , p1Fired = Succ (p1Fired st)
+            }
+
+applyNumSc1C :: Word32 -> Word32 -> Word32 -> Phase1State -> Phase1State
+applyNumSc1C numC sc1cC sc1cT st =
+    let vx = trieLookup trieDepth (packEp sc1cC w3) w0 (p1Ports st)
+        vy = trieLookup trieDepth (packEp numC w3) w0 (p1Ports st)
+        fnId = subW32 sc1cT tagSc1CBase
+        desc = trieLookup trieDepth fnId w0 (p1Scalar st)
+        pc = refBase desc
+        len = refLen desc
+        outVal = execScalarTrie maxTmplFuel (p1Scalar st) pc (addW32 pc len) vx vy w0 w0
+        resEp = trieLookup trieDepth (packEp sc1cC w1) epNone (p1Ports st)
+        c = p1CellsW32 st
+        t1 = trieInsert trieDepth c tagNum (p1Tags st)
+        t2 = trieInsert trieDepth numC tagFree t1
+        t3 = trieInsert trieDepth sc1cC tagFwd t2
+        p1 = trieInsert trieDepth (packEp c w0) resEp (p1Ports st)
+        p2 = trieInsert trieDepth (packEp c w1) epNone p1
+        p3 = trieInsert trieDepth (packEp c w2) epNone p2
+        p4 = trieInsert trieDepth (packEp c w3) outVal p3
+        f1 = trieInsert trieDepth (packEp sc1cC w1) (packEp c w0) (p1Fwd st)
+     in st
             { p1CellsNat = Succ (p1CellsNat st)
             , p1CellsW32 = addW32 c w1
             , p1Tags = t3
@@ -1196,7 +1402,7 @@ applyNumSwi numC swiC st =
                     p8 = trieInsert trieDepth (packEp er w3) w0 p7
                     f1 = trieInsert trieDepth (packEp swiC w1) (packEp sel w0) (p1Fwd st)
                     f2 = trieInsert trieDepth (packEp swiC w2) (packEp sel w1) f1
-                 in Phase1State
+                 in st
                         { p1CellsNat = Succ (Succ (p1CellsNat st))
                         , p1CellsW32 = addW32 sel w2
                         , p1Tags = t4
@@ -1234,7 +1440,7 @@ applyNumSwi numC swiC st =
                     p16 = trieInsert trieDepth (packEp pr w3) (subW32 vk w1) p15
                     f1 = trieInsert trieDepth (packEp swiC w1) (packEp sel w0) (p1Fwd st)
                     f2 = trieInsert trieDepth (packEp swiC w2) (packEp app w2) f1
-                 in Phase1State
+                 in st
                         { p1CellsNat = Succ (Succ (Succ (Succ (p1CellsNat st))))
                         , p1CellsW32 = addW32 sel w4
                         , p1Tags = t6
@@ -1254,13 +1460,22 @@ applyNumInteract numC otherC otherT st =
                     case isOp1TagW32 otherT of
                         True -> applyNumOp1 numC otherC otherT st
                         False ->
-                            case eqW32 otherT tagSwi of
-                                True -> applyNumSwi numC otherC st
+                            case eqW32 otherT tagSc1 of
+                                True -> applyNumSc1 numC otherC st
                                 False ->
-                                    st
-                                        { p1Tags = trieInsert trieDepth otherC tagFree (trieInsert trieDepth numC tagFree (p1Tags st))
-                                        , p1Fired = Succ (p1Fired st)
-                                        }
+                                    case eqW32 otherT tagSc2 of
+                                        True -> applyNumSc2 numC otherC st
+                                        False ->
+                                            case isSc1CTagW32 otherT of
+                                                True -> applyNumSc1C numC otherC otherT st
+                                                False ->
+                                                    case eqW32 otherT tagSwi of
+                                                        True -> applyNumSwi numC otherC st
+                                                        False ->
+                                                            st
+                                                                { p1Tags = trieInsert trieDepth otherC tagFree (trieInsert trieDepth numC tagFree (p1Tags st))
+                                                                , p1Fired = Succ (p1Fired st)
+                                                                }
 
 applyRewritePair :: Word32 -> Word32 -> Phase1State -> Phase1State
 applyRewritePair u v st =
@@ -1330,10 +1545,10 @@ applyRewritePair u v st =
                                                                         case eqW32 tV tagNum of
                                                                             True -> applyNumInteract v u tU st
                                                                             False ->
-                                                                                case andB (isOp1TagW32 tU) (geW32 tV tagDupBase) of
+                                                                                case andB (isUnaryTagW32 tU) (geW32 tV tagDupBase) of
                                                                                     True -> applyDupUnary v u tU st
                                                                                     False ->
-                                                                                        case andB (isOp1TagW32 tV) (geW32 tU tagDupBase) of
+                                                                                        case andB (isUnaryTagW32 tV) (geW32 tU tagDupBase) of
                                                                                             True -> applyDupUnary u v tV st
                                                                                             False ->
                                                                                                 let uL = p1CellsW32 st
@@ -1367,7 +1582,7 @@ applyRewritePair u v st =
                                                                                                     f2 = trieInsert trieDepth (packEp u w2) (packEp uR w0) f1
                                                                                                     f3 = trieInsert trieDepth (packEp v w1) (packEp vL w0) f2
                                                                                                     f4 = trieInsert trieDepth (packEp v w2) (packEp vR w0) f3
-                                                                                                 in Phase1State
+                                                                                                 in st
                                                                                                         { p1CellsNat = Succ (Succ (Succ (Succ (p1CellsNat st))))
                                                                                                         , p1CellsW32 = addW32 uL w4
                                                                                                         , p1Tags = t6
@@ -1418,9 +1633,10 @@ reduceLoop ::
     Word32 ->
     Trie Word32 ->
     Trie Word32 ->
+    Trie Word32 ->
     List Word32 ->
     CPUResult
-reduceLoop Zero steps inter _ _ nNat _ tagTr portTr _ =
+reduceLoop Zero steps inter _ _ nNat _ tagTr portTr _ _ =
     CPUResult
         { cpuTags = trieToList nNat w0 tagFree tagTr
         , cpuPorts = trieToList (mul4Nat nNat) w0 epNone portTr
@@ -1428,9 +1644,9 @@ reduceLoop Zero steps inter _ _ nNat _ tagTr portTr _ =
         , cpuSupersteps = steps
         , cpuInteractions = inter
         }
-reduceLoop (Succ _) steps inter bookN bookW nNat nW32 tagTr portTr [] =
-    reduceLoop Zero steps inter bookN bookW nNat nW32 tagTr portTr []
-reduceLoop (Succ fuel) steps inter bookN bookW nNat nW32 tagTr portTr active =
+reduceLoop (Succ _) steps inter bookN bookW nNat nW32 tagTr portTr scTr [] =
+    reduceLoop Zero steps inter bookN bookW nNat nW32 tagTr portTr scTr []
+reduceLoop (Succ fuel) steps inter bookN bookW nNat nW32 tagTr portTr scTr active =
     let st1 =
             rewriteAllPairs
                 active
@@ -1440,6 +1656,7 @@ reduceLoop (Succ fuel) steps inter bookN bookW nNat nW32 tagTr portTr active =
                     , p1Tags = tagTr
                     , p1Ports = portTr
                     , p1Fwd = TEmpty
+                    , p1Scalar = scTr
                     , p1Fired = Zero
                     }
                 )
@@ -1449,16 +1666,17 @@ reduceLoop (Succ fuel) steps inter bookN bookW nNat nW32 tagTr portTr active =
         tags' = p1Tags st1
         ports' = resolveCellPorts liveSpan bookW (mul4Nat nNat') tags' (p1Fwd st1) (p1Ports st1)
         nextAct = discoverActiveTrie liveSpan bookW tags' ports' []
-     in reduceLoop fuel (Succ steps) (addNat inter (p1Fired st1)) bookN bookW nNat' nW32' tags' ports' nextAct
+     in reduceLoop fuel (Succ steps) (addNat inter (p1Fired st1)) bookN bookW nNat' nW32' tags' ports' scTr nextAct
 
 -- | Fuel-bounded total CPU reference Interaction Calculus reducer matching the GPU kernels.
 reduceINetCPU :: Nat -> FlatINet -> CPUResult
 reduceINetCPU maxSteps net =
     let tagTr = trieFromList w0 (fiTags net) TEmpty
         portTr = trieFromList w0 (fiPorts net) TEmpty
+        scTr = trieFromList w0 (fiScalarCode net) TEmpty
         bookN = fiBookEnd net
         bookW = natToW32 bookN
-     in reduceLoop maxSteps Zero Zero bookN bookW (fiNumCells net) (natToW32 (fiNumCells net)) tagTr portTr (fiActive net)
+     in reduceLoop maxSteps Zero Zero bookN bookW (fiNumCells net) (natToW32 (fiNumCells net)) tagTr portTr scTr (fiActive net)
 
 --------------------------------------------------------------------------------
 -- Total Normal-Form Tree Readout

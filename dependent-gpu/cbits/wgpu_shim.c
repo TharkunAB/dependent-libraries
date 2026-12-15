@@ -419,6 +419,14 @@ static void wgpu_pack_cells(
             gt = 7u;
             w2 = wgpu_pack_gpu_ep(p1);
             w3 = p3;
+        } else if (ht == 9u) {
+            gt = 8u;
+            w2 = wgpu_pack_gpu_ep(p1);
+            w3 = p3;
+        } else if (ht == 10u) {
+            gt = 64u + p3;
+            w2 = wgpu_pack_gpu_ep(p1);
+            w3 = wgpu_pack_gpu_ep(p2);
         } else if (ht == 4u) {
             gt = 4u;
             w2 = p3;
@@ -427,8 +435,12 @@ static void wgpu_pack_cells(
             gt = ht;
             w2 = wgpu_pack_gpu_ep(p1);
             w3 = p3;
-        } else if (ht >= 32u && ht != 0xFFFFFFFEu) {
-            gt = ht + 32u;
+        } else if (ht >= 32u && ht < 48u) {
+            gt = ht + 16u;
+            w2 = wgpu_pack_gpu_ep(p1);
+            w3 = p3;
+        } else if (ht >= 64u && ht != 0xFFFFFFFEu) {
+            gt = ht + 64u;
             w2 = wgpu_pack_gpu_ep(p1);
             w3 = wgpu_pack_gpu_ep(p2);
         } else {
@@ -456,11 +468,21 @@ static void wgpu_unpack_cells(
         uint32_t w3 = cells_in[c * 4u + 3u];
         uint32_t ht, p0, p1, p2, p3;
         p0 = wgpu_unpack_host_ep(w1);
-        if (gt >= 32u && gt < 64u) {
+        if (gt >= 32u && gt < 48u) {
             ht = 5u;
             p1 = wgpu_unpack_host_ep(w2);
             p2 = wgpu_unpack_host_ep(w3);
             p3 = gt - 32u;
+        } else if (gt >= 48u && gt < 64u) {
+            ht = gt - 16u;
+            p1 = wgpu_unpack_host_ep(w2);
+            p2 = 0xFFFFFFFFu;
+            p3 = w3;
+        } else if (gt >= 64u && gt < 80u) {
+            ht = 10u;
+            p1 = wgpu_unpack_host_ep(w2);
+            p2 = wgpu_unpack_host_ep(w3);
+            p3 = gt - 64u;
         } else if (gt == 5u) {
             ht = 6u;
             p1 = wgpu_unpack_host_ep(w2);
@@ -476,6 +498,11 @@ static void wgpu_unpack_cells(
             p1 = wgpu_unpack_host_ep(w2);
             p2 = 0xFFFFFFFFu;
             p3 = w3;
+        } else if (gt == 8u) {
+            ht = 9u;
+            p1 = wgpu_unpack_host_ep(w2);
+            p2 = 0xFFFFFFFFu;
+            p3 = w3;
         } else if (gt == 4u) {
             ht = 4u;
             p1 = 0xFFFFFFFFu;
@@ -486,8 +513,8 @@ static void wgpu_unpack_cells(
             p1 = wgpu_unpack_host_ep(w2);
             p2 = 0xFFFFFFFFu;
             p3 = w3;
-        } else if (gt >= 64u && gt != 0xFFFFFFFEu) {
-            ht = gt - 32u;
+        } else if (gt >= 128u && gt != 0xFFFFFFFEu) {
+            ht = gt - 64u;
             p1 = wgpu_unpack_host_ep(w2);
             p2 = wgpu_unpack_host_ep(w3);
             p3 = 0u;
@@ -524,6 +551,7 @@ typedef struct WgpuINetProg {
     WGPUBindGroupLayout bgl_gather;
     uint32_t cap_cells;
     uint32_t cap_pairs;
+    uint32_t cap_scalar;
     uint32_t cap_roots;
     uint32_t seen_epoch;
     uint32_t h_pack_cap;
@@ -535,6 +563,7 @@ typedef struct WgpuINetProg {
     WGPUBuffer d_touched;
     WGPUBuffer d_seen;
     WGPUBuffer d_free;
+    WGPUBuffer d_scalar;
     WGPUBuffer st_ctrs;
     WGPUBuffer d_roots;
     WGPUBuffer d_out_tags;
@@ -592,13 +621,16 @@ static void wgpu_inet_release_arena(WgpuINetProg *p) {
     if (p->d_touched) { wgpuBufferRelease(p->d_touched); p->d_touched = NULL; }
     if (p->d_seen) { wgpuBufferRelease(p->d_seen); p->d_seen = NULL; }
     if (p->d_free) { wgpuBufferRelease(p->d_free); p->d_free = NULL; }
+    if (p->d_scalar) { wgpuBufferRelease(p->d_scalar); p->d_scalar = NULL; }
     p->cap_cells = 0;
     p->cap_pairs = 0;
+    p->cap_scalar = 0;
     p->seen_epoch = 0;
 }
 
-static int wgpu_inet_ensure_arena(WgpuINetProg *p, uint32_t max_cells, uint32_t max_pairs) {
-    if (p->cap_cells >= max_cells && p->cap_pairs >= max_pairs && p->d_ctrs != NULL) {
+static int wgpu_inet_ensure_arena(WgpuINetProg *p, uint32_t max_cells, uint32_t max_pairs, uint32_t scalar_len) {
+    uint32_t want_sc = scalar_len < 4096u ? 4096u : scalar_len;
+    if (p->cap_cells >= max_cells && p->cap_pairs >= max_pairs && p->cap_scalar >= want_sc && p->d_ctrs != NULL) {
         return 0;
     }
     wgpu_inet_release_arena(p);
@@ -607,16 +639,18 @@ static int wgpu_inet_ensure_arena(WgpuINetProg *p, uint32_t max_cells, uint32_t 
     uint64_t cells_bytes = (uint64_t)max_cells * 16;
     uint64_t act_bytes = (uint64_t)max_pairs * 8;
     uint64_t ctrs_bytes = INET_CTR_BYTES;
+    uint64_t scalar_bytes = (uint64_t)want_sc * 4;
 
     WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
     bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
-    bd.size = cells_bytes; p->d_cells = wgpuDeviceCreateBuffer(ctx->device, &bd);
-    bd.size = act_bytes;   p->d_actA = wgpuDeviceCreateBuffer(ctx->device, &bd);
-    bd.size = act_bytes;   p->d_actB = wgpuDeviceCreateBuffer(ctx->device, &bd);
-    bd.size = ctrs_bytes;  p->d_ctrs = wgpuDeviceCreateBuffer(ctx->device, &bd);
-    bd.size = aux_bytes;   p->d_touched = wgpuDeviceCreateBuffer(ctx->device, &bd);
-    bd.size = aux_bytes;   p->d_seen = wgpuDeviceCreateBuffer(ctx->device, &bd);
-    bd.size = aux_bytes;   p->d_free = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = cells_bytes;  p->d_cells = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = act_bytes;    p->d_actA = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = act_bytes;    p->d_actB = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = ctrs_bytes;   p->d_ctrs = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = aux_bytes;    p->d_touched = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = aux_bytes;    p->d_seen = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = aux_bytes;    p->d_free = wgpuDeviceCreateBuffer(ctx->device, &bd);
+    bd.size = scalar_bytes; p->d_scalar = wgpuDeviceCreateBuffer(ctx->device, &bd);
 
     bd.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
     bd.size = ctrs_bytes;  p->st_ctrs = wgpuDeviceCreateBuffer(ctx->device, &bd);
@@ -632,10 +666,10 @@ static int wgpu_inet_ensure_arena(WgpuINetProg *p, uint32_t max_cells, uint32_t 
     p->bg_prep = wgpuDeviceCreateBindGroup(ctx->device, &dp);
 
     if (p->bgl_loop) {
-        WGPUBindGroupEntry e_lp[7];
-        WGPUBuffer lp_bufs[7] = { p->d_cells, p->d_actA, p->d_actB, p->d_ctrs, p->d_touched, p->d_seen, p->d_free };
-        uint64_t lp_szs[7] = { cells_bytes, act_bytes, act_bytes, ctrs_bytes, aux_bytes, aux_bytes, aux_bytes };
-        for (uint32_t i = 0; i < 7; ++i) {
+        WGPUBindGroupEntry e_lp[8];
+        WGPUBuffer lp_bufs[8] = { p->d_cells, p->d_actA, p->d_actB, p->d_ctrs, p->d_touched, p->d_seen, p->d_free, p->d_scalar };
+        uint64_t lp_szs[8] = { cells_bytes, act_bytes, act_bytes, ctrs_bytes, aux_bytes, aux_bytes, aux_bytes, scalar_bytes };
+        for (uint32_t i = 0; i < 8; ++i) {
             e_lp[i] = (WGPUBindGroupEntry)WGPU_BIND_GROUP_ENTRY_INIT;
             e_lp[i].binding = i;
             e_lp[i].buffer = lp_bufs[i];
@@ -643,20 +677,20 @@ static int wgpu_inet_ensure_arena(WgpuINetProg *p, uint32_t max_cells, uint32_t 
         }
         WGPUBindGroupDescriptor dl = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         dl.layout = p->bgl_loop;
-        dl.entryCount = 7;
+        dl.entryCount = 8;
         dl.entries = e_lp;
         p->bg_loop = wgpuDeviceCreateBindGroup(ctx->device, &dl);
     }
 
-    uint64_t rw_szs[6] = { cells_bytes, act_bytes, ctrs_bytes, aux_bytes, aux_bytes, aux_bytes };
+    uint64_t rw_szs[7] = { cells_bytes, act_bytes, ctrs_bytes, aux_bytes, aux_bytes, aux_bytes, scalar_bytes };
     uint64_t lk_szs[5] = { cells_bytes, act_bytes, ctrs_bytes, aux_bytes, aux_bytes };
     for (int par = 0; par < 2; ++par) {
         WGPUBuffer act_read = (par == 0) ? p->d_actA : p->d_actB;
         WGPUBuffer act_write = (par == 0) ? p->d_actB : p->d_actA;
 
-        WGPUBindGroupEntry e_rw[6];
-        WGPUBuffer rw_bufs[6] = { p->d_cells, act_read, p->d_ctrs, p->d_touched, p->d_seen, p->d_free };
-        for (uint32_t i = 0; i < 6; ++i) {
+        WGPUBindGroupEntry e_rw[7];
+        WGPUBuffer rw_bufs[7] = { p->d_cells, act_read, p->d_ctrs, p->d_touched, p->d_seen, p->d_free, p->d_scalar };
+        for (uint32_t i = 0; i < 7; ++i) {
             e_rw[i] = (WGPUBindGroupEntry)WGPU_BIND_GROUP_ENTRY_INIT;
             e_rw[i].binding = i;
             e_rw[i].buffer = rw_bufs[i];
@@ -664,7 +698,7 @@ static int wgpu_inet_ensure_arena(WgpuINetProg *p, uint32_t max_cells, uint32_t 
         }
         WGPUBindGroupDescriptor d1 = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         d1.layout = p->bgl_rw;
-        d1.entryCount = 6;
+        d1.entryCount = 7;
         d1.entries = e_rw;
         p->bg_rw[par] = wgpuDeviceCreateBindGroup(ctx->device, &d1);
 
@@ -685,6 +719,7 @@ static int wgpu_inet_ensure_arena(WgpuINetProg *p, uint32_t max_cells, uint32_t 
 
     p->cap_cells = max_cells;
     p->cap_pairs = max_pairs;
+    p->cap_scalar = want_sc;
     p->seen_epoch = 0;
     return 0;
 }
@@ -810,6 +845,8 @@ static int wgpu_inet_loop(
     const uint32_t *tags_in,
     const uint32_t *ports_in,
     const uint32_t *active_in,
+    const uint32_t *scalar_in,
+    uint32_t scalar_len,
     uint32_t *out_final_cells,
     uint32_t *out_supersteps,
     uint32_t *out_interactions,
@@ -817,7 +854,7 @@ static int wgpu_inet_loop(
 ) {
     WgpuCtx *ctx = p->ctx;
     (void)max_alloc;
-    int rc = wgpu_inet_ensure_arena(p, max_cells, max_pairs);
+    int rc = wgpu_inet_ensure_arena(p, max_cells, max_pairs, scalar_len);
     if (rc != 0) return rc;
 
     if (p->seen_epoch > 0xFFFF0000u - max_supersteps) {
@@ -843,6 +880,9 @@ static int wgpu_inet_loop(
     }
     if (init_active > 0) {
         wgpuQueueWriteBuffer(ctx->queue, p->d_actA, 0, active_in, (size_t)init_active * 8);
+    }
+    if (scalar_len > 0 && scalar_in != NULL) {
+        wgpuQueueWriteBuffer(ctx->queue, p->d_scalar, 0, scalar_in, (size_t)scalar_len * 4);
     }
     uint32_t init_ctrs[INET_CTR_LEN];
     memset(init_ctrs, 0, sizeof(init_ctrs));
@@ -986,6 +1026,8 @@ int wgpu_inet_exec_roots(
     const uint32_t *tags_in,
     const uint32_t *ports_in,
     const uint32_t *active_in,
+    const uint32_t *scalar_in,
+    uint32_t scalar_len,
     const uint32_t *root_cells,
     uint32_t num_roots,
     uint32_t *root_tags_out,
@@ -998,7 +1040,7 @@ int wgpu_inet_exec_roots(
 ) {
     if (!p || max_cells == 0 || max_pairs == 0) return -1;
     WgpuCtx *ctx = p->ctx;
-    int prep = wgpu_inet_ensure_arena(p, max_cells, max_pairs);
+    int prep = wgpu_inet_ensure_arena(p, max_cells, max_pairs, scalar_len);
     if (prep != 0) return prep;
     if (num_roots > 0) {
         wgpu_inet_ensure_roots(p, num_roots);
@@ -1008,7 +1050,7 @@ int wgpu_inet_exec_roots(
     uint32_t cur_cells = 0;
     int rc = wgpu_inet_loop(
         p, max_cells, book_end, init_cells, max_pairs, init_active, max_alloc,
-        max_supersteps, tags_in, ports_in, active_in,
+        max_supersteps, tags_in, ports_in, active_in, scalar_in, scalar_len,
         &cur_cells, out_supersteps, out_interactions, out_gpu_ms
     );
 
@@ -1093,6 +1135,8 @@ int wgpu_run_inet(
     uint32_t *tags_io,
     uint32_t *ports_io,
     const uint32_t *active_in,
+    const uint32_t *scalar_in,
+    uint32_t scalar_len,
     uint32_t *out_final_cells,
     uint32_t *out_supersteps,
     uint32_t *out_interactions,
@@ -1103,7 +1147,7 @@ int wgpu_run_inet(
     uint32_t cur_cells = 0;
     int rc = wgpu_inet_loop(
         p, max_cells, book_end, init_cells, max_pairs, init_active, max_alloc,
-        max_supersteps, tags_io, ports_io, active_in,
+        max_supersteps, tags_io, ports_io, active_in, scalar_in, scalar_len,
         &cur_cells, out_supersteps, out_interactions, out_reduce_ms
     );
 

@@ -31,7 +31,7 @@ module Data.GPU.INet.CombLoader (
 ) where
 
 import Data.Char (chr, digitToInt, isDigit, isHexDigit, isSpace, ord)
-import Data.GPU.INet.Compile (FExpr (..), FOp (..), FProg (..))
+import Data.GPU.INet.Compile (CombLoweringMode (..), FExpr (..), FOp (..), FProg (..))
 import Data.List (isPrefixOf)
 import Data.Word (Word32)
 
@@ -373,6 +373,7 @@ data HNeu
     | HNApp !HNeu !HVal
     | HNOp2 !FOp !HVal !HVal
     | HNIf !HVal !HVal !HVal
+    | HNFix !HVal
 
 hApp :: HVal -> HVal -> HVal
 hApp (HLam f) a = f a
@@ -403,7 +404,7 @@ hComb op = case op of
     MCC' -> HLam (\c -> HLam (\f -> HLam (\g -> HLam (\x -> hApp (hApp c (hApp f x)) g))))
     MCC'B -> HLam (\x -> HLam (\y -> HLam (\z -> HLam (\w -> hApp (hApp x z) (hApp y w)))))
     MCO -> HLam (\x -> HLam (\y -> HLam (\_ -> HLam (\w -> hApp (hApp w x) y))))
-    MCY -> error "Data.GPU.INet.CombLoader: nested Y outside top-level definition"
+    MCY -> HLam (\f -> HNeu (HNFix f))
 
 hPrim :: String -> HVal
 hPrim p = case p of
@@ -464,42 +465,82 @@ evalToHOAS (LCInt n) = HNeu (HNNum (fromInteger n))
 evalToHOAS (LCChar c) = HNeu (HNNum (fromIntegral (ord c)))
 evalToHOAS (LCPrim p) = hPrim p
 
-reifyHOAS :: Int -> HVal -> (FExpr, Int)
-reifyHOAS !vid (HLam f) =
-    let vName = "c" ++ show vid
-        (body, vid') = reifyHOAS (vid + 1) (f (HNeu (HNVar vName)))
-     in (FLam vName body, vid')
-reifyHOAS !vid (HNeu n) = reifyNeu vid n
+data ReifyState = ReifyState
+    { rsNextVar :: !Int
+    , rsNextFix :: !Int
+    , rsLifted :: ![(String, FExpr)]
+    }
 
-reifyNeu :: Int -> HNeu -> (FExpr, Int)
-reifyNeu !vid (HNVar s) = (FVar s, vid)
-reifyNeu !vid (HNRef s) = (FRef s, vid)
-reifyNeu !vid (HNNum w) = (FNum w, vid)
-reifyNeu !vid (HNApp f a) =
-    let (f', vid1) = reifyNeu vid f
-        (a', vid2) = reifyHOAS vid1 a
-     in (FApp f' a', vid2)
-reifyNeu !vid (HNOp2 op a b) =
-    let (a', vid1) = reifyHOAS vid a
-        (b', vid2) = reifyHOAS vid1 b
-     in (FOp2 op a' b', vid2)
-reifyNeu !vid (HNIf c t f) =
-    let (c', vid1) = reifyHOAS vid c
-        (t', vid2) = reifyHOAS vid1 t
-        (f', vid3) = reifyHOAS vid2 f
-     in (FIf c' t' f', vid3)
+freeVarsF :: FExpr -> [String]
+freeVarsF = dedupS . go []
+  where
+    dedupS [] = []
+    dedupS (x : xs) = x : dedupS (filter (/= x) xs)
 
--- | Lowering mode selecting pure Interaction Combinators vs hardware GPU ALU cells.
-data CombLoweringMode
-    = {- | Lower strictly pure combinators (@CON@/@DUP@/@ERA@/@REF@/@CLO@) with zero
-      @NUM@/@OP2@/@SWI@ hardware cells, suitable for graph rendering and pure GoI pipelines.
-      -}
-      PureCombinators
-    | {- | Lower integer/character literals and arithmetic/comparison primitives directly
-      to unboxed 32-bit hardware @NUM@/@OP2@/@SWI@ GPU cells.
-      -}
-      HardwarePrimops
-    deriving (Eq, Show)
+    go bound (FVar v) = if v `elem` bound then [] else [v]
+    go bound (FLam x b) = go (x : bound) b
+    go bound (FApp f a) = go bound f ++ go bound a
+    go bound (FLet x r b) = go bound r ++ go (x : bound) b
+    go bound (FPair a b) = go bound a ++ go bound b
+    go bound (FLetPair x y r b) = go bound r ++ go (x : y : bound) b
+    go _ (FNum _) = []
+    go bound (FOp2 _ a b) = go bound a ++ go bound b
+    go bound (FSwitch s z p nz) = go bound s ++ go bound z ++ go (p : bound) nz
+    go bound (FIf c t f) = go bound c ++ go bound t ++ go bound f
+    go _ (FRef _) = []
+
+substRefF :: String -> FExpr -> FExpr -> FExpr
+substRefF target repl = go
+  where
+    go (FRef s) | s == target = repl
+    go (FLam x b) = FLam x (go b)
+    go (FApp f a) = FApp (go f) (go a)
+    go (FLet x r b) = FLet x (go r) (go b)
+    go (FPair a b) = FPair (go a) (go b)
+    go (FLetPair x y r b) = FLetPair x y (go r) (go b)
+    go (FOp2 op a b) = FOp2 op (go a) (go b)
+    go (FSwitch s z p nz) = FSwitch (go s) (go z) p (go nz)
+    go (FIf c t f) = FIf (go c) (go t) (go f)
+    go other = other
+
+reifyHOAS :: ReifyState -> HVal -> (FExpr, ReifyState)
+reifyHOAS st (HLam f) =
+    let vid = rsNextVar st
+        vName = "c" ++ show vid
+        (body, st') = reifyHOAS st{rsNextVar = vid + 1} (f (HNeu (HNVar vName)))
+     in (FLam vName body, st')
+reifyHOAS st (HNeu n) = reifyNeu st n
+
+reifyNeu :: ReifyState -> HNeu -> (FExpr, ReifyState)
+reifyNeu st (HNVar s) = (FVar s, st)
+reifyNeu st (HNRef s) = (FRef s, st)
+reifyNeu st (HNNum w) = (FNum w, st)
+reifyNeu st (HNApp f a) =
+    let (f', st1) = reifyNeu st f
+        (a', st2) = reifyHOAS st1 a
+     in (FApp f' a', st2)
+reifyNeu st (HNOp2 op a b) =
+    let (a', st1) = reifyHOAS st a
+        (b', st2) = reifyHOAS st1 b
+     in (FOp2 op a' b', st2)
+reifyNeu st (HNIf c t f) =
+    let (c', st1) = reifyHOAS st c
+        (t', st2) = reifyHOAS st1 t
+        (f', st3) = reifyHOAS st2 f
+     in (FIf c' t' f', st3)
+reifyNeu st0 (HNFix hvF) =
+    let fid = rsNextFix st0
+        fixName = "__y_" ++ show fid
+        st1 = st0{rsNextFix = fid + 1}
+        (rawBody, st2) = reifyHOAS st1 (hApp hvF (HNeu (HNRef fixName)))
+        fvs = freeVarsF rawBody
+     in case fvs of
+            [] ->
+                (FRef fixName, st2{rsLifted = (fixName, rawBody) : rsLifted st2})
+            _ ->
+                let callExpr = foldl FApp (FRef fixName) (map FVar fvs)
+                    liftedBody = foldr FLam (substRefF fixName callExpr rawBody) fvs
+                 in (callExpr, st2{rsLifted = (fixName, liftedBody) : rsLifted st2})
 
 supportedHardwarePrims :: [String]
 supportedHardwarePrims =
@@ -557,14 +598,21 @@ validateExprForMode mode = go
             | p `elem` supportedHardwarePrims -> Right ()
             | otherwise -> Left ("Data.GPU.INet.CombLoader: unsupported primitive " ++ show p)
 
-lowerDef :: (String, LoadedCombExpr) -> (String, FExpr)
-lowerDef (name, LCApp (LCComb MCY) body) =
+lowerDef :: ReifyState -> (String, LoadedCombExpr) -> ((String, FExpr), ReifyState)
+lowerDef st0 (name, LCApp (LCComb MCY) body) =
     let hv = hApp (evalToHOAS body) (HNeu (HNRef name))
-        (expr, _) = reifyHOAS 0 hv
-     in (name, expr)
-lowerDef (name, body) =
-    let (expr, _) = reifyHOAS 0 (evalToHOAS body)
-     in (name, expr)
+        (expr, st1) = reifyHOAS st0 hv
+     in ((name, expr), st1)
+lowerDef st0 (name, body) =
+    let (expr, st1) = reifyHOAS st0 (evalToHOAS body)
+     in ((name, expr), st1)
+
+lowerAllDefs :: ReifyState -> [(String, LoadedCombExpr)] -> ([(String, FExpr)], ReifyState)
+lowerAllDefs st [] = ([], st)
+lowerAllDefs st0 (d : ds) =
+    let (d', st1) = lowerDef st0 d
+        (ds', st2) = lowerAllDefs st1 ds
+     in (d' : ds', st2)
 
 {- | Lower a loaded MicroHs / Combinate module into a compilable 'FProg' under
 the chosen 'CombLoweringMode'.
@@ -572,7 +620,8 @@ the chosen 'CombLoweringMode'.
 combModuleToFProgWith :: CombLoweringMode -> LoadedCombModule -> Either String FProg
 combModuleToFProgWith mode (LoadedCombModule rootName defs) = do
     mapM_ (validateExprForMode mode . snd) defs
-    let lowered = map lowerDef defs
+    let (loweredBase, stFinal) = lowerAllDefs (ReifyState 0 0 []) defs
+        lowered = loweredBase ++ reverse (rsLifted stFinal)
         -- Inline the root definition body as fpMain so scalar/constant roots
         -- reduce directly at the boundary port without waiting on a bare FRef.
         resolveRoot n = case lookup n lowered of

@@ -24,11 +24,15 @@ import Data.GPU.INet.Bridge (
     packBatchNets,
     readoutAllRoots,
     reduceINetCPU,
+    tagDupBase,
     tagEra,
     tagFwd,
     tagNum,
     tagOp1Base,
     tagOp2,
+    tagSc1,
+    tagSc1CBase,
+    tagSc2,
     tagSwi,
  )
 import Data.GPU.INet.CombLoader (
@@ -45,12 +49,16 @@ import Data.GPU.INet.CombLoader (
 import Data.GPU.INet.Compile (
     CombExpr (..),
     CombOp (..),
+    CombTier (..),
     FExpr (..),
     FOp (..),
     FProg (..),
     FVal (..),
+    classifyExprTier,
+    classifyProgTier,
     compileBatchPrograms,
     compileProgram,
+    compileProgramWith,
     evalFProg,
     lowerComb,
  )
@@ -322,17 +330,30 @@ testPureCore = do
     checkLoadedEval "JSON VerifiedTreeVec.verifiedTreeCount8 (256 leaves)" (parseCombJson v8Json) observeScottNat 84
     checkLoadedEval ".comb v8.4 VerifiedTreeVec.verifiedTreeCount8 (256 leaves)" (parseCombV84 v8Comb) observeScottNat 84
 
-    -- Verify CombLoweringMode: PureCombinators emits zero NUM/OP2/SWI/OP1 cells and rejects hardware primops.
-    let hasHwAluTag t = t == tagNum || t == tagOp2 || t == tagSwi || (t >= tagOp1Base && t < 32)
+    v4Sup <- loadExampleFile "verifiedDepth4_superopt.comb"
+    v6Sup <- loadExampleFile "verifiedTreeCount6_superopt.comb"
+    v8Sup <- loadExampleFile "verifiedTreeCount8_superopt.comb"
+    checkLoadedEval ".comb v8.4 --superopt VerifiedTreeVec.verifiedDepth4" (parseCombV84 v4Sup) observeScottNat 4
+    checkLoadedEval ".comb v8.4 --superopt VerifiedTreeVec.verifiedTreeCount6" (parseCombV84 v6Sup) observeScottNat 28
+    checkLoadedEval ".comb v8.4 --superopt VerifiedTreeVec.verifiedTreeCount8" (parseCombV84 v8Sup) observeScottNat 84
+
+    -- Verify CombLoweringMode: PureCombinators emits zero hardware ALU/scalar cells and empty scalarCode.
+    let hasHwAluTag t =
+            t == tagNum
+                || t == tagOp2
+                || t == tagSwi
+                || t == tagSc1
+                || t == tagSc2
+                || (t >= tagOp1Base && t < tagDupBase)
     case parseCombV84 v6Comb >>= combModuleToFProgWith PureCombinators of
         Left err -> do
             putStrLn ("  FAIL: PureCombinators VerifiedTreeVec.verifiedTreeCount6: " ++ err)
             exitFailure
         Right pureProg ->
-            let pureNet = compileProgram pureProg
+            let pureNet = compileProgramWith PureCombinators pureProg
              in assertTrue
-                    "CombLoweringMode PureCombinators emits 0 hardware NUM/OP2/SWI/OP1 cells on VerifiedTreeVec.count6"
-                    (not (any hasHwAluTag (fiTags pureNet)))
+                    "CombLoweringMode PureCombinators emits 0 hardware ALU/scalar cells and empty scalarCode on VerifiedTreeVec.count6"
+                    (not (any hasHwAluTag (fiTags pureNet)) && null (fiScalarCode pureNet))
     let hwSampleMod = LoadedCombModule "main" [("main", LCApp (LCApp (LCPrim "+") (LCInt 19)) (LCInt 23))]
     assertTrue
         "CombLoweringMode PureCombinators rejects hardware integer/primop module"
@@ -348,8 +369,63 @@ testPureCore = do
             Left _ -> False
         )
 
-    -- Verify fused immediate OP1 (left, commutative right, sub-right, shrR, shlR, ltR) + constant folding.
-    let op1TestProg =
+    -- Verify linear-tier (CombTier) classification and zero-DUP / zero-ERA guarantees.
+    let bciSwapExpr = FLam "p" (FLetPair "a" "b" (FVar "p") (FPair (FVar "b") (FVar "a")))
+        bciProg =
+            FProg
+                [ ("idFn", lowerComb (CComb CI))
+                , ("compFn", lowerComb (CComb CB))
+                , ("flipFn", lowerComb (CComb CC))
+                , ("swapPair", bciSwapExpr)
+                ]
+                (FApp (FApp (FApp (FRef "flipFn") (FApp (FApp (FRef "compFn") (FRef "idFn")) (FRef "idFn"))) (FRef "idFn")) (FRef "swapPair"))
+        bckExpr = lowerComb (CComb CK)
+        bciwExpr = lowerComb (CComb CS)
+        skiExpr = FApp (lowerComb (CComb CS)) (lowerComb (CComb CK))
+        isDupTag t = t >= tagDupBase && t /= tagFwd
+        bciNet = compileProgramWith PureCombinators bciProg
+        bckNet = compileProgramWith PureCombinators (FProg [] bckExpr)
+        bciwNet = compileProgramWith PureCombinators (FProg [] bciwExpr)
+    assertTrue
+        "CombTier classifies linear BCI program as TierBCI and emits 0 DUP and 0 ERA cells"
+        ( classifyProgTier bciProg == TierBCI
+            && not (any isDupTag (fiTags bciNet))
+            && not (any (== tagEra) (fiTags bciNet))
+        )
+    assertTrue
+        "CombTier classifies affine K as TierBCK and emits 0 DUP cells"
+        (classifyExprTier bckExpr == TierBCK && not (any isDupTag (fiTags bckNet)))
+    assertTrue
+        "CombTier classifies relevant S as TierBCIW and emits 0 ERA cells"
+        (classifyExprTier bciwExpr == TierBCIW && not (any (== tagEra) (fiTags bciwNet)))
+    assertTrue
+        "CombTier classifies unrestricted (S K) as TierSKI"
+        (classifyExprTier skiExpr == TierSKI)
+
+    -- Verify single-op immediate OP1 fusion (shrR, shlR, subR, ltR, subL) when unfused (1 op each).
+    let op1SingleProg =
+            FProg
+                [ ("fShr", FLam "x" (FOp2 FShr (FVar "x") (FNum 3)))
+                , ("fShl", FLam "x" (FOp2 FShl (FVar "x") (FNum 2)))
+                , ("fSubR", FLam "x" (FOp2 FSub (FVar "x") (FNum 5)))
+                , ("fLtR", FLam "x" (FOp2 FLt (FVar "x") (FNum 50)))
+                , ("fSubL", FLam "x" (FOp2 FSub (FNum 100) (FVar "x")))
+                ]
+                ( FOp2
+                    FAdd
+                    (FApp (FRef "fSubL") (FApp (FRef "fSubR") (FApp (FRef "fShl") (FApp (FRef "fShr") (FNum 73)))))
+                    (FApp (FRef "fLtR") (FNum 31))
+                )
+        op1SingleNet = compileProgram op1SingleProg
+        op1Count = length (filter (\t -> t >= tagOp1Base && t < tagSc1CBase) (fiTags op1SingleNet))
+        op2Count = length (filter (== tagOp2) (fiTags op1SingleNet))
+    assertTrue
+        "OP1 fusion lowers all 5 single-op immediate ALU ops (shrR/shlR/subR/ltR/subL) and keeps 1 dynamic OP2"
+        (op1Count == 5 && op2Count == 1)
+    checkProgNum "OP1 fused left+right immediates chain(73)" op1SingleProg
+
+    -- Verify automatic fused register-only scalar supercombinators (SC1, SC2, SC_SEL) + PureCombinators bypass.
+    let sc1Prog =
             FProg
                 [
                     ( "f"
@@ -362,12 +438,49 @@ testPureCore = do
                     )
                 ]
                 (FApp (FRef "f") (FNum 73))
-        op1Net = compileProgram op1TestProg
-        op1Count = length (filter (\t -> t >= tagOp1Base && t < 32) (fiTags op1Net))
-        op2Count = length (filter (== tagOp2) (fiTags op1Net))
-        op1HasFused = op1Count == 5 && op2Count == 1
-    assertTrue "OP1 fusion lowers all 5 immediate ALU ops (shrR/shlR/subR/ltR/subL) and keeps only 1 dynamic OP2" op1HasFused
-    checkProgNum "OP1 fused left+right immediates f(73)" op1TestProg
+        sc1Net = compileProgram sc1Prog
+        sc1PureNet = compileProgramWith PureCombinators sc1Prog
+    assertTrue
+        "Scalar supercombinator hoisting fuses 1-arg multi-op body into 1 SC1 cell with non-empty scalarCode"
+        (length (filter (== tagSc1) (fiTags sc1Net)) == 1 && not (null (fiScalarCode sc1Net)))
+    assertTrue
+        "PureCombinators bypasses scalar supercombinator hoisting (0 SC1/SC2 cells, empty scalarCode)"
+        (not (any (\t -> t == tagSc1 || t == tagSc2) (fiTags sc1PureNet)) && null (fiScalarCode sc1PureNet))
+    checkProgNum "SC1 fused 1-arg scalar supercombinator f(73)" sc1Prog
+
+    let scSelProg =
+            FProg
+                [
+                    ( "colStep"
+                    , FLam "n" $
+                        FIf
+                            (FOp2 FAnd (FVar "n") (FNum 1))
+                            (FOp2 FAdd (FOp2 FMul (FVar "n") (FNum 3)) (FNum 1))
+                            (FOp2 FShr (FVar "n") (FNum 1))
+                    )
+                ]
+                (FOp2 FAdd (FApp (FRef "colStep") (FNum 27)) (FApp (FRef "colStep") (FNum 40)))
+        scSelNet = compileProgram scSelProg
+    assertTrue
+        "Scalar supercombinator hoisting fuses branchless FIf into SC1 with SC_SEL (0 SWI cells)"
+        (length (filter (== tagSc1) (fiTags scSelNet)) == 1 && not (any (== tagSwi) (fiTags scSelNet)))
+    checkProgNum "SC1+SC_SEL branchless collatz step (27, 40)" scSelProg
+
+    let sc2Prog =
+            FProg
+                [
+                    ( "mix2"
+                    , FLam "a"
+                        $ FLam "b"
+                        $ FOp2 FXor (FOp2 FAdd (FOp2 FMul (FVar "a") (FNum 3)) (FVar "b")) (FOp2 FShr (FVar "a") (FNum 2))
+                    )
+                ]
+                (FApp (FApp (FRef "mix2") (FNum 97)) (FNum 41))
+        sc2Net = compileProgram sc2Prog
+    assertTrue
+        "Scalar supercombinator hoisting fuses 2-arg multi-op body into 1 SC2 cell"
+        (length (filter (== tagSc2) (fiTags sc2Net)) == 1 && not (null (fiScalarCode sc2Net)))
+    checkProgNum "SC2 fused 2-arg scalar supercombinator mix2(97, 41)" sc2Prog
 
 loadExampleFile :: String -> IO String
 loadExampleFile name = do
@@ -662,6 +775,28 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
         checkGpuProg "treeSum(10, 42)" (mkTreeSumProg 10 42) 262144 256
         checkGpuProg "fib(10)" (mkFibProg 10) 65536 256
         checkGpuProg "bitonicSort(depth=6, N=64, seed=99)" (mkBitonicCheckProg 6 99) 524288 512
+        checkGpuProg
+            "SC1+SC_SEL+SC2 fused scalar parity"
+            ( FProg
+                [
+                    ( "colStep"
+                    , FLam "n" $
+                        FIf
+                            (FOp2 FAnd (FVar "n") (FNum 1))
+                            (FOp2 FAdd (FOp2 FMul (FVar "n") (FNum 3)) (FNum 1))
+                            (FOp2 FShr (FVar "n") (FNum 1))
+                    )
+                ,
+                    ( "mix2"
+                    , FLam "a"
+                        $ FLam "b"
+                        $ FOp2 FXor (FOp2 FAdd (FOp2 FMul (FVar "a") (FNum 3)) (FVar "b")) (FOp2 FShr (FVar "a") (FNum 2))
+                    )
+                ]
+                (FApp (FApp (FRef "mix2") (FApp (FRef "colStep") (FNum 27))) (FApp (FRef "colStep") (FNum 40)))
+            )
+            16384
+            64
 
         -- Execute real verified Combinate JSON and MicroHs .comb v8.4 closures live on GPU!
         let checkGpuLoaded label eMod obs expV = case eMod of
@@ -697,6 +832,9 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
         v6Comb <- loadExampleFile "verifiedTreeCount6.comb"
         v8Json <- loadExampleFile "verifiedTreeCount8.json"
         v8Comb <- loadExampleFile "verifiedTreeCount8.comb"
+        v4Sup <- loadExampleFile "verifiedDepth4_superopt.comb"
+        v6Sup <- loadExampleFile "verifiedTreeCount6_superopt.comb"
+        v8Sup <- loadExampleFile "verifiedTreeCount8_superopt.comb"
         let checkGpuLoadedBig label eMod obs expV maxCells maxSteps = case eMod of
                 Left err -> do
                     putStrLn ("  FAIL: parse " ++ label ++ ": " ++ err)
@@ -722,6 +860,9 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
         checkGpuLoadedBig ".comb v8.4 VerifiedTreeVec.verifiedTreeCount6" (parseCombV84 v6Comb) observeScottNat 28 262144 2048
         checkGpuLoadedBig "JSON VerifiedTreeVec.verifiedTreeCount8" (parseCombJson v8Json) observeScottNat 84 1048576 4096
         checkGpuLoadedBig ".comb v8.4 VerifiedTreeVec.verifiedTreeCount8" (parseCombV84 v8Comb) observeScottNat 84 1048576 4096
+        checkGpuLoadedBig ".comb v8.4 --superopt VerifiedTreeVec.verifiedDepth4" (parseCombV84 v4Sup) observeScottNat 4 262144 4096
+        checkGpuLoadedBig ".comb v8.4 --superopt VerifiedTreeVec.verifiedTreeCount6" (parseCombV84 v6Sup) observeScottNat 28 262144 2048
+        checkGpuLoadedBig ".comb v8.4 --superopt VerifiedTreeVec.verifiedTreeCount8" (parseCombV84 v8Sup) observeScottNat 84 1048576 4096
 
         -- Parallel 16-copy GPU batch of verifiedTreeCount6 (1,024 leaves, 1.31M interactions in parallel!).
         case parseCombV84 v6Comb of
