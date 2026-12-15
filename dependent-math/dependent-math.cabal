@@ -23,6 +23,12 @@ build-type: Simple
 
 library
   exposed-modules:
+    Data.Algebra.Combinatory.Density.Dependent
+    Data.Algebra.Combinatory.Dependent
+    Data.Algebra.Combinatory.Iota.Dependent
+    Data.Algebra.Combinatory.Lowering.Dependent
+    Data.Algebra.Combinatory.Morphism.Dependent
+    Data.Algebra.Combinatory.Term.Dependent
     Data.Algebra.Dependent
     Data.Automata.ECTA.Dependent
     Data.Category.Adjunction.Dependent
