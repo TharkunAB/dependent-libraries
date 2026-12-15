@@ -117,6 +117,23 @@ library
     Data.Matrix.Semiring.Dependent
     Data.Matrix.Semiring.Ops.Dependent
     Data.Nat.Order.Dependent
+    Data.Realizability.Assembly.CwF.Dependent
+    Data.Realizability.Assembly.Dependent
+    Data.Realizability.Assembly.Exponential.Dependent
+    Data.Realizability.Assembly.Functor.Dependent
+    Data.Realizability.Assembly.LCCC.Dependent
+    Data.Realizability.Assembly.Modest.Dependent
+    Data.Realizability.Assembly.Nat.Dependent
+    Data.Realizability.Assembly.RegSub.Dependent
+    Data.Realizability.Assembly.Tripos.Dependent
+    Data.Realizability.SystemT.Dependent
+    Data.Realizability.Topos.Dependent
+    Data.Realizability.Topos.Embed.Dependent
+    Data.Realizability.Topos.Functor.Dependent
+    Data.Realizability.Topos.Geometric.Dependent
+    Data.Realizability.Topos.Limits.Dependent
+    Data.Realizability.Tripos.Dependent
+    Data.Realizability.Tripos.Topos.Dependent
     Data.Relation.Dependent
     Data.Relation.Rewriting.Dependent
     Data.Relation.WellFounded.Dependent
