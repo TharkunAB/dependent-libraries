@@ -12,6 +12,9 @@ Backend-neutral Dependent Haskell GPU compute kernel IR with total WebGPU WGSL a
   - `Data.GPU.Emit.CUDA`: pure total emitter to CUDA C (`extern "C" __global__`).
   - `Data.GPU.INet.Bridge`: pure total Interaction Calculus flat-SoA representation (`CON`, `DUP`, `ERA`, `NUM`, `OP2`, `OP1`, `SWI`, `REF`), CPU reference reducer, and normal-form tree readout.
   - `Data.GPU.INet.Compile`: functional-to-Interaction-Calculus compiler supporting lambda abstractions, `let`, pairs, 32-bit unsigned arithmetic/comparisons, termination-safe branch-lifted `switch`/`if`, recursive top-level `REF` templates, and MicroHs/SKI combinator expressions.
+  - `Data.GPU.INet.CombLoader`: zero-dependency parser and lowerer for MicroHs `.comb` (`v8.4`) and Combinate JSON combinator closures.
+  - `Data.GPU.DeltaVM`: pure total flat-buffer reference and GPU kernel (`deltaLoopedVMKernel`) for the hybrid Looped Transformer + DeltaNet fast-weight RAM GoI virtual machine.
+  - `Data.GPU.DeltaVM.Comb`: combinator and `FProg`-to-`GoIGraphFlat` bridge with GoI token probes and Scott normal-form decoders.
 - **Optional imperative shells (disabled by default):**
   - `-f+wgpu`: builds `cbits/wgpu_shim.c` against `libwgpu_native` (runs on hardware Vulkan/Metal/D3D12 GPUs and headless CI Lavapipe CPU Vulkan).
   - `-f+cuda`: builds `cbits/cuda_shim.c` (`nvcc --ptx` + `dlopen("libcuda.so.1")`, no `-lcuda` link-time dependency).

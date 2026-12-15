@@ -193,7 +193,11 @@ plusZeroSucc = plusZero . Succ
 | `Data.GPU.Emit.WGSL` | Pure, total Core WebGPU 1.0 WGSL code emitter (`emitWGSL`) |
 | `Data.GPU.Emit.CUDA` | Pure, total CUDA C (`__global__`) code emitter (`emitCUDA`) |
 | `Data.GPU.INet.Bridge` | Pure, total Lafont Interaction Combinator flat-SoA compiler (`BCITerm`, `compileBCIToFlat`, `netDupOfI`, `netEraOfBII`, `netDupOfChurch2`, `packBatchNets`), two-phase CPU reference reducer (`reduceINetCPU`), and normal-form tree readout (`readoutAtRoot`, `readoutAllRoots`) |
-| `Data.GPU.Runtime.Native` | Optional native GPU imperative shell (`withGpuCtx`, `runVecAdd`, `runSaxpy`, `runReduceSum`, `runAtomicCount`, `runINetMultiStep`) gated behind off-by-default `-f+wgpu` and `-f+cuda` Cabal flags |
+| `Data.GPU.INet.Compile` | Pure functional-to-Interaction-Calculus compiler (`FExpr`, `FProg`, `CombTier`, `CombLoweringMode`) supporting lambda abstractions, `let`, pairs, 32-bit unsigned arithmetic, branch-lifted conditionals, recursive `REF` templates, and MicroHs/SKI combinators |
+| `Data.GPU.INet.CombLoader` | Zero-dependency loader (`parseCombJson`, `parseCombV84`, `combModuleToFProg`) for MicroHs `.comb` (`v8.4`) and Combinate JSON combinator closures, with scalar and Scott-encoded normal-form observers |
+| `Data.GPU.DeltaVM` | Pure, total flat-buffer reference and GPU kernel (`deltaLoopedVMKernel`, `GoIGraphFlat`, `DeltaVMWeights`) for the certified hybrid Looped Transformer + DeltaNet fast-weight RAM virtual machine executing Geometry of Interaction graphs |
+| `Data.GPU.DeltaVM.Comb` | Bridge lowering pure combinators, `FProg` terms, and loaded `.comb`/JSON closures into static `GoIGraphFlat` tables with GoI token probes and Scott-encoded normal-form decoders |
+| `Data.GPU.Runtime.Native` | Optional native GPU imperative shell (`withGpuCtx`, `runVecAdd`, `runSaxpy`, `runReduceSum`, `runAtomicCount`, `runINetMultiStep`, `runDeltaLoopedVM`) gated behind off-by-default `-f+wgpu` and `-f+cuda` Cabal flags |
 
 ## Building and testing
 
