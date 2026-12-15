@@ -42,7 +42,10 @@ import Data.GPU.Runtime.Native (
     withINetProg,
  )
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (sort)
+import Data.List (
+    isInfixOf,
+    sort,
+ )
 import Data.Word (Word32)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc (getNumCapabilities, par, pseq)
@@ -138,6 +141,66 @@ mkTreeSumProg depth seed =
             )
         ]
         (FApp (FApp (FRef "treeSum") (FNum depth)) (FNum seed))
+
+--------------------------------------------------------------------------------
+-- Workload 1b: Compute-Rich Binary-Tree Map-Reduce (4-Round SplitMix32 ALU Hash)
+--------------------------------------------------------------------------------
+
+{-# NOINLINE polyHashHs #-}
+polyHashHs :: Word32 -> Word32
+polyHashHs !x0 =
+    let !x1 = (x0 `xor` (x0 `shiftR` 16)) * 0x85EBCA6B
+        !x2 = (x1 `xor` (x1 `shiftR` 13)) * 0xC2B2AE35
+        !x3 = (x2 `xor` (x2 `shiftR` 16)) + 0x9E3779B9
+        !x4 = (x3 `xor` (x3 `shiftR` 15)) * 0x27D4EB2D
+     in x4 `xor` (x4 `shiftR` 16)
+
+{-# NOINLINE treePolyHsSeq #-}
+treePolyHsSeq :: Word32 -> Word32 -> Word32
+treePolyHsSeq !d !s
+    | d == 0 = polyHashHs s
+    | otherwise =
+        let !p = d - 1
+            !l = treePolyHsSeq p (s * 2)
+            !r = treePolyHsSeq p (s * 2 + 1)
+         in l + r
+
+{-# NOINLINE treePolyHsPar #-}
+treePolyHsPar :: Int -> Word32 -> Word32 -> Word32
+treePolyHsPar !parDepth !d !s
+    | d == 0 = polyHashHs s
+    | parDepth <= 0 = treePolyHsSeq d s
+    | otherwise =
+        let !p = d - 1
+            !pd = parDepth - 1
+            l = treePolyHsPar pd p (s * 2)
+            r = treePolyHsPar pd p (s * 2 + 1)
+         in l `par` (r `pseq` (l + r))
+
+mkTreePolyProg :: Word32 -> Word32 -> FProg
+mkTreePolyProg depth seed =
+    FProg
+        [
+            ( "treePoly"
+            , FLam "d"
+                $ FLam "s"
+                $ FSwitch
+                    (FVar "d")
+                    ( FLet "x1" (FOp2 FMul (FOp2 FXor (FVar "s") (FOp2 FShr (FVar "s") (FNum 16))) (FNum 0x85EBCA6B))
+                        $ FLet "x2" (FOp2 FMul (FOp2 FXor (FVar "x1") (FOp2 FShr (FVar "x1") (FNum 13))) (FNum 0xC2B2AE35))
+                        $ FLet "x3" (FOp2 FAdd (FOp2 FXor (FVar "x2") (FOp2 FShr (FVar "x2") (FNum 16))) (FNum 0x9E3779B9))
+                        $ FLet "x4" (FOp2 FMul (FOp2 FXor (FVar "x3") (FOp2 FShr (FVar "x3") (FNum 15))) (FNum 0x27D4EB2D))
+                        $ FOp2 FXor (FVar "x4") (FOp2 FShr (FVar "x4") (FNum 16))
+                    )
+                    "p"
+                    ( FOp2
+                        FAdd
+                        (FApp (FApp (FRef "treePoly") (FVar "p")) (FOp2 FMul (FVar "s") (FNum 2)))
+                        (FApp (FApp (FRef "treePoly") (FVar "p")) (FOp2 FAdd (FOp2 FMul (FVar "s") (FNum 2)) (FNum 1)))
+                    )
+            )
+        ]
+        (FApp (FApp (FRef "treePoly") (FNum depth)) (FNum seed))
 
 --------------------------------------------------------------------------------
 -- Workload 2: Functional Binary-Tree Bitonic Sort + Sortedness Verifier
@@ -482,6 +545,40 @@ mkFibBatchNet seed n baseArg =
         ]
 
 --------------------------------------------------------------------------------
+-- Workload 4b: Data-Parallel Irregular Collatz Stopping-Time Batch (Unboxed u32)
+--------------------------------------------------------------------------------
+
+{-# NOINLINE collatzHs #-}
+collatzHs :: Word32 -> Word32
+collatzHs !n0 = go n0 0
+  where
+    go !n !acc
+        | n <= 1 = acc
+        | (n .&. 1) == 0 = go (n `shiftR` 1) (acc + 1)
+        | otherwise = go (n * 3 + 1) (acc + 1)
+
+mkCollatzBatchNet :: Word32 -> Int -> FlatINet
+mkCollatzBatchNet seed n =
+    compileBatchPrograms
+        [
+            ( "collatz"
+            , FLam "n"
+                $ FLam "acc"
+                $ FIf
+                    (FOp2 FLt (FNum 1) (FVar "n"))
+                    ( FIf
+                        (FOp2 FAnd (FVar "n") (FNum 1))
+                        (FApp (FApp (FRef "collatz") (FOp2 FAdd (FOp2 FMul (FVar "n") (FNum 3)) (FNum 1))) (FOp2 FAdd (FVar "acc") (FNum 1)))
+                        (FApp (FApp (FRef "collatz") (FOp2 FShr (FVar "n") (FNum 1))) (FOp2 FAdd (FVar "acc") (FNum 1)))
+                    )
+                    (FVar "acc")
+            )
+        ]
+        [ FApp (FApp (FRef "collatz") (FNum (1 + ((seed + fromIntegral i) .&. 255)))) (FNum 0)
+        | i <- [0 .. n - 1]
+        ]
+
+--------------------------------------------------------------------------------
 -- Benchmark Harness
 --------------------------------------------------------------------------------
 
@@ -515,6 +612,11 @@ runCpuSuite combMode seedRef seed caps = do
                 (ans, ms) <- benchPure 5 seedRef (\s -> treeSumHsPar parDepth d s)
                 printf "  CPU(-N%d) treeSum(d=%2d, leaves=%6d)   ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
 
+            -- 1b. treePoly (4-round SplitMix32 ALU hash tree map-reduce)
+            forM_ [12, 14, 16, 18] $ \d -> do
+                (ans, ms) <- benchPure 5 seedRef (\s -> treePolyHsPar parDepth d s)
+                printf "  CPU(-N%d) treePoly(d=%2d, leaves=%6d)  ans=%10u  median=%8.3f ms\n" caps (d :: Word32) ((1 :: Int) `shiftL` fromIntegral d) ans ms
+
             -- 2. bitonicSort
             forM_ [8, 10, 12] $ \d -> do
                 (ans, ms) <- benchPure 5 seedRef (\s -> bitonicCheckHs sortParDepth d s)
@@ -542,6 +644,12 @@ runCpuSuite combMode seedRef seed caps = do
                 let fibLane i = fibHs (11 + (i .&. 3))
                 (ans, ms) <- benchPure 5 seedRef (\s -> sumRangePar chunks fibLane s 0 n)
                 printf "  CPU(-N%d) fib-batch(N=%4d, n=11..14)  sum=%10u  median=%8.3f ms\n" caps n ans ms
+
+            -- 4b. Irregular recursive Collatz stopping-time batch
+            forM_ [1024, 4096, 16384] $ \n -> do
+                let colLane i = collatzHs (1 + (i .&. 255))
+                (ans, ms) <- benchPure 5 seedRef (\s -> sumRangePar chunks colLane s 0 n)
+                printf "  CPU(-N%d) collatz-batch(N=%5d)      sum=%10u  median=%8.3f ms\n" caps n ans ms
         PureCombinators ->
             putStrLn "  (--pure-combinators: skipping hardware-ALU workloads; running strictly pure CON/DUP/ERA closures)"
 
@@ -596,13 +704,15 @@ loadVerifiedComb mode name = do
                             else pure (observeScottNat rawProg)
                 HardwarePrimops -> pure (observeScottNat rawProg)
 
-runGpuSuite :: CombLoweringMode -> Backend -> Word32 -> Bool -> IO ()
-runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
+runGpuSuite :: CombLoweringMode -> Backend -> Word32 -> IO ()
+runGpuSuite combMode backend seed = withGpuCtx backend $ \ctx adapterInfo ->
     withINetProg ctx $ \prog compileMs -> do
         printf "\n=== Compiled GPU Interaction Calculus (%s | %s | mode=%s) ===\n" (show backend) adapterInfo (show combMode)
         printf "  One-time kernel compile: %.2f ms\n" compileMs
 
-        let verifyNum label got expected =
+        let isSoftware = isInfixOf "llvmpipe" adapterInfo || isInfixOf "Lavapipe" adapterInfo
+            isWgsl = backend == BackendWGSL
+            verifyNum label got expected =
                 if got == expected
                     then pure ()
                     else do
@@ -612,10 +722,10 @@ runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapte
         case combMode of
             HardwarePrimops -> do
                 -- 1. treeSum
-                let treeConfigs =
-                        if isSmallOnly
-                            then [(14, 2000000, 1000000)]
-                            else [(14, 2000000, 1000000), (16, 6000000, 2000000), (18, 22000000, 6000000)]
+                let treeConfigs
+                        | isSoftware = [(14, 2000000, 1000000)]
+                        | isWgsl = [(14, 2000000, 1000000), (16, 4000000, 2000000), (18, 7500000, 4000000)]
+                        | otherwise = [(14, 2000000, 1000000), (16, 6000000, 2000000), (18, 22000000, 6000000)]
                 forM_ treeConfigs $ \(d, maxC, maxP) -> do
                     let expV = treeSumHsSeq d seed
                         net = compileProgram (mkTreeSumProg d seed)
@@ -637,11 +747,37 @@ runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapte
                         mips
                         e2eMs
 
+                -- 1b. treePoly (4-round SplitMix32 ALU tree map-reduce)
+                let polyConfigs
+                        | isSoftware = [(12, 1000000, 500000), (14, 3000000, 1500000)]
+                        | isWgsl = [(12, 1000000, 500000), (14, 3000000, 1500000), (16, 4000000, 2000000), (18, 7800000, 4000000)]
+                        | otherwise = [(12, 1000000, 500000), (14, 3000000, 1500000), (16, 10000000, 3000000), (18, 36000000, 8000000)]
+                forM_ polyConfigs $ \(d, maxC, maxP) -> do
+                    let expV = treePolyHsSeq d seed
+                        net = compileProgram (mkTreePolyProg d seed)
+                    (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 512 3
+                    let gotV = case (irrRootTags r, irrRootVals r) of
+                            ([t], [v]) | t == tagNum -> v
+                            _ -> 0xDEADBEEF
+                    verifyNum ("treePoly d=" ++ show d) gotV expV
+                    let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+                    printf
+                        "  GPU treePoly(d=%2d, leaves=%6d)    ans=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                        d
+                        ((1 :: Int) `shiftL` fromIntegral d)
+                        gotV
+                        (irrSupersteps r)
+                        (irrInteractions r)
+                        (irrFinalCells r)
+                        gpuMs
+                        mips
+                        e2eMs
+
                 -- 2. bitonicSort
-                let bitonicConfigs =
-                        if isSmallOnly
-                            then [(8, 1000000, 500000)]
-                            else [(8, 1000000, 500000), (10, 5000000, 2000000), (12, 24000000, 6000000)]
+                let bitonicConfigs
+                        | isSoftware = [(8, 1000000, 500000)]
+                        | isWgsl = [(8, 1000000, 500000), (10, 4000000, 2000000), (12, 7500000, 4000000)]
+                        | otherwise = [(8, 1000000, 500000), (10, 5000000, 2000000), (12, 24000000, 6000000)]
                 forM_ bitonicConfigs $ \(d, maxC, maxP) -> do
                     let expV = bitonicCheckHs 0 d seed
                         net = compileProgram (mkBitonicCheckProg d seed)
@@ -664,10 +800,10 @@ runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapte
                         e2eMs
 
                 -- 3. SKI combinator batch
-                let skiConfigs =
-                        if isSmallOnly
-                            then [(4096, 2000000, 1000000)]
-                            else [(4096, 2000000, 1000000), (16384, 6000000, 2000000), (65536, 24000000, 6000000)]
+                let skiConfigs
+                        | isSoftware = [(4096, 2000000, 1000000)]
+                        | isWgsl = [(4096, 2000000, 1000000), (16384, 4000000, 2000000)]
+                        | otherwise = [(4096, 2000000, 1000000), (16384, 6000000, 2000000), (65536, 24000000, 6000000)]
                 forM_ skiConfigs $ \(n, maxC, maxP) -> do
                     let expSum = sumRangePar 1 skiDirectLane seed 0 n
                         net = mkSKIBatchNet seed n
@@ -692,10 +828,9 @@ runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapte
                         e2eMs
 
                 -- 4. Recursive fib batch
-                let fibConfigs =
-                        if isSmallOnly
-                            then [(256, 4000000, 1500000)]
-                            else [(256, 4000000, 1500000), (1024, 16000000, 4000000)]
+                let fibConfigs
+                        | isSoftware = [(256, 2000000, 1000000)]
+                        | otherwise = [(256, 2000000, 1000000), (1024, 3500000, 2000000)]
                 forM_ fibConfigs $ \(n, maxC, maxP) -> do
                     let fibLane i = fibHs (11 + (i .&. 3))
                         expSum = sumRangePar 1 fibLane seed 0 n
@@ -719,6 +854,39 @@ runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapte
                         gpuMs
                         mips
                         e2eMs
+
+                -- 4b. Irregular recursive Collatz stopping-time batch
+                let colConfigs
+                        | isSoftware = [(1024, 2000000, 500000)]
+                        | isWgsl = [(1024, 2000000, 500000), (4096, 3000000, 1500000), (16384, 4000000, 4000000)]
+                        | otherwise = [(1024, 4000000, 500000), (4096, 16000000, 1500000), (16384, 56000000, 4000000)]
+                forM_ colConfigs $ \(n, maxC, maxP) -> do
+                    let colLane i = collatzHs (1 + (i .&. 255))
+                        expSum = sumRangePar 1 colLane seed 0 n
+                        net = mkCollatzBatchNet seed n
+                    (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP 4096 3
+                    let allNums = all (== tagNum) (irrRootTags r)
+                        gotSum = sum (irrRootVals r)
+                    if not allNums
+                        then do
+                            printf
+                                "  FAIL: collatz batch root did not reduce to NUM! (steps=%d, inter=%d, cells=%d)\n"
+                                (irrSupersteps r)
+                                (irrInteractions r)
+                                (irrFinalCells r)
+                            exitFailure
+                        else verifyNum ("collatz batch N=" ++ show n) gotSum expSum
+                    let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+                    printf
+                        "  GPU collatz-batch(N=%5d)        sum=%10u  steps=%4d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                        n
+                        gotSum
+                        (irrSupersteps r)
+                        (irrInteractions r)
+                        (irrFinalCells r)
+                        gpuMs
+                        mips
+                        e2eMs
             PureCombinators ->
                 putStrLn "  (--pure-combinators: verified 0 hardware NUM/OP2/SWI cells in pure combinator bodies)"
 
@@ -726,21 +894,28 @@ runGpuSuite combMode backend seed isSmallOnly = withGpuCtx backend $ \ctx adapte
         v4Prog <- loadVerifiedComb combMode "verifiedDepth4.comb"
         v6Prog <- loadVerifiedComb combMode "verifiedTreeCount6.comb"
         v8Prog <- loadVerifiedComb combMode "verifiedTreeCount8.comb"
-        let ohsConfigs =
-                if isSmallOnly
-                    then
-                        [ ("VerifiedTreeVec.depth4(1x)", 1 :: Int, 4 :: Word32, v4Prog, 262144, 262144, 4096)
-                        , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
-                        , ("VerifiedTreeVec.count6(16x)", 16, 28, v6Prog, 3145728, 3145728, 2048)
-                        ]
-                    else
-                        [ ("VerifiedTreeVec.depth4(1x)", 1, 4, v4Prog, 262144, 262144, 4096)
-                        , ("VerifiedTreeVec.depth4(32x)", 32, 4, v4Prog, 6000000, 2000000, 4096)
-                        , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
-                        , ("VerifiedTreeVec.count6(64x)", 64, 28, v6Prog, 12000000, 3000000, 2048)
-                        , ("VerifiedTreeVec.count8(1x)", 1, 84, v8Prog, 1048576, 1048576, 4096)
-                        , ("VerifiedTreeVec.count8(16x)", 16, 84, v8Prog, 14000000, 3000000, 4096)
-                        ]
+        let ohsConfigs
+                | isSoftware =
+                    [ ("VerifiedTreeVec.depth4(1x)", 1 :: Int, 4 :: Word32, v4Prog, 262144, 262144, 4096)
+                    , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                    , ("VerifiedTreeVec.count6(16x)", 16, 28, v6Prog, 3145728, 3145728, 2048)
+                    ]
+                | isWgsl =
+                    [ ("VerifiedTreeVec.depth4(1x)", 1, 4, v4Prog, 262144, 262144, 4096)
+                    , ("VerifiedTreeVec.depth4(32x)", 32, 4, v4Prog, 2000000, 1000000, 4096)
+                    , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                    , ("VerifiedTreeVec.count6(64x)", 64, 28, v6Prog, 3000000, 2000000, 2048)
+                    , ("VerifiedTreeVec.count8(1x)", 1, 84, v8Prog, 1048576, 1048576, 4096)
+                    , ("VerifiedTreeVec.count8(16x)", 16, 84, v8Prog, 3000000, 2000000, 4096)
+                    ]
+                | otherwise =
+                    [ ("VerifiedTreeVec.depth4(1x)", 1, 4, v4Prog, 262144, 262144, 4096)
+                    , ("VerifiedTreeVec.depth4(32x)", 32, 4, v4Prog, 6000000, 2000000, 4096)
+                    , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                    , ("VerifiedTreeVec.count6(64x)", 64, 28, v6Prog, 12000000, 3000000, 2048)
+                    , ("VerifiedTreeVec.count8(1x)", 1, 84, v8Prog, 1048576, 1048576, 4096)
+                    , ("VerifiedTreeVec.count8(16x)", 16, 84, v8Prog, 14000000, 3000000, 4096)
+                    ]
         forM_ ohsConfigs $ \(lbl, n, expEach, FProg defs mainE, maxC, maxP, maxSt) -> do
             let net = compileBatchPrograms defs (replicate n mainE)
                 expSum = expEach * fromIntegral n
@@ -772,6 +947,7 @@ parseCliArgs = go HardwarePrimops 42
   where
     go mode seed [] = (mode, seed)
     go _ seed ("--primops" : rest) = go HardwarePrimops seed rest
+    go _ seed ("--pure" : rest) = go PureCombinators seed rest
     go _ seed ("--pure-combinators" : rest) = go PureCombinators seed rest
     go mode _ (s : rest) = go mode (read s :: Word32) rest
 
@@ -788,12 +964,12 @@ main = do
         Just "cpu" -> runCpuSuite combMode seedRef seed caps
         Just "cuda" ->
             case filter (== BackendCUDA) supportedBackends of
-                [b] -> runGpuSuite combMode b seed False
+                [b] -> runGpuSuite combMode b seed
                 _ -> putStrLn "CUDA backend not enabled (-f+cuda)"
         Just "wgsl" ->
             case filter (== BackendWGSL) supportedBackends of
-                [b] -> runGpuSuite combMode b seed True
+                [b] -> runGpuSuite combMode b seed
                 _ -> putStrLn "WGSL backend not enabled (-f+wgpu)"
         _ -> do
             runCpuSuite combMode seedRef seed caps
-            mapM_ (\b -> runGpuSuite combMode b seed (b == BackendWGSL)) supportedBackends
+            mapM_ (\b -> runGpuSuite combMode b seed) supportedBackends

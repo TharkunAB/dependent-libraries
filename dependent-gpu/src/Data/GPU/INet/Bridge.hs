@@ -46,6 +46,9 @@ module Data.GPU.INet.Bridge (
     opShl,
     opMin,
     opMax,
+    opShrR,
+    opShlR,
+    opLtR,
 
     -- * Flat SoA net representation
     FlatINet (..),
@@ -101,7 +104,7 @@ partial list indexing (`!!`) and unchecked typeclass dictionaries.
 -- Total Word32 Primop Helpers
 --------------------------------------------------------------------------------
 
-w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w16, w32 :: Word32
+w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w16, w32 :: Word32
 w0 = W32# (wordToWord32# 0##)
 w1 = W32# (wordToWord32# 1##)
 w2 = W32# (wordToWord32# 2##)
@@ -114,6 +117,9 @@ w8 = W32# (wordToWord32# 8##)
 w9 = W32# (wordToWord32# 9##)
 w10 = W32# (wordToWord32# 10##)
 w11 = W32# (wordToWord32# 11##)
+w12 = W32# (wordToWord32# 12##)
+w13 = W32# (wordToWord32# 13##)
+w14 = W32# (wordToWord32# 14##)
 w16 = W32# (wordToWord32# 16##)
 w32 = W32# (wordToWord32# 32##)
 
@@ -298,7 +304,7 @@ refBase (W32# pl) = W32# (wordToWord32# (and# (word32ToWord# pl) 0x000FFFFF##))
 refLen :: Word32 -> Word32
 refLen (W32# pl) = W32# (wordToWord32# (uncheckedShiftRL# (word32ToWord# pl) 20#))
 
--- | Binary 32-bit operator opcodes stored in slot 3 of @OP2@ cells.
+-- | Binary 32-bit operator opcodes stored in @OP2@ and curried @OP1@ cells.
 opAdd, opSub, opMul, opXor, opAnd, opOr, opLt, opEq, opShr, opShl, opMin, opMax :: Word32
 opAdd = w0
 opSub = w1
@@ -312,6 +318,12 @@ opShr = w8
 opShl = w9
 opMin = w10
 opMax = w11
+
+-- | Right-immediate @OP1@ opcodes (@arg op imm@) for non-commutative operators.
+opShrR, opShlR, opLtR :: Word32
+opShrR = w12
+opShlR = w13
+opLtR = w14
 
 -- | Pack @(cellId, slot)@ into a 32-bit endpoint @(cellId << 2) | slot@.
 packEp :: Word32 -> Word32 -> Word32
@@ -795,9 +807,17 @@ evalOpW32 op x y =
                                                 True -> case ltW32 x y of
                                                     True -> x
                                                     False -> y
-                                                False -> case ltW32 x y of
-                                                    True -> y
-                                                    False -> x
+                                                False -> case eqW32 op opMax of
+                                                    True -> case ltW32 x y of
+                                                        True -> y
+                                                        False -> x
+                                                    False -> case eqW32 op opShrR of
+                                                        True -> shrVarW32 y x
+                                                        False -> case eqW32 op opShlR of
+                                                            True -> shlVarW32 y x
+                                                            False -> case ltW32 y x of
+                                                                True -> w1
+                                                                False -> w0
 
 w32ToNatFuel :: Nat -> Word32 -> Nat
 w32ToNatFuel Zero _ = Zero

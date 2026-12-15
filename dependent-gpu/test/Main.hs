@@ -164,10 +164,18 @@ testPureCore = do
         "__shared__ float shared_mem[64];" `isInfixOf` cRed && "__syncthreads();" `isInfixOf` cRed
     assertTrue "emitWGSL/CUDA atomicCountKernel emit atomicAdd" $
         "array<atomic<u32>>" `isInfixOf` wAtm && "atomicAdd(&buf_1[bin], 1u);" `isInfixOf` wAtm && "atomicAdd(&buf_1[bin], 1u);" `isInfixOf` cAtm
-    assertTrue "emitWGSL/CUDA inetRewriteKernel emit atomicAdd allocator + FWD tombstone" $
-        "0xFFFFFFFEu" `isInfixOf` wRw && "0xFFFFFFFEu" `isInfixOf` cRw && "atomicAdd(&buf_4[0u], 4u)" `isInfixOf` wRw && "atomicAdd(&buf_4[0u], 4u)" `isInfixOf` cRw
-    assertTrue "emitWGSL/CUDA inetLinkDiscoverKernel emit atomicLoad/FWD chase" $
-        "atomicLoad(&buf_4[0u])" `isInfixOf` wLk && "0xFFFFFFFEu" `isInfixOf` cLk
+    assertTrue "emitWGSL/CUDA inetRewriteKernel emit compact allocator + freeRing + FWD tombstone" $
+        "0xFFFFFFFEu" `isInfixOf` wRw
+            && "0xFFFFFFFEu" `isInfixOf` cRw
+            && "atomicAdd(&buf_2[0u], 4u)" `isInfixOf` wRw
+            && "atomicAdd(&buf_2[0u], 4u)" `isInfixOf` cRw
+            && "atomicAdd(&buf_2[448u]" `isInfixOf` wRw
+            && "atomicAdd(&buf_2[512u]" `isInfixOf` cRw
+    assertTrue "emitWGSL/CUDA inetLinkDiscoverKernel emit atomicLoad/in-place FWD chase" $
+        "atomicLoad(&buf_2[0u])" `isInfixOf` wLk
+            && "0xFFFFFFFCu" `isInfixOf` wLk
+            && "0xFFFFFFFCu" `isInfixOf` cLk
+            && "0xFFFFFFFEu" `isInfixOf` cLk
 
     -- Pure CPU Lafont reduction verification across all 6 canonical nets.
     let fuel = natFromInt 64
@@ -330,15 +338,36 @@ testPureCore = do
         "CombLoweringMode PureCombinators rejects hardware integer/primop module"
         (case combModuleToFProgWith PureCombinators hwSampleMod of Left _ -> True; Right _ -> False)
     assertTrue
-        "CombLoweringMode HardwarePrimops lowers (+ 19 23) == 42 to hardware NUM/OP2"
+        "CombLoweringMode HardwarePrimops lowers (+ 19 23) == 42 cleanly"
         ( case combModuleToFProgWith HardwarePrimops hwSampleMod of
             Right p ->
                 let n = compileProgram p
                     r = reduceINetCPU (natFromInt 32) n
                     got = readoutAllRoots roFuel (cpuTags r) (cpuPorts r) (fiRootCells n)
-                 in any (== tagNum) (fiTags n) && any (== tagOp2) (fiTags n) && got == [RTNum 42]
+                 in any (== tagNum) (fiTags n) && got == [RTNum 42]
             Left _ -> False
         )
+
+    -- Verify fused immediate OP1 (left, commutative right, sub-right, shrR, shlR, ltR) + constant folding.
+    let op1TestProg =
+            FProg
+                [
+                    ( "f"
+                    , FLam "x"
+                        $ FLet "a" (FOp2 FShr (FVar "x") (FNum 3))
+                        $ FLet "b" (FOp2 FShl (FVar "a") (FNum 2))
+                        $ FLet "c" (FOp2 FSub (FVar "b") (FNum 5))
+                        $ FLet "d" (FOp2 FLt (FVar "c") (FNum 50))
+                        $ FOp2 FAdd (FOp2 FSub (FNum 100) (FVar "c")) (FVar "d")
+                    )
+                ]
+                (FApp (FRef "f") (FNum 73))
+        op1Net = compileProgram op1TestProg
+        op1Count = length (filter (\t -> t >= tagOp1Base && t < 32) (fiTags op1Net))
+        op2Count = length (filter (== tagOp2) (fiTags op1Net))
+        op1HasFused = op1Count == 5 && op2Count == 1
+    assertTrue "OP1 fusion lowers all 5 immediate ALU ops (shrR/shlR/subR/ltR/subL) and keeps only 1 dynamic OP2" op1HasFused
+    checkProgNum "OP1 fused left+right immediates f(73)" op1TestProg
 
 loadExampleFile :: String -> IO String
 loadExampleFile name = do

@@ -46,12 +46,15 @@ import Data.GPU.INet.Bridge (
     opAnd,
     opEq,
     opLt,
+    opLtR,
     opMax,
     opMin,
     opMul,
     opOr,
     opShl,
+    opShlR,
     opShr,
+    opShrR,
     opSub,
     opXor,
     packEp,
@@ -63,6 +66,7 @@ import Data.GPU.INet.Bridge (
     tagFree,
     tagFwd,
     tagNum,
+    tagOp1Base,
     tagOp2,
     tagRef,
     tagRoot,
@@ -225,10 +229,150 @@ data CExpr
     | CPair CExpr CExpr
     | CLetPair Int Int CExpr CExpr
     | CNum' Word32
+    | COp1' !Word32 !Word32 CExpr
     | COp2' FOp CExpr CExpr
     | CSwiRaw CExpr CExpr CExpr
     | CRef' String
     | CClo String CExpr
+
+{- Note [Compile-Time OP1 Fusion and Linear Redex Contraction]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+`optCExpr` runs after switch lifting and before net emission to eliminate
+redundant allocations and interactions without duplicating work:
+  * Immediate-operand fusion lowers `FOp2 op (FNum k) e` and `FOp2 op e (FNum k)`
+    into a single curried `OP1` cell (using commutative swaps, two's-complement
+    addition for right-immediate subtraction, and right-immediate opcodes
+    `opShrR`, `opShlR`, `opLtR`). This saves one `NUM` cell and one interaction
+    per constant-operand ALU operation.
+  * Constant folding evaluates `OP2` and `OP1` on literal `CNum'` operands and
+    removes zero-discard algebraic identities (`+ 0`, `- 0`, `* 1`, `^ 0`, `| 0`,
+    `>> 0`, `<< 0`).
+  * Static redex contraction lowers `(CLam v body) arg` to `CLet v arg body`
+    and `CLetPair x y (CPair a b) body` to nested `CLet`, avoiding immediate
+    `CON-CON` collisions while preserving call-by-need sharing via `DUP` trees.
+  * Trivial `CLet` propagation substitutes atomic `CVar` / `CNum'` bindings and
+    drops dead pure values (`CVar`, `CNum'`, `CRef'`, `CLam`).
+-}
+
+evalOp1Code :: Word32 -> Word32 -> Word32 -> Word32
+evalOp1Code op x y
+    | op == opAdd = evalFOp FAdd x y
+    | op == opSub = evalFOp FSub x y
+    | op == opMul = evalFOp FMul x y
+    | op == opXor = evalFOp FXor x y
+    | op == opAnd = evalFOp FAnd x y
+    | op == opOr = evalFOp FOr x y
+    | op == opLt = evalFOp FLt x y
+    | op == opEq = evalFOp FEq x y
+    | op == opShr = evalFOp FShr x y
+    | op == opShl = evalFOp FShl x y
+    | op == opMin = evalFOp FMin x y
+    | op == opMax = evalFOp FMax x y
+    | op == opShrR = evalFOp FShr y x
+    | op == opShlR = evalFOp FShl y x
+    | otherwise = evalFOp FLt y x
+
+isPureValC :: CExpr -> Bool
+isPureValC (CVar _) = True
+isPureValC (CNum' _) = True
+isPureValC (CRef' _) = True
+isPureValC (CLam _ _) = True
+isPureValC (CClo _ e) = isPureValC e
+isPureValC (CPair a b) = isPureValC a && isPureValC b
+isPureValC _ = False
+
+varOccursC :: Int -> CExpr -> Bool
+varOccursC v (CVar u) = u == v
+varOccursC v (CLam u b) = u /= v && varOccursC v b
+varOccursC v (CApp' f a) = varOccursC v f || varOccursC v a
+varOccursC v (CLet u r b) = varOccursC v r || (u /= v && varOccursC v b)
+varOccursC v (CPair a b) = varOccursC v a || varOccursC v b
+varOccursC v (CLetPair x y r b) = varOccursC v r || (x /= v && y /= v && varOccursC v b)
+varOccursC _ (CNum' _) = False
+varOccursC v (COp1' _ _ a) = varOccursC v a
+varOccursC v (COp2' _ a b) = varOccursC v a || varOccursC v b
+varOccursC v (CSwiRaw s z nz) = varOccursC v s || varOccursC v z || varOccursC v nz
+varOccursC _ (CRef' _) = False
+varOccursC v (CClo _ e) = varOccursC v e
+
+mkOptOp1 :: Word32 -> Word32 -> CExpr -> CExpr
+mkOptOp1 op k (CNum' y) = CNum' (evalOp1Code op k y)
+mkOptOp1 op k e = COp1' op k e
+
+mkOptOp2 :: FOp -> CExpr -> CExpr -> CExpr
+mkOptOp2 op (CNum' x) (CNum' y) = CNum' (evalFOp op x y)
+mkOptOp2 FAdd (CNum' 0) b = b
+mkOptOp2 FAdd a (CNum' 0) = a
+mkOptOp2 FSub a (CNum' 0) = a
+mkOptOp2 FMul (CNum' 1) b = b
+mkOptOp2 FMul a (CNum' 1) = a
+mkOptOp2 FXor (CNum' 0) b = b
+mkOptOp2 FXor a (CNum' 0) = a
+mkOptOp2 FOr (CNum' 0) b = b
+mkOptOp2 FOr a (CNum' 0) = a
+mkOptOp2 FShr a (CNum' y) | (y .&. 31) == 0 = a
+mkOptOp2 FShl a (CNum' y) | (y .&. 31) == 0 = a
+mkOptOp2 op (CNum' x) b = COp1' (opCode op) x b
+mkOptOp2 op a (CNum' y) = case op of
+    FAdd -> COp1' opAdd y a
+    FSub -> COp1' opAdd (0 - y) a
+    FMul -> COp1' opMul y a
+    FXor -> COp1' opXor y a
+    FAnd -> COp1' opAnd y a
+    FOr -> COp1' opOr y a
+    FEq -> COp1' opEq y a
+    FMin -> COp1' opMin y a
+    FMax -> COp1' opMax y a
+    FShr -> COp1' opShrR y a
+    FShl -> COp1' opShlR y a
+    FLt -> COp1' opLtR y a
+mkOptOp2 op a b = COp2' op a b
+
+optCExpr :: CExpr -> CExpr
+optCExpr = go []
+  where
+    go env (CVar v) =
+        case lookup v env of
+            Just e -> e
+            Nothing -> CVar v
+    go env (CLam v b) = CLam v (go (filter ((/= v) . fst) env) b)
+    go env (CApp' f a) =
+        let a' = go env a
+         in case go env f of
+                CLam v b -> bindLet [] v a' b
+                f' -> CApp' f' a'
+    go env (CLet v r b) =
+        let r' = go env r
+         in bindLet env v r' b
+    go env (CPair a b) = CPair (go env a) (go env b)
+    go env (CLetPair x y r b) =
+        case go env r of
+            CPair a b0 -> bindLet env x a (CLet y b0 b)
+            r' -> CLetPair x y r' (go (filter (\(k, _) -> k /= x && k /= y) env) b)
+    go _ (CNum' n) = CNum' n
+    go env (COp1' op k a) = mkOptOp1 op k (go env a)
+    go env (COp2' op a b) = mkOptOp2 op (go env a) (go env b)
+    go env (CSwiRaw s z nz) =
+        let s' = go env s
+            z' = go env z
+            nz' = go env nz
+         in case s' of
+                CNum' 0 | isPureValC nz' -> z'
+                CNum' k | k > 0 && isPureValC z' -> go [] (CApp' nz' (CNum' (k - 1)))
+                _ -> CSwiRaw s' z' nz'
+    go _ (CRef' name) = CRef' name
+    go env (CClo name e) = CClo name (go env e)
+
+    -- Bind an already-optimized `rhs` to `v` in an unoptimized `body` under `env`.
+    bindLet env v rhs body =
+        case rhs of
+            CVar _ -> go ((v, rhs) : filter ((/= v) . fst) env) body
+            CNum' _ -> go ((v, rhs) : filter ((/= v) . fst) env) body
+            _ ->
+                let body' = go (filter ((/= v) . fst) env) body
+                 in if not (varOccursC v body') && isPureValC rhs
+                        then body'
+                        else CLet v rhs body'
 
 --------------------------------------------------------------------------------
 -- Pass 1: Switch Branch Lifting & Alpha-Renaming
@@ -578,6 +722,10 @@ emitCExpr outEp (CLetPair vx vy rhs body) nb0 =
         nb3 = emitCExpr outEp body nb2
         nb4 = bindVarPort vx (packEp d 1) nb3
      in bindVarPort vy (packEp d 2) nb4
+emitCExpr outEp (COp1' op1 k arg) nb0 =
+    let (o, nb1) = allocCell (tagOp1Base + op1) k nb0
+        nb2 = connectEp outEp (packEp o 1) nb1
+     in emitCExpr (packEp o 0) arg nb2
 emitCExpr outEp (COp2' op a b) nb0 =
     let (o, nb1) = allocCell tagOp2 (opCode op) nb0
         nb2 = connectEp outEp (packEp o 2) nb1
@@ -665,8 +813,10 @@ assembleArena ::
     [(String, CExpr)] ->
     [CExpr] ->
     FlatINet
-assembleArena allDefs mainExprs =
-    let (tmpls, bookEnd, maxTmpl, dupAfterBook) = compileTemplateBook 0 allDefs
+assembleArena allDefs0 mainExprs0 =
+    let allDefs = [(n, optCExpr e) | (n, e) <- allDefs0]
+        mainExprs = map optCExpr mainExprs0
+        (tmpls, bookEnd, maxTmpl, dupAfterBook) = compileTemplateBook 0 allDefs
         bookTable = [(btName t, (btBase t, btLen t)) | t <- tmpls]
         -- Populate template book into arena [0 .. bookEnd)
         loadBook trTags trPorts [] = (trTags, trPorts)

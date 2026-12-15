@@ -123,7 +123,7 @@ emitStmt ind (SAtomicAddU32 _ h idx val) =
 emitStmt ind (SAtomicAddLetU32 name _ h idx val) =
     concatStr [ind, "const unsigned int ", name, " = atomicAdd(&", emitBufName (bindingIndex h), "[", emitExpr idx, "], ", emitExpr val, ");\n"]
 emitStmt ind (SAtomicStoreU32 _ h idx val) =
-    concatStr [ind, "atomicExch(&", emitBufName (bindingIndex h), "[", emitExpr idx, "], ", emitExpr val, ");\n"]
+    concatStr [ind, "__stcg(&", emitBufName (bindingIndex h), "[", emitExpr idx, "], ", emitExpr val, ");\n"]
 emitStmt ind (SAtomicExchLetU32 name _ h idx val) =
     concatStr [ind, "const unsigned int ", name, " = atomicExch(&", emitBufName (bindingIndex h), "[", emitExpr idx, "], ", emitExpr val, ");\n"]
 emitStmt ind (SWriteShared idx val) =
