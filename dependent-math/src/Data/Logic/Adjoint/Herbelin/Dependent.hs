@@ -175,14 +175,14 @@ modes:
     dependent types directly unless thunked or synchronized via @dlet@.
   * Neelakantan R. Krishnaswami, Cecilia Pradic, and Nick Benton (POPL 2015,
     ACM, pp. 17-30), "Integrating Dependent and Linear Types", Section 2
-    (@LNL_D@), and Matthijs Vakar (FoSSaCS 2015, arXiv:1405.0033), "Syntax and
+    (@LNL_D@), and Matthijs Vakar (FoSSaCS 2015), "Syntax and
     Semantics of Linear Dependent Types", Sections 1-3 (Theorems 5 and 10):
     restrict type dependency to the unrestricted intuitionistic mode (@ModeU@)
     and connect it to the linear mode (@ModeL@) via adjoint shifts
     ('lnlModeTheory'), preventing open linear or effectful terms from
     appearing inside dependent types.
   * Daniel Gratzer, G. A. Kavvos, Andreas Nuyts, and Lars Birkedal (LICS 2020
-    / LMCS 17(3), pp. 11:1-11:67, 2021, arXiv:2011.15021), "Multimodal
+    / LMCS 17(3), pp. 11:1-11:67, 2021), "Multimodal
     Dependent Type Theory" (MTT), Sections 2, 5, 6 (Theorem 6.8), and 10:
     generalizes dependent modal separation to arbitrary mode theories with
     explicit locks and modalities, isolating pure dependent reasoning from

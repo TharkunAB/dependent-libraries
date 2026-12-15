@@ -9,7 +9,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Bidirectional adjoint natural deduction ('Check', 'Synth') following
-Jang, Roshal, Pfenning, and Pientka (FSCD 2024, @arXiv:2402.01428@),
+Jang, Roshal, Pfenning, and Pientka (FSCD 2024),
 parameterized by an arbitrary intuitionistic adjoint 'ModeTheory':
 
   * Context merge and splitting ('CtxMerge', 'ctxMergeSym', 'ctxMergeAssoc',
@@ -154,7 +154,7 @@ This module mechanizes bidirectional adjoint natural deduction over an
 arbitrary intuitionistic adjoint mode theory @(M, >=, sigma)@, following:
 
   * Junyoung Jang, Sophia Roshal, Frank Pfenning, and Brigitte Pientka (2024),
-    "Adjoint Natural Deduction", FSCD 2024 (extended version arXiv:2402.01428),
+    "Adjoint Natural Deduction", FSCD 2024,
     Sections 2-5, Figures 2-3 (bidirectional typing), Theorem 10 (Substitution
     Property), Theorem 13 (From Natural Deduction to Sequent Calculus),
     Theorem 14 (Existence of Verifications), Theorems 15-17 (Preservation,

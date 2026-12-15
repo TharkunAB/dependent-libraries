@@ -230,7 +230,7 @@ import Data.Type.Equality.Dependent (Inspect (..), Matchability, (:~:) (Refl))
 {- Note [Geometric morphisms from computational density]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Faber and van Oosten (2014, "More on geometric morphisms between realizability
-toposes", arXiv:1408.3984, section 1.3, Theorems 1.5 and 1.6) and Johnstone
+toposes", section 1.3, Theorems 1.5 and 1.6) and Johnstone
 (2013, "Geometric morphisms of realizability toposes", TAC 27(14), Lemma 2.5)
 show that every computationally dense applicative morphism @gamma : A -> B@
 induces a geometric morphism @F = (F^* -| F_*) : RT(B) -> RT(A)@.
@@ -3529,7 +3529,7 @@ data RTGeometricMorphism a b appA eqA kA sA appB eqB kB sB gamma eps where
         ) ->
         RTGeometricMorphism a b appA eqA kA sA appB eqB kB sB gamma eps
 
-{- | Faber and van Oosten (arXiv:1408.3984, Theorem 1.5 and Theorem 1.6):
+{- | Faber and van Oosten (2014, Theorem 1.5 and Theorem 1.6):
 every computationally dense applicative morphism @gamma : A -> B@ induces a
 geometric morphism @RT(B) -> RT(A)@ whose inverse image @RT(gamma)@ preserves
 all finite limits.
@@ -3592,7 +3592,7 @@ compDenseGeometricMorphism kA sA kB sB caA caB am@(MkApplicativeMorphism _ close
 -- 5. Regular direct image comparison for PCA adjunctions (Corollary 1.12)
 -- ---------------------------------------------------------------------------
 
-{- | Faber and van Oosten (arXiv:1408.3984, Corollary 1.12): when
+{- | Faber and van Oosten (2014, Corollary 1.12): when
 @gamma -| delta@ in @PCA@, the direct image @F_*(Y)@ of the geometric morphism
 is canonically isomorphic in @RT(A)@ to the finite-limit-preserving functor
 @RT(delta)(Y)@.

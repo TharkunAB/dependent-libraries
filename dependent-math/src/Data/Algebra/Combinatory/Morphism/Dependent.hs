@@ -46,9 +46,9 @@ import Data.Type.Equality.Dependent (Inspect (..), Matchability, (:~:) (Refl))
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Longley defines applicative morphisms between partial combinatory algebras
 (PCAs) in his thesis. We follow the restatement in van Oosten, "A general
-form of relative recursion" (arXiv:math/0510189), Definition 0.1, and in
+form of relative recursion" (2006), Definition 0.1, and in
 Faber and van Oosten, "More on geometric morphisms between realizability
-toposes" (arXiv:1408.3984), section 1.3:
+toposes" (2014), section 1.3:
 
   * An applicative morphism @γ : A -> B@ maps each @a@ in @A@ to a nonempty
     subset @γ(a)@ of @B@. It has a realizer @r@ in @B@: if @b@ is in @γ(a)@
@@ -112,7 +112,7 @@ preimage relation is @eqB@ read from @B@ to @A@, because @eqB@ is
 symmetric. The proof uses only the laws of @B@ and the inclusion of
 @eqA@ in @eqB@.
 
-Faber and van Oosten (arXiv:1408.3984, section 1.3) give the consequences
+Faber and van Oosten (2014, section 1.3) give the consequences
 for realizability toposes (formalized in
 "Data.Realizability.Topos.Functor.Dependent" and
 "Data.Realizability.Topos.Geometric.Dependent"):

@@ -187,7 +187,7 @@ the dependent linear, effectful, and multimodal literature:
     ONLY on terms of the unrestricted intuitionistic mode, with adjoint shifts
     @F -| G@ mediating between modes.
   * Matthijs Vakar (2015), "Syntax and Semantics of Linear Dependent Types",
-    FoSSaCS 2015 (arXiv:1405.0033), Sections 1-3 (Theorems 5 and 10): linear
+    FoSSaCS 2015, Sections 1-3 (Theorems 5 and 10): linear
     types are indexed over intuitionistic contexts and connected via a
     monoidal adjunction.
   * Pierre-Marie Pedrot and Nicolas Tabareau (2020), "The Fire Triangle: How
@@ -201,7 +201,7 @@ the dependent linear, effectful, and multimodal literature:
     confining observable effects to computations.
   * Daniel Gratzer, G. A. Kavvos, Andreas Nuyts, and Lars Birkedal (2021),
     "Multimodal Dependent Type Theory" (MTT), LICS 2020 / LMCS 17(3),
-    pp. 11:1-11:67 (arXiv:2011.15021), Sections 2, 5, 6 (Theorem 6.8), and 10:
+    pp. 11:1-11:67 (2021), Sections 2, 5, 6 (Theorem 6.8), and 10:
     generalizes modal separation of dependent contexts to arbitrary mode
     theories with explicit modalities.
 

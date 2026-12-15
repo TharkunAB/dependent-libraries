@@ -94,7 +94,7 @@ import Data.Type.Equality.Dependent (Inspect (..))
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 This module interprets each System T type as a set of combinator terms
 (its realizers). The arrow follows Miquel, "Implicative algebras: a new
-foundation for realizability and forcing", MSCS 2020 (arXiv:1802.00528),
+foundation for realizability and forcing", MSCS 2020,
 and its Lean form in paperlib,
 @PaperLib/CategoryTheory/Logic/ImplicativeAlgebra.lean@,
 @CategoryTheory.ImplicativeAlgebra.ofCombinatoryAlgebra@:

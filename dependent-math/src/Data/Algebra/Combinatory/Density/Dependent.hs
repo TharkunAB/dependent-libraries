@@ -54,7 +54,7 @@ therefore forms the inverse image of a geometric morphism @RT(B) -> RT(A)@.
 
 Johnstone (2013, "Geometric morphisms of realizability toposes", TAC 27(14),
 Lemma 2.5) simplified this condition. Faber and van Oosten (2014, "More on
-geometric morphisms between realizability toposes", arXiv:1408.3984, section
+geometric morphisms between realizability toposes", section
 1.3) state the criterion and its consequences:
 
   * Theorem 1.5: an applicative morphism @gamma : A -> B@ induces a geometric
@@ -142,7 +142,7 @@ data CompDenseBy a b appB eqB gamma r where
         CompDenseBy a b appB eqB gamma r
 
 {- | Computational density of an applicative morphism @gamma : A -> B@
-(Johnstone's criterion, Faber and van Oosten arXiv:1408.3984, Theorem 1.6).
+(Johnstone's criterion, Faber and van Oosten 2014, Theorem 1.6).
 See Note [Johnstone's computational density criterion].
 -}
 type CompDense ::

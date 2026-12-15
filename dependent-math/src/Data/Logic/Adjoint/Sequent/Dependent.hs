@@ -164,7 +164,7 @@ Primary published sources:
     Lecture 11 (https://www.cs.cmu.edu/~fp/courses/15836-f23/lectures/11-adjoint.pdf),
     Sections 2-5 and Figure 1.
   * Junyoung Jang, Sophia Roshal, Frank Pfenning, and Brigitte Pientka (2024),
-    "Adjoint Natural Deduction", FSCD 2024 (arXiv:2402.01428), Section 2
+    "Adjoint Natural Deduction", FSCD 2024, Section 2
     (Theorems 1-2, Examples 4 and 9).
 -}
 

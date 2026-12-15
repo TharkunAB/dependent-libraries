@@ -24,7 +24,7 @@ two elements @k@ and @s@. The K law is @k x y = x@. The S law is
 @s x y z = x z (y z)@. A total combinatory algebra is a partial combinatory
 algebra (PCA) whose application is total. This is the base structure of
 the realizability route in Miquel, "Implicative algebras: a new foundation
-for realizability and forcing", MSCS 2020 (arXiv:1802.00528). Miquel builds
+for realizability and forcing", MSCS 2020. Miquel builds
 an implicative structure on the subsets of such an algebra. Its arrow is
 @U => V = { r | for each a in U, r a is in V }@.
 

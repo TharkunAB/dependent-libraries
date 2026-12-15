@@ -179,7 +179,7 @@ import Data.Type.Equality.Dependent (Inspect (..), Matchability, (:~:) (Refl))
 An applicative morphism @gamma : A -> B@ between total combinatory algebras
 induces a regular, finite-limit-preserving functor @RT(gamma) : RT(A) -> RT(B)@
 (van Oosten, "Realizability: an introduction to its categorical side", 2008,
-section 2.6; Faber and van Oosten, arXiv:1408.3984, section 1.3):
+section 2.6; Faber and van Oosten (2014), section 1.3):
 
   * On objects ('rtMapObj') and morphisms ('rtMapMor'), @RT(gamma)@ preserves
     carriers and transports every @A@-realized relation @rel@ to
