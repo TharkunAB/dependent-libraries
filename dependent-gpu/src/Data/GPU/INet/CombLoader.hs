@@ -410,20 +410,48 @@ hPrim p = case p of
         HLam $ \x ->
             HLam $ \y ->
                 HNeu (HNIf (HNeu (HNOp2 FEq x y)) (hScottBool True) (hScottBool False))
+    "/=" ->
+        HLam $ \x ->
+            HLam $ \y ->
+                HNeu (HNIf (HNeu (HNOp2 FEq x y)) (hScottBool False) (hScottBool True))
     "<" ->
         HLam $ \x ->
             HLam $ \y ->
                 HNeu (HNIf (HNeu (HNOp2 FLt x y)) (hScottBool True) (hScottBool False))
+    "<=" ->
+        HLam $ \x ->
+            HLam $ \y ->
+                HNeu (HNIf (HNeu (HNOp2 FLt y x)) (hScottBool False) (hScottBool True))
+    ">" ->
+        HLam $ \x ->
+            HLam $ \y ->
+                HNeu (HNIf (HNeu (HNOp2 FLt y x)) (hScottBool True) (hScottBool False))
+    ">=" ->
+        HLam $ \x ->
+            HLam $ \y ->
+                HNeu (HNIf (HNeu (HNOp2 FLt x y)) (hScottBool False) (hScottBool True))
     "+" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FAdd x y)))
+    "+#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FAdd x y)))
     "-" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FSub x y)))
+    "-#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FSub x y)))
     "*" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FMul x y)))
+    "*#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FMul x y)))
     "xor" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FXor x y)))
+    "xorI#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FXor x y)))
     "and" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FAnd x y)))
+    "andI#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FAnd x y)))
     "or" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FOr x y)))
+    "orI#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FOr x y)))
     "shr" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FShr x y)))
     "shl" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FShl x y)))
     "min" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FMin x y)))
     "max" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FMax x y)))
+    "==#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FEq x y)))
+    "/=#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FXor (HNeu (HNOp2 FEq x y)) (HNeu (HNNum 1)))))
+    "<#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FLt x y)))
+    "<=#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FXor (HNeu (HNOp2 FLt y x)) (HNeu (HNNum 1)))))
+    ">#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FLt y x)))
+    ">=#" -> HLam (\x -> HLam (\y -> HNeu (HNOp2 FXor (HNeu (HNOp2 FLt x y)) (HNeu (HNNum 1)))))
     other -> error ("Data.GPU.INet.CombLoader: unsupported primitive " ++ show other)
 
 evalToHOAS :: LoadedCombExpr -> HVal

@@ -48,8 +48,11 @@ module Data.GPU.Kernel.Dependent (
     atomicCountKernel,
 
     -- * Multi-rule Lafont Interaction Combinator superstep kernels
+    inetStepPrepKernel,
     inetRewriteKernel,
     inetLinkDiscoverKernel,
+    inetSmallLoopKernel,
+    inetCoopLoopKernel,
     inetGatherRootsKernel,
 ) where
 
@@ -82,10 +85,12 @@ functions, so GHC certifies the IR and both emitters as `Totality: total`.
 
 {- Note [Two-Phase Lock-Free Lafont GPU Superstep]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-`inetRewriteKernel` (Phase 1) and `inetLinkDiscoverKernel` (Phase 2) execute
-full Interaction Calculus rules with unboxed 32-bit arithmetic, conditionals,
-and closed recursive function templates in lock-free parallel supersteps with
-zero write-write races across adjacent active pairs, using 5 storage buffers:
+`inetStepPrepKernel`, `inetRewriteKernel` (Phase 1), and
+`inetLinkDiscoverKernel` (Phase 2) execute full Interaction Calculus rules
+with unboxed 32-bit arithmetic, conditionals, lazy closures, and closed
+recursive function templates in lock-free parallel supersteps with zero
+write-write races across adjacent active pairs, using at most 7 storage
+buffers (within the WebGPU core 8-buffer limit):
 
   * Tag encoding (`buf_0` = `tags[cellId]`):
       0 = FREE, 1 = ROOT (boundary port), 2 = ERA, 3 = CON,
@@ -98,17 +103,24 @@ zero write-write races across adjacent active pairs, using 5 storage buffers:
       slot 0 = SPrin, slot 1 = SAux1, slot 2 = SAux2, slot 3 = payload u32.
       Endpoints: 0xFFFFFFFF = NONE, 0xFFFFFFFE = EXT (template root placeholder),
       otherwise `(cellId << 2) | slot`.
-  * Counters (`buf_4`, atomic u32):
-      [0] = freePtr (next fresh cell >= bookEnd), [1] = nextActiveCount,
-      [2] = activeInCount, [3] = totalInteractions, [4] = bookEnd (immutable
-      template book prefix `[0 .. bookEnd)` inside `tags` and `ports`).
+  * Counters (`buf_4`, atomic u32, 8 entries):
+      [0] = freePtr (next fresh cell >= bookEnd),
+      [1] = nextActiveCount (output of Phase 2, consumed by next prep),
+      [2] = activeInCount (input to Phase 1 and Phase 2),
+      [3] = totalInteractions (cumulative across supersteps),
+      [4] = bookEnd (immutable template book prefix `[0 .. bookEnd)`),
+      [5] = stepId (monotonically incremented by prep iff `nextActiveCount > 0`),
+      [6] = touchedCount (live pre-existing cells adjacent to Phase 1 rewrites),
+      [7] = oldFreePtr (snapshot of `freePtr` saved by prep before Phase 1).
 
-Phase 1 decodes each active pair `(u, v)` from `activeIn` (`buf_3`), writes
-only to `(u, v)` and newly allocated cells from `atomicAdd(&counters[0], k)`,
-and records forwarding tombstones in `fwd` (`buf_2`) instead of mutating
-external partner ports. Phase 2 starts at `cid = bookEnd + gid.x`, chases
-`FWD` tombstones on live cells in parallel, and pushes canonical active pairs
-(`cid < partnerCell`) into `nextActive` (`buf_3`) via `atomicAdd(&counters[1], 1)`.
+`inetStepPrepKernel` runs on 1 thread to advance counters on-device so the host
+can batch multiple supersteps per synchronization; converged steps exit in one
+check (`activeInCount == 0`). Phase 1 decodes active pairs via a grid-stride
+loop, records forwarding tombstones in `fwd`, and deduplicates external neighbor
+cells (`bookEnd <= c < oldFreePtr`) into `touched` (`buf_5`) via
+`atomicExchange(&seenStep[c], stepId) != stepId` (`buf_6`). Phase 2 visits only
+newly allocated cells `[oldFreePtr .. freePtr)` and `touched[0 .. touchedCount)`,
+achieving O(|active|) work per superstep with zero dead-cell rescanning.
 -}
 
 -- | Scalar GPU types supported by both WGSL and CUDA emitters.
@@ -190,6 +202,8 @@ data GPUExpr (ctx :: BufferCtx k) (ty :: GPUTy) where
     EGidX :: GPUExpr ctx TyU32
     ELidX :: GPUExpr ctx TyU32
     EWidX :: GPUExpr ctx TyU32
+    -- | Total launched threads along X (@num_workgroups.x * wg@ in WGSL, @gridDim.x * blockDim.x@ in CUDA).
+    EGridStrideX :: GPUExpr ctx TyU32
     EVar :: List Char -> GPUExpr ctx ty
     ELitU32 :: Nat -> GPUExpr ctx TyU32
     -- | Exact 32-bit unsigned hex constant (e.g. @"0xFFFFFFFE"@ -> @0xFFFFFFFEu@).
@@ -263,11 +277,30 @@ data GPUStmt (ctx :: BufferCtx k) where
         GPUExpr ctx TyU32 ->
         GPUExpr ctx TyU32 ->
         GPUStmt ctx
+    SAtomicStoreU32 ::
+        forall {k :: Nat} {ctx :: BufferCtx k} {m :: AccessMode} {ty :: GPUTy}.
+        CanAtomic m ty ->
+        HasBinding ctx m ty ->
+        GPUExpr ctx TyU32 ->
+        GPUExpr ctx TyU32 ->
+        GPUStmt ctx
+    SAtomicExchLetU32 ::
+        forall {k :: Nat} {ctx :: BufferCtx k} {m :: AccessMode} {ty :: GPUTy}.
+        List Char ->
+        CanAtomic m ty ->
+        HasBinding ctx m ty ->
+        GPUExpr ctx TyU32 ->
+        GPUExpr ctx TyU32 ->
+        GPUStmt ctx
     SWriteShared ::
         GPUExpr ctx TyU32 ->
         GPUExpr ctx ty ->
         GPUStmt ctx
     SBarrier :: GPUStmt ctx
+    {- | Device-wide grid barrier (@cooperative_groups::this_grid().sync()@ in CUDA,
+    @workgroupBarrier()@ in single-workgroup WGSL).
+    -}
+    SGridBarrier :: GPUStmt ctx
     SIf :: GPUExpr ctx TyBool -> GPUStmt ctx -> GPUStmt ctx
     SIfElse :: GPUExpr ctx TyBool -> GPUStmt ctx -> GPUStmt ctx -> GPUStmt ctx
     SWhile :: GPUExpr ctx TyBool -> GPUStmt ctx -> GPUStmt ctx
@@ -587,14 +620,26 @@ atomicCountKernel =
 -- Full Multi-Rule Lafont Interaction Combinator Superstep Kernels
 --------------------------------------------------------------------------------
 
+type N1 = Succ Zero
 type N5 = Succ N4
+type N6 = Succ N5
+type N7 = Succ N6
 
--- Phase 1 context:
+wg1 :: SNat N1
+wg1 = SS SZ
+
+-- Step-prep context:
+--   buf_0: counters (ReadWriteAtomic, u32, 8 entries)
+type INetPrepCtx = VCons (MkBinding ReadWriteAtomic TyU32) VNil
+
+-- Phase 1 context (7 buffers <= 8 WebGPU core limit):
 --   buf_0: tags     (ReadWrite, u32)
 --   buf_1: ports    (ReadWrite, u32, stride 4 per cell)
 --   buf_2: fwd      (ReadWrite, u32, stride 4 per cell)
 --   buf_3: activeIn (ReadOnly,  u32, pairs [u0, v0, u1, v1, ...])
---   buf_4: counters (ReadWriteAtomic, u32: [0]=freePtr, [1]=nextCount, [2]=activeCount, [3]=interactions)
+--   buf_4: counters (ReadWriteAtomic, u32, 8 entries)
+--   buf_5: touched  (ReadWrite, u32, deduplicated neighbor cell IDs)
+--   buf_6: seenStep (ReadWriteAtomic, u32, per-cell monotonic stepId stamp)
 type INetRewriteCtx =
     VCons
         (MkBinding ReadWrite TyU32)
@@ -604,17 +649,24 @@ type INetRewriteCtx =
                 (MkBinding ReadWrite TyU32)
                 ( VCons
                     (MkBinding ReadOnly TyU32)
-                    (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                    ( VCons
+                        (MkBinding ReadWriteAtomic TyU32)
+                        ( VCons
+                            (MkBinding ReadWrite TyU32)
+                            (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                        )
+                    )
                 )
             )
         )
 
--- Phase 2 context:
+-- Phase 2 context (6 buffers <= 8 WebGPU core limit):
 --   buf_0: tags       (ReadOnly,  u32)
 --   buf_1: ports      (ReadWrite, u32, stride 4 per cell)
 --   buf_2: fwd        (ReadOnly,  u32, stride 4 per cell)
 --   buf_3: nextActive (ReadWrite, u32, pairs [u0, v0, ...])
---   buf_4: counters   (ReadWriteAtomic, u32)
+--   buf_4: counters   (ReadWriteAtomic, u32, 8 entries)
+--   buf_5: touched    (ReadOnly,  u32, deduplicated neighbor cell IDs)
 type INetLinkCtx =
     VCons
         (MkBinding ReadOnly TyU32)
@@ -624,10 +676,97 @@ type INetLinkCtx =
                 (MkBinding ReadOnly TyU32)
                 ( VCons
                     (MkBinding ReadWrite TyU32)
-                    (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                    ( VCons
+                        (MkBinding ReadWriteAtomic TyU32)
+                        (VCons (MkBinding ReadOnly TyU32) VNil)
+                    )
                 )
             )
         )
+
+-- Persistent superstep loop context (8 buffers <= 8 WebGPU core minimum):
+--   buf_0: tags     (ReadWrite, u32)
+--   buf_1: ports    (ReadWrite, u32, stride 4 per cell)
+--   buf_2: fwd      (ReadWrite, u32, stride 4 per cell)
+--   buf_3: actA     (ReadWrite, u32, ping-pong active pairs buffer A)
+--   buf_4: actB     (ReadWrite, u32, ping-pong active pairs buffer B)
+--   buf_5: counters (ReadWriteAtomic, u32, 384 entries = 12 cache-line-aligned counters)
+--   buf_6: touched  (ReadWrite, u32, deduplicated neighbor cell IDs)
+--   buf_7: seenStep (ReadWriteAtomic, u32, per-cell monotonic stepId stamp)
+type INetLoopCtx =
+    VCons
+        (MkBinding ReadWrite TyU32)
+        ( VCons
+            (MkBinding ReadWrite TyU32)
+            ( VCons
+                (MkBinding ReadWrite TyU32)
+                ( VCons
+                    (MkBinding ReadWrite TyU32)
+                    ( VCons
+                        (MkBinding ReadWrite TyU32)
+                        ( VCons
+                            (MkBinding ReadWriteAtomic TyU32)
+                            ( VCons
+                                (MkBinding ReadWrite TyU32)
+                                (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+-- 128-byte cache-line-aligned counter indices (stride 32 u32s = 128 bytes)
+-- to eliminate L2 false sharing across hot atomic counters.
+ctrFreePtr, ctrNextAct, ctrActIn, ctrInters, ctrBookEnd, ctrStepId, ctrTouched, ctrOldFP, ctrLoopMax, ctrActThresh, ctrParity, ctrSoftLim :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32
+ctrFreePtr = ELitU32Hex "0"
+ctrNextAct = ELitU32Hex "32"
+ctrActIn = ELitU32Hex "64"
+ctrInters = ELitU32Hex "96"
+ctrBookEnd = ELitU32Hex "128"
+ctrStepId = ELitU32Hex "160"
+ctrTouched = ELitU32Hex "192"
+ctrOldFP = ELitU32Hex "224"
+ctrLoopMax = ELitU32Hex "256"
+ctrActThresh = ELitU32Hex "288"
+ctrParity = ELitU32Hex "320"
+ctrSoftLim = ELitU32Hex "352"
+
+{- | Single-thread device-side superstep counter handoff kernel.
+
+Moves @nextActiveCount@ into @activeInCount@, resets @nextActiveCount@ and
+@touchedCount@ to zero, snapshots @freePtr@ into @oldFreePtr@, adds
+@nextActiveCount@ into @totalInteractions@ once per superstep, and increments
+@stepId@ whenever @nextActiveCount > 0@.
+-}
+inetStepPrepKernel :: KernelSpec N1 N1 INetPrepCtx
+inetStepPrepKernel =
+    let hCtrs = BHere
+     in MkKernel
+            { kernelEntry = "inet_step_prep"
+            , kernelWorkgroup = wg1
+            , kernelWorkgroupNZ = IsNonZero
+            , kernelBindings = VCons (MkBinding ReadWriteAtomic TyU32) VNil
+            , kernelShared = NoShared
+            , kernelBody =
+                SIf
+                    (EEq EGidX (ELitU32 nat0))
+                    ( seqAll
+                        [ SLetU32 "nextA" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrNextAct)
+                        , SAtomicStoreU32 AtomicOnU32 hCtrs ctrActIn (EVar "nextA")
+                        , SAtomicStoreU32 AtomicOnU32 hCtrs ctrNextAct (ELitU32 nat0)
+                        , SAtomicStoreU32 AtomicOnU32 hCtrs ctrTouched (ELitU32 nat0)
+                        , SAtomicStoreU32 AtomicOnU32 hCtrs ctrOldFP (EAtomicLoadU32 AtomicOnU32 hCtrs ctrFreePtr)
+                        , SIf
+                            (ENe (EVar "nextA") (ELitU32 nat0))
+                            ( seqAll
+                                [ SAtomicAddU32 AtomicOnU32 hCtrs ctrStepId (ELitU32 nat1)
+                                , SAtomicAddU32 AtomicOnU32 hCtrs ctrInters (EVar "nextA")
+                                ]
+                            )
+                        ]
+                    )
+            }
 
 epPort :: forall {k :: Nat} {ctx :: BufferCtx k}. GPUExpr ctx TyU32 -> Nat -> GPUExpr ctx TyU32
 epPort cell Zero = EShl cell nat2
@@ -649,22 +788,79 @@ tagFwd = ELitU32Hex "0xFFFFFFFE"
 epNone = ELitU32Hex "0xFFFFFFFF"
 epExt = ELitU32Hex "0xFFFFFFFE"
 
-{- | Phase 1 of the lock-free Interaction Calculus superstep: rewrites all active
-pairs in parallel across @CON@, @DUP@, @ERA@, @NUM@, @OP2@, @OP1@, @SWI@, and @REF@.
--}
-inetRewriteKernel :: KernelSpec N64 N5 INetRewriteCtx
-inetRewriteKernel =
-    let hTags = BHere
-        hPorts = BThere BHere
-        hFwd = BThere (BThere BHere)
-        hActIn = BThere (BThere (BThere BHere))
-        hCtrs = BThere (BThere (BThere (BThere BHere)))
-
-        wrTag c v = SWriteBuf WriteToRW hTags c v
+-- Shared Phase 1 rewrite body parameterized over storage buffer handles so
+-- standalone multi-workgroup and persistent-loop kernels share one total source
+-- of truth for every Interaction Calculus rewrite rule.
+emitINetPhase1Body ::
+    forall {k :: Nat} {ctx :: BufferCtx k}.
+    HasBinding ctx ReadWrite TyU32 ->
+    HasBinding ctx ReadWrite TyU32 ->
+    HasBinding ctx ReadWrite TyU32 ->
+    (GPUExpr ctx TyU32 -> GPUStmt ctx) ->
+    HasBinding ctx ReadWriteAtomic TyU32 ->
+    HasBinding ctx ReadWrite TyU32 ->
+    HasBinding ctx ReadWriteAtomic TyU32 ->
+    GPUStmt ctx
+emitINetPhase1Body hTags hPorts hFwd loadPairUV hCtrs hTouched hSeen =
+    let wrTag c v = SWriteBuf WriteToRW hTags c v
         rdTag c = EReadBuf ReadFromRW hTags c
         wrPort p v = SWriteBuf WriteToRW hPorts p v
         rdPort p = EReadBuf ReadFromRW hPorts p
         wrFwd p v = SWriteBuf WriteToRW hFwd p v
+
+        markTouchedCell tag cExpr =
+            let prevV = appendStr "prev_" tag
+                slotV = appendStr "ts_" tag
+             in SIf
+                    (EAnd (ENe (EVar "spMode") (ELitU32 nat0)) (EAnd (EGe cExpr (EVar "bookEnd")) (ELt cExpr (EVar "oldFP"))))
+                    ( seqAll
+                        [ SAtomicExchLetU32 prevV AtomicOnU32 hSeen cExpr (EVar "stepId")
+                        , SIf
+                            (ENe (EVar prevV) (EVar "stepId"))
+                            ( seqAll
+                                [ SAtomicAddLetU32 slotV AtomicOnU32 hCtrs ctrTouched (ELitU32 nat1)
+                                , SWriteBuf WriteToRW hTouched (EVar slotV) cExpr
+                                ]
+                            )
+                        ]
+                    )
+
+        collectTouchedEp tag epExpr =
+            let cellV = appendStr "tc_" tag
+                prevV = appendStr "pv_" tag
+             in SIf
+                    (ENe epExpr epNone)
+                    ( seqAll
+                        [ SLetU32 cellV (EShr epExpr nat2)
+                        , SIf
+                            ( EAnd
+                                (EAnd (EGe (EVar cellV) (EVar "bookEnd")) (ELt (EVar cellV) (EVar "oldFP")))
+                                (EAnd (ENe (EVar cellV) vU) (ENe (EVar cellV) vV))
+                            )
+                            ( seqAll
+                                [ SAtomicExchLetU32 prevV AtomicOnU32 hSeen (EVar cellV) (EVar "stepId")
+                                , SIf
+                                    (ENe (EVar prevV) (EVar "stepId"))
+                                    ( seqAll
+                                        [ SIfElse
+                                            (EEq (EVar "tn") (ELitU32 nat0))
+                                            (SAssignU32 "tc0" (EVar cellV))
+                                            ( SIfElse
+                                                (EEq (EVar "tn") (ELitU32 nat1))
+                                                (SAssignU32 "tc1" (EVar cellV))
+                                                ( SIfElse
+                                                    (EEq (EVar "tn") (ELitU32 nat2))
+                                                    (SAssignU32 "tc2" (EVar cellV))
+                                                    (SAssignU32 "tc3" (EVar cellV))
+                                                )
+                                            )
+                                        , SAssignU32 "tn" (EAdd (EVar "tn") (ELitU32 nat1))
+                                        ]
+                                    )
+                                ]
+                            )
+                        ]
+                    )
 
         vU = EVar "u"
         vV = EVar "v"
@@ -829,6 +1025,7 @@ inetRewriteKernel =
                             ]
                         )
                     , wrTag refC tagFwd
+                    , markTouchedCell "rf" otherC
                     ]
 
         -- Helper: Unfold lazy 1-ary closure CLO `cloC` (slot 1 = env) applied to live `otherC`
@@ -890,6 +1087,7 @@ inetRewriteKernel =
                     , wrFwd (epPort cloC nat0) (epPort clApp nat2)
                     , wrFwd (epPort cloC nat1) (epPort clApp nat1)
                     , wrTag cloC tagFwd
+                    , markTouchedCell "cl" otherC
                     ]
 
         -- Helper: NUM `numC` currying binary OP2 `op2C` into OP1
@@ -1119,6 +1317,256 @@ inetRewriteKernel =
                 , wrTag vU tagFwd
                 , wrTag vV tagFwd
                 ]
+     in seqAll
+            [ SLetU32 "bookEnd" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrBookEnd)
+            , SLetU32 "stepId" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrStepId)
+            , SLetU32 "oldFP" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrOldFP)
+            , SLetU32 "spMode" (ESelectU32 (ELt (EVar "actCnt") (EShr (ESub (EVar "oldFP") (EVar "bookEnd")) nat5)) (ELitU32 nat1) (ELitU32 nat0))
+            , SVarU32 "idx1" EGidX
+            , SWhile
+                (ELt (EVar "idx1") (EVar "actCnt"))
+                ( seqAll
+                    [ SVarU32 "u" (ELitU32 nat0)
+                    , SVarU32 "v" (ELitU32 nat0)
+                    , loadPairUV (EVar "idx1")
+                    , SLetU32 "tU" (rdTag vU)
+                    , SLetU32 "tV" (rdTag vV)
+                    , SLetU32 "u1" (rdPort (epPort vU nat1))
+                    , SLetU32 "u2" (rdPort (epPort vU nat2))
+                    , SLetU32 "v1" (rdPort (epPort vV nat1))
+                    , SLetU32 "v2" (rdPort (epPort vV nat2))
+                    , SIf
+                        (ENe (EVar "spMode") (ELitU32 nat0))
+                        ( seqAll
+                            [ SVarU32 "tn" (ELitU32 nat0)
+                            , SVarU32 "tc0" (ELitU32 nat0)
+                            , SVarU32 "tc1" (ELitU32 nat0)
+                            , SVarU32 "tc2" (ELitU32 nat0)
+                            , SVarU32 "tc3" (ELitU32 nat0)
+                            , collectTouchedEp "u1" vU1
+                            , collectTouchedEp "u2" vU2
+                            , collectTouchedEp "v1" vV1
+                            , collectTouchedEp "v2" vV2
+                            , SIf
+                                (ENe (EVar "tn") (ELitU32 nat0))
+                                ( seqAll
+                                    [ SAtomicAddLetU32 "tBase" AtomicOnU32 hCtrs ctrTouched (EVar "tn")
+                                    , SWriteBuf WriteToRW hTouched (EVar "tBase") (EVar "tc0")
+                                    , SIf (EGe (EVar "tn") (ELitU32 nat2)) (SWriteBuf WriteToRW hTouched (EAdd (EVar "tBase") (ELitU32 nat1)) (EVar "tc1"))
+                                    , SIf (EGe (EVar "tn") (ELitU32 nat3)) (SWriteBuf WriteToRW hTouched (EAdd (EVar "tBase") (ELitU32 nat2)) (EVar "tc2"))
+                                    , SIf (EGe (EVar "tn") (ELitU32 nat4)) (SWriteBuf WriteToRW hTouched (EAdd (EVar "tBase") (ELitU32 nat3)) (EVar "tc3"))
+                                    ]
+                                )
+                            ]
+                        )
+                    , SIfElse
+                        (EEq vTU vTV)
+                        ( SIfElse
+                            (EOr (EEq vTU tagEra) (EEq vTU tagNum))
+                            (seqAll [wrTag vU tagFree, wrTag vV tagFree])
+                            ( SIfElse
+                                (EEq vTU tagRef)
+                                (emitRefUnfold vU vV)
+                                ( SIfElse
+                                    (EEq vTU tagClo)
+                                    (emitCloUnfold vU vV)
+                                    emitAnnihilate
+                                )
+                            )
+                        )
+                        ( SIfElse
+                            (EEq vTU tagEra)
+                            (emitEraAny vU vV vTV)
+                            ( SIfElse
+                                (EEq vTV tagEra)
+                                (emitEraAny vV vU vTU)
+                                ( SIfElse
+                                    (EEq vTU tagRef)
+                                    ( SIfElse
+                                        (EGe vTV tagDupBase)
+                                        (emitDupNullary vV vU)
+                                        (emitRefUnfold vU vV)
+                                    )
+                                    ( SIfElse
+                                        (EEq vTV tagRef)
+                                        ( SIfElse
+                                            (EGe vTU tagDupBase)
+                                            (emitDupNullary vU vV)
+                                            (emitRefUnfold vV vU)
+                                        )
+                                        ( SIfElse
+                                            (EEq vTU tagClo)
+                                            ( SIfElse
+                                                (EGe vTV tagDupBase)
+                                                (emitDupUnary vV vU vTU)
+                                                (emitCloUnfold vU vV)
+                                            )
+                                            ( SIfElse
+                                                (EEq vTV tagClo)
+                                                ( SIfElse
+                                                    (EGe vTU tagDupBase)
+                                                    (emitDupUnary vU vV vTV)
+                                                    (emitCloUnfold vV vU)
+                                                )
+                                                ( SIfElse
+                                                    (EEq vTU tagNum)
+                                                    (emitNumInteract vU vV vTV)
+                                                    ( SIfElse
+                                                        (EEq vTV tagNum)
+                                                        (emitNumInteract vV vU vTU)
+                                                        ( SIfElse
+                                                            (EAnd (isOp1Tag vTU) (EGe vTV tagDupBase))
+                                                            (emitDupUnary vV vU vTU)
+                                                            ( SIfElse
+                                                                (EAnd (isOp1Tag vTV) (EGe vTU tagDupBase))
+                                                                (emitDupUnary vU vV vTV)
+                                                                emitCommute
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    , SAssignU32 "idx1" (EAdd (EVar "idx1") EGridStrideX)
+                    ]
+                )
+            ]
+
+-- Shared Phase 2 link-discovery body parameterized over storage buffer handles.
+-- Dynamically switches between sparse O(|active|) traversal ([oldFP..curFP) U
+-- touched) and dense coalesced traversal ([bookEnd..curFP)) using the same
+-- threshold as Phase 1.
+emitINetPhase2Body ::
+    forall {k :: Nat} {ctx :: BufferCtx k} {mT :: AccessMode} {mF :: AccessMode} {mTu :: AccessMode}.
+    CanRead mT ->
+    HasBinding ctx mT TyU32 ->
+    HasBinding ctx ReadWrite TyU32 ->
+    CanRead mF ->
+    HasBinding ctx mF TyU32 ->
+    (GPUExpr ctx TyU32 -> GPUExpr ctx TyU32 -> GPUStmt ctx) ->
+    HasBinding ctx ReadWriteAtomic TyU32 ->
+    CanRead mTu ->
+    HasBinding ctx mTu TyU32 ->
+    GPUStmt ctx
+emitINetPhase2Body crT hTags hPorts crF hFwd writeNextAct hCtrs crTu hTouched =
+    let rdTag c = EReadBuf crT hTags c
+        rdPort p = EReadBuf ReadFromRW hPorts p
+        wrPort p v = SWriteBuf WriteToRW hPorts p v
+        rdFwd p = EReadBuf crF hFwd p
+        vCid = EVar "cid"
+
+        resolveSlot vName slot =
+            let pExpr = epPort vCid slot
+             in seqAll
+                    [ SVarU32 vName (rdPort pExpr)
+                    , SWhile
+                        (EAnd (ENe (EVar vName) epNone) (EEq (rdTag (EShr (EVar vName) nat2)) tagFwd))
+                        (SAssignU32 vName (rdFwd (EVar vName)))
+                    , wrPort pExpr (EVar vName)
+                    ]
+     in seqAll
+            [ SLetU32 "curFP2" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrFreePtr)
+            , SLetU32 "oldFP2" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrOldFP)
+            , SLetU32 "bookEnd2" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrBookEnd)
+            , SLetU32 "spMode2" (ESelectU32 (ELt (EVar "actCnt") (EShr (ESub (EVar "oldFP2") (EVar "bookEnd2")) nat5)) (ELitU32 nat1) (ELitU32 nat0))
+            , SLetU32 "newAlloc" (ESub (EVar "curFP2") (EVar "oldFP2"))
+            , SLetU32 "tCnt" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrTouched)
+            , SLetU32
+                "totalWork"
+                ( ESelectU32
+                    (ENe (EVar "spMode2") (ELitU32 nat0))
+                    (EAdd (EVar "newAlloc") (EVar "tCnt"))
+                    (ESub (EVar "curFP2") (EVar "bookEnd2"))
+                )
+            , SVarU32 "idx2" EGidX
+            , SWhile
+                (ELt (EVar "idx2") (EVar "totalWork"))
+                ( seqAll
+                    [ SVarU32 "cid" (ELitU32 nat0)
+                    , SIfElse
+                        (ENe (EVar "spMode2") (ELitU32 nat0))
+                        ( SIfElse
+                            (ELt (EVar "idx2") (EVar "newAlloc"))
+                            (SAssignU32 "cid" (EAdd (EVar "oldFP2") (EVar "idx2")))
+                            (SAssignU32 "cid" (EReadBuf crTu hTouched (ESub (EVar "idx2") (EVar "newAlloc"))))
+                        )
+                        (SAssignU32 "cid" (EAdd (EVar "bookEnd2") (EVar "idx2")))
+                    , SLetU32 "t" (rdTag vCid)
+                    , SIf
+                        (EAnd (EGe (EVar "t") tagRoot) (ENe (EVar "t") tagFwd))
+                        ( seqAll
+                            [ resolveSlot "ep0" nat0
+                            , SIf
+                                ( EAnd
+                                    (ENe (EVar "t") tagRoot)
+                                    ( EAnd
+                                        (ENe (EVar "t") tagEra)
+                                        (EAnd (ENe (EVar "t") tagNum) (ENe (EVar "t") tagRef))
+                                    )
+                                )
+                                ( seqAll
+                                    [ resolveSlot "ep1" nat1
+                                    , SIf
+                                        (EAnd (ENe (EVar "t") tagClo) (EOr (ELt (EVar "t") tagOp1Base) (EGe (EVar "t") tagDupBase)))
+                                        (resolveSlot "ep2" nat2)
+                                    ]
+                                )
+                            , SIf
+                                (EGe (EVar "t") tagEra)
+                                ( seqAll
+                                    [ SLetU32 "p" (rdPort (epPort vCid nat0))
+                                    , SIf
+                                        ( EAnd
+                                            (ENe (EVar "p") epNone)
+                                            (EEq (EBitAnd (EVar "p") (ELitU32 nat3)) (ELitU32 nat0))
+                                        )
+                                        ( seqAll
+                                            [ SLetU32 "partner" (EShr (EVar "p") nat2)
+                                            , SLetU32 "pt" (rdTag (EVar "partner"))
+                                            , SIf
+                                                ( EAnd
+                                                    (ELt vCid (EVar "partner"))
+                                                    (EAnd (EGe (EVar "pt") tagEra) (ENe (EVar "pt") tagFwd))
+                                                )
+                                                ( seqAll
+                                                    [ SAtomicAddLetU32 "slot" AtomicOnU32 hCtrs ctrNextAct (ELitU32 nat1)
+                                                    , writeNextAct (EShl (EVar "slot") nat1) vCid
+                                                    , writeNextAct (EBitOr (EShl (EVar "slot") nat1) (ELitU32 nat1)) (EVar "partner")
+                                                    ]
+                                                )
+                                            ]
+                                        )
+                                    ]
+                                )
+                            ]
+                        )
+                    , SAssignU32 "idx2" (EAdd (EVar "idx2") EGridStrideX)
+                    ]
+                )
+            ]
+
+{- | Phase 1 of the lock-free Interaction Calculus superstep: rewrites all active
+pairs in parallel via a grid-stride loop across @CON@, @DUP@, @ERA@, @NUM@,
+@OP2@, @OP1@, @SWI@, @REF@, and @CLO@, with adaptive sparse @touched@ tracking.
+-}
+inetRewriteKernel :: KernelSpec N64 N7 INetRewriteCtx
+inetRewriteKernel =
+    let hTags = BHere
+        hPorts = BThere BHere
+        hFwd = BThere (BThere BHere)
+        hActIn = BThere (BThere (BThere BHere))
+        hCtrs = BThere (BThere (BThere (BThere BHere)))
+        hTouched = BThere (BThere (BThere (BThere (BThere BHere))))
+        hSeen = BThere (BThere (BThere (BThere (BThere (BThere BHere)))))
+        loadUV idxE =
+            seqAll
+                [ SAssignU32 "u" (EReadBuf ReadFromRO hActIn (EShl idxE nat1))
+                , SAssignU32 "v" (EReadBuf ReadFromRO hActIn (EBitOr (EShl idxE nat1) (ELitU32 nat1)))
+                ]
      in MkKernel
             { kernelEntry = "inet_rewrite"
             , kernelWorkgroup = wg64
@@ -1132,130 +1580,39 @@ inetRewriteKernel =
                             (MkBinding ReadWrite TyU32)
                             ( VCons
                                 (MkBinding ReadOnly TyU32)
-                                (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                                ( VCons
+                                    (MkBinding ReadWriteAtomic TyU32)
+                                    ( VCons
+                                        (MkBinding ReadWrite TyU32)
+                                        (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                                    )
+                                )
                             )
                         )
                     )
             , kernelShared = NoShared
             , kernelBody =
                 seqAll
-                    [ SLetU32 "actCnt" (EAtomicLoadU32 AtomicOnU32 hCtrs (ELitU32 nat2))
+                    [ SLetU32 "actCnt" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrActIn)
                     , SIf
-                        (ELt EGidX (EVar "actCnt"))
-                        ( seqAll
-                            [ SLetU32 "u" (EReadBuf ReadFromRO hActIn (EShl EGidX nat1))
-                            , SLetU32 "v" (EReadBuf ReadFromRO hActIn (EBitOr (EShl EGidX nat1) (ELitU32 nat1)))
-                            , SLetU32 "tU" (rdTag vU)
-                            , SLetU32 "tV" (rdTag vV)
-                            , SLetU32 "u1" (rdPort (epPort vU nat1))
-                            , SLetU32 "u2" (rdPort (epPort vU nat2))
-                            , SLetU32 "v1" (rdPort (epPort vV nat1))
-                            , SLetU32 "v2" (rdPort (epPort vV nat2))
-                            , SAtomicAddU32 AtomicOnU32 hCtrs (ELitU32 nat3) (ELitU32 nat1)
-                            , SIfElse
-                                (EEq vTU vTV)
-                                ( SIfElse
-                                    (EOr (EEq vTU tagEra) (EEq vTU tagNum))
-                                    (seqAll [wrTag vU tagFree, wrTag vV tagFree])
-                                    ( SIfElse
-                                        (EEq vTU tagRef)
-                                        (emitRefUnfold vU vV)
-                                        ( SIfElse
-                                            (EEq vTU tagClo)
-                                            (emitCloUnfold vU vV)
-                                            emitAnnihilate
-                                        )
-                                    )
-                                )
-                                ( SIfElse
-                                    (EEq vTU tagEra)
-                                    (emitEraAny vU vV vTV)
-                                    ( SIfElse
-                                        (EEq vTV tagEra)
-                                        (emitEraAny vV vU vTU)
-                                        ( SIfElse
-                                            (EEq vTU tagRef)
-                                            ( SIfElse
-                                                (EGe vTV tagDupBase)
-                                                (emitDupNullary vV vU)
-                                                (emitRefUnfold vU vV)
-                                            )
-                                            ( SIfElse
-                                                (EEq vTV tagRef)
-                                                ( SIfElse
-                                                    (EGe vTU tagDupBase)
-                                                    (emitDupNullary vU vV)
-                                                    (emitRefUnfold vV vU)
-                                                )
-                                                ( SIfElse
-                                                    (EEq vTU tagClo)
-                                                    ( SIfElse
-                                                        (EGe vTV tagDupBase)
-                                                        (emitDupUnary vV vU vTU)
-                                                        (emitCloUnfold vU vV)
-                                                    )
-                                                    ( SIfElse
-                                                        (EEq vTV tagClo)
-                                                        ( SIfElse
-                                                            (EGe vTU tagDupBase)
-                                                            (emitDupUnary vU vV vTV)
-                                                            (emitCloUnfold vV vU)
-                                                        )
-                                                        ( SIfElse
-                                                            (EEq vTU tagNum)
-                                                            (emitNumInteract vU vV vTV)
-                                                            ( SIfElse
-                                                                (EEq vTV tagNum)
-                                                                (emitNumInteract vV vU vTU)
-                                                                ( SIfElse
-                                                                    (EAnd (isOp1Tag vTU) (EGe vTV tagDupBase))
-                                                                    (emitDupUnary vV vU vTU)
-                                                                    ( SIfElse
-                                                                        (EAnd (isOp1Tag vTV) (EGe vTU tagDupBase))
-                                                                        (emitDupUnary vU vV vTV)
-                                                                        emitCommute
-                                                                    )
-                                                                )
-                                                            )
-                                                        )
-                                                    )
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            ]
-                        )
+                        (ENe (EVar "actCnt") (ELitU32 nat0))
+                        (emitINetPhase1Body hTags hPorts hFwd loadUV hCtrs hTouched hSeen)
                     ]
             }
 
-{- | Phase 2 of the lock-free Interaction Calculus superstep: chases @FWD@ tombstones
-on live cells above @counters[4]@ (@bookEnd@) and discovers canonical active pairs.
+{- | Phase 2 of the lock-free Interaction Calculus superstep: chases @FWD@
+tombstones using adaptive sparse (@[oldFreePtr .. freePtr) U touched@) or dense
+(@[bookEnd .. freePtr)@) traversal and discovers canonical active pairs.
 -}
-inetLinkDiscoverKernel :: KernelSpec N64 N5 INetLinkCtx
+inetLinkDiscoverKernel :: KernelSpec N64 N6 INetLinkCtx
 inetLinkDiscoverKernel =
     let hTags = BHere
         hPorts = BThere BHere
         hFwd = BThere (BThere BHere)
         hNextAct = BThere (BThere (BThere BHere))
         hCtrs = BThere (BThere (BThere (BThere BHere)))
-
-        rdTag c = EReadBuf ReadFromRO hTags c
-        rdPort p = EReadBuf ReadFromRW hPorts p
-        wrPort p v = SWriteBuf WriteToRW hPorts p v
-        rdFwd p = EReadBuf ReadFromRO hFwd p
-
-        vCid = EVar "cid"
-
-        resolveSlot vName slot =
-            let pExpr = epPort vCid slot
-             in seqAll
-                    [ SVarU32 vName (rdPort pExpr)
-                    , SWhile
-                        (EAnd (ENe (EVar vName) epNone) (EEq (rdTag (EShr (EVar vName) nat2)) tagFwd))
-                        (SAssignU32 vName (rdFwd (EVar vName)))
-                    , wrPort pExpr (EVar vName)
-                    ]
+        hTouched = BThere (BThere (BThere (BThere (BThere BHere))))
+        wrAct idxE valE = SWriteBuf WriteToRW hNextAct idxE valE
      in MkKernel
             { kernelEntry = "inet_link_discover"
             , kernelWorkgroup = wg64
@@ -1269,72 +1626,182 @@ inetLinkDiscoverKernel =
                             (MkBinding ReadOnly TyU32)
                             ( VCons
                                 (MkBinding ReadWrite TyU32)
-                                (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                                ( VCons
+                                    (MkBinding ReadWriteAtomic TyU32)
+                                    (VCons (MkBinding ReadOnly TyU32) VNil)
+                                )
                             )
                         )
                     )
             , kernelShared = NoShared
             , kernelBody =
                 seqAll
-                    [ SLetU32 "cellLim" (EAtomicLoadU32 AtomicOnU32 hCtrs (ELitU32 nat0))
-                    , SLetU32 "bookEnd" (EAtomicLoadU32 AtomicOnU32 hCtrs (ELitU32 nat4))
-                    , SLetU32 "cid" (EAdd (EVar "bookEnd") EGidX)
+                    [ SLetU32 "actCnt" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrActIn)
                     , SIf
-                        (ELt vCid (EVar "cellLim"))
+                        (ENe (EVar "actCnt") (ELitU32 nat0))
+                        (emitINetPhase2Body ReadFromRO hTags hPorts ReadFromRO hFwd wrAct hCtrs ReadFromRO hTouched)
+                    ]
+            }
+
+-- Shared persistent superstep loop generator:
+--   * isCoop = False: 1-workgroup statically uniform 64-step loop using
+--     SBarrier (WebGPU WGSL Naga uniformity-safe fast path when actCnt <= thresh).
+--   * isCoop = True: full-GPU multi-SM dynamic cooperative loop using
+--     SGridBarrier (CUDA cuLaunchCooperativeKernel running to completion in 1 launch).
+mkINetLoopKernel :: Bool -> List Char -> KernelSpec N64 N8 INetLoopCtx
+mkINetLoopKernel isCoop entryName =
+    let hTags = BHere
+        hPorts = BThere BHere
+        hFwd = BThere (BThere BHere)
+        hActA = BThere (BThere (BThere BHere))
+        hActB = BThere (BThere (BThere (BThere BHere)))
+        hCtrs = BThere (BThere (BThere (BThere (BThere BHere))))
+        hTouched = BThere (BThere (BThere (BThere (BThere (BThere BHere)))))
+        hSeen = BThere (BThere (BThere (BThere (BThere (BThere (BThere BHere))))))
+        bar = case isCoop of
+            True -> SGridBarrier
+            False -> SBarrier
+        loadUV idxE =
+            SIfElse
+                (EEq (EVar "par") (ELitU32 nat0))
+                ( seqAll
+                    [ SAssignU32 "u" (EReadBuf ReadFromRW hActA (EShl idxE nat1))
+                    , SAssignU32 "v" (EReadBuf ReadFromRW hActA (EBitOr (EShl idxE nat1) (ELitU32 nat1)))
+                    ]
+                )
+                ( seqAll
+                    [ SAssignU32 "u" (EReadBuf ReadFromRW hActB (EShl idxE nat1))
+                    , SAssignU32 "v" (EReadBuf ReadFromRW hActB (EBitOr (EShl idxE nat1) (ELitU32 nat1)))
+                    ]
+                )
+        wrAct idxE valE =
+            SIfElse
+                (EEq (EVar "par") (ELitU32 nat0))
+                (SWriteBuf WriteToRW hActB idxE valE)
+                (SWriteBuf WriteToRW hActA idxE valE)
+        prepStep =
+            SIf
+                (EEq EGidX (ELitU32 nat0))
+                ( seqAll
+                    [ SLetU32 "remL" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrLoopMax)
+                    , SLetU32 "curNext" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrNextAct)
+                    , SLetU32 "actTh" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrActThresh)
+                    , SLetU32 "curFP0" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrFreePtr)
+                    , SLetU32 "softLim" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrSoftLim)
+                    , SIfElse
+                        ( EAnd
+                            (EAnd (ENe (EVar "remL") (ELitU32 nat0)) (ENe (EVar "curNext") (ELitU32 nat0)))
+                            (EAnd (EOr (ELt (EVar "curNext") (EVar "actTh")) (EEq (EVar "curNext") (EVar "actTh"))) (ELt (EVar "curFP0") (EVar "softLim")))
+                        )
                         ( seqAll
-                            [ SLetU32 "t" (rdTag vCid)
+                            [ SAtomicStoreU32 AtomicOnU32 hCtrs ctrLoopMax (ESub (EVar "remL") (ELitU32 nat1))
+                            , SAtomicStoreU32 AtomicOnU32 hCtrs ctrActIn (EVar "curNext")
+                            , SAtomicStoreU32 AtomicOnU32 hCtrs ctrNextAct (ELitU32 nat0)
+                            , SAtomicStoreU32 AtomicOnU32 hCtrs ctrTouched (ELitU32 nat0)
+                            , SAtomicStoreU32 AtomicOnU32 hCtrs ctrOldFP (EVar "curFP0")
+                            , SAtomicAddU32 AtomicOnU32 hCtrs ctrStepId (ELitU32 nat1)
+                            , SAtomicAddU32 AtomicOnU32 hCtrs ctrInters (EVar "curNext")
+                            ]
+                        )
+                        (SAtomicStoreU32 AtomicOnU32 hCtrs ctrActIn (ELitU32 nat0))
+                    ]
+                )
+        phase1 = emitINetPhase1Body hTags hPorts hFwd loadUV hCtrs hTouched hSeen
+        phase2 = emitINetPhase2Body ReadFromRW hTags hPorts ReadFromRW hFwd wrAct hCtrs ReadFromRW hTouched
+        loopBody = case isCoop of
+            False ->
+                seqAll
+                    [ SVarU32 "ls" (ELitU32 nat0)
+                    , SWhile
+                        (ELt (EVar "ls") (ELitU32Hex "64"))
+                        ( seqAll
+                            [ prepStep
+                            , bar
+                            , SLetU32 "actCnt" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrActIn)
+                            , SLetU32 "par" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrParity)
+                            , SIf (ENe (EVar "actCnt") (ELitU32 nat0)) phase1
+                            , bar
+                            , SIf (ENe (EVar "actCnt") (ELitU32 nat0)) phase2
+                            , bar
                             , SIf
-                                (EAnd (EGe (EVar "t") tagRoot) (ENe (EVar "t") tagFwd))
+                                (EAnd (EEq EGidX (ELitU32 nat0)) (ENe (EVar "actCnt") (ELitU32 nat0)))
+                                (SAtomicStoreU32 AtomicOnU32 hCtrs ctrParity (EBitXor (EVar "par") (ELitU32 nat1)))
+                            , SAssignU32 "ls" (EAdd (EVar "ls") (ELitU32 nat1))
+                            ]
+                        )
+                    ]
+            True ->
+                seqAll
+                    [ SVarU32 "keepGoing" (ELitU32 nat1)
+                    , SWhile
+                        (ENe (EVar "keepGoing") (ELitU32 nat0))
+                        ( seqAll
+                            [ prepStep
+                            , bar
+                            , SLetU32 "actCnt" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrActIn)
+                            , SIfElse
+                                (EEq (EVar "actCnt") (ELitU32 nat0))
+                                (SAssignU32 "keepGoing" (ELitU32 nat0))
                                 ( seqAll
-                                    [ resolveSlot "ep0" nat0
+                                    [ SLetU32 "par" (EAtomicLoadU32 AtomicOnU32 hCtrs ctrParity)
+                                    , phase1
+                                    , bar
+                                    , phase2
+                                    , bar
                                     , SIf
-                                        ( EAnd
-                                            (ENe (EVar "t") tagRoot)
-                                            ( EAnd
-                                                (ENe (EVar "t") tagEra)
-                                                (EAnd (ENe (EVar "t") tagNum) (ENe (EVar "t") tagRef))
-                                            )
-                                        )
-                                        ( seqAll
-                                            [ resolveSlot "ep1" nat1
-                                            , SIf
-                                                (EAnd (ENe (EVar "t") tagClo) (EOr (ELt (EVar "t") tagOp1Base) (EGe (EVar "t") tagDupBase)))
-                                                (resolveSlot "ep2" nat2)
-                                            ]
-                                        )
-                                    , SIf
-                                        (EGe (EVar "t") tagEra)
-                                        ( seqAll
-                                            [ SLetU32 "p" (rdPort (epPort vCid nat0))
-                                            , SIf
-                                                ( EAnd
-                                                    (ENe (EVar "p") epNone)
-                                                    (EEq (EBitAnd (EVar "p") (ELitU32 nat3)) (ELitU32 nat0))
-                                                )
-                                                ( seqAll
-                                                    [ SLetU32 "partner" (EShr (EVar "p") nat2)
-                                                    , SLetU32 "pt" (rdTag (EVar "partner"))
-                                                    , SIf
-                                                        ( EAnd
-                                                            (ELt vCid (EVar "partner"))
-                                                            (EAnd (EGe (EVar "pt") tagEra) (ENe (EVar "pt") tagFwd))
-                                                        )
-                                                        ( seqAll
-                                                            [ SAtomicAddLetU32 "slot" AtomicOnU32 hCtrs (ELitU32 nat1) (ELitU32 nat1)
-                                                            , SWriteBuf WriteToRW hNextAct (EShl (EVar "slot") nat1) vCid
-                                                            , SWriteBuf WriteToRW hNextAct (EBitOr (EShl (EVar "slot") nat1) (ELitU32 nat1)) (EVar "partner")
-                                                            ]
-                                                        )
-                                                    ]
-                                                )
-                                            ]
-                                        )
+                                        (EEq EGidX (ELitU32 nat0))
+                                        (SAtomicStoreU32 AtomicOnU32 hCtrs ctrParity (EBitXor (EVar "par") (ELitU32 nat1)))
                                     ]
                                 )
                             ]
                         )
                     ]
+     in MkKernel
+            { kernelEntry = entryName
+            , kernelWorkgroup = wg64
+            , kernelWorkgroupNZ = IsNonZero
+            , kernelBindings =
+                VCons
+                    (MkBinding ReadWrite TyU32)
+                    ( VCons
+                        (MkBinding ReadWrite TyU32)
+                        ( VCons
+                            (MkBinding ReadWrite TyU32)
+                            ( VCons
+                                (MkBinding ReadWrite TyU32)
+                                ( VCons
+                                    (MkBinding ReadWrite TyU32)
+                                    ( VCons
+                                        (MkBinding ReadWriteAtomic TyU32)
+                                        ( VCons
+                                            (MkBinding ReadWrite TyU32)
+                                            (VCons (MkBinding ReadWriteAtomic TyU32) VNil)
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+            , kernelShared = NoShared
+            , kernelBody = loopBody
             }
+
+{- | Single-workgroup statically uniform 64-step persistent superstep kernel.
+
+Runs up to 64 supersteps per GPU dispatch using @workgroupBarrier()@ when the
+active frontier fits within the configured threshold, eliminating host submit
+round-trips on narrow phases in WebGPU WGSL.
+-}
+inetSmallLoopKernel :: KernelSpec N64 N8 INetLoopCtx
+inetSmallLoopKernel = mkINetLoopKernel False "inet_small_loop"
+
+{- | Full-GPU multi-SM cooperative persistent superstep kernel for CUDA.
+
+Executes arbitrary superstep chains to completion inside one
+@cuLaunchCooperativeKernel@ dispatch using @cooperative_groups::this_grid().sync()@.
+-}
+inetCoopLoopKernel :: KernelSpec N64 N8 INetLoopCtx
+inetCoopLoopKernel = mkINetLoopKernel True "inet_coop_loop"
 
 -- Gather-roots context:
 --   buf_0: tags      (ReadOnly,  u32)

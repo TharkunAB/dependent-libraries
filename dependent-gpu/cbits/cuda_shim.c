@@ -47,6 +47,12 @@ typedef CUresult (*fn_cuLaunchKernel)(
     CUfunction, unsigned int, unsigned int, unsigned int,
     unsigned int, unsigned int, unsigned int,
     unsigned int, CUstream, void **, void **);
+typedef CUresult (*fn_cuLaunchCooperativeKernel)(
+    CUfunction, unsigned int, unsigned int, unsigned int,
+    unsigned int, unsigned int, unsigned int,
+    unsigned int, CUstream, void **);
+typedef CUresult (*fn_cuOccupancyMaxActiveBlocksPerMultiprocessor)(
+    int *, CUfunction, int, size_t);
 typedef CUresult (*fn_cuCtxSynchronize)(void);
 typedef CUresult (*fn_cuEventCreate)(CUevent *, unsigned int);
 typedef CUresult (*fn_cuEventDestroy_v2)(CUevent);
@@ -60,6 +66,8 @@ typedef struct CudaCtx {
     CUcontext ctx;
     int sm_major;
     int sm_minor;
+    int sm_count;
+    int coop_launch;
     fn_cuInit cuInit;
     fn_cuDeviceGet cuDeviceGet;
     fn_cuDeviceGetName cuDeviceGetName;
@@ -75,6 +83,8 @@ typedef struct CudaCtx {
     fn_cuMemcpyHtoD_v2 cuMemcpyHtoD;
     fn_cuMemcpyDtoH_v2 cuMemcpyDtoH;
     fn_cuLaunchKernel cuLaunchKernel;
+    fn_cuLaunchCooperativeKernel cuLaunchCooperativeKernel;
+    fn_cuOccupancyMaxActiveBlocksPerMultiprocessor cuOccupancyMaxActiveBlocks;
     fn_cuCtxSynchronize cuCtxSynchronize;
     fn_cuEventCreate cuEventCreate;
     fn_cuEventDestroy_v2 cuEventDestroy;
@@ -114,6 +124,8 @@ CudaCtx *cuda_ctx_create(char *info_buf, size_t info_cap) {
     c->cuMemcpyHtoD = (fn_cuMemcpyHtoD_v2)load_sym(lib, "cuMemcpyHtoD_v2");
     c->cuMemcpyDtoH = (fn_cuMemcpyDtoH_v2)load_sym(lib, "cuMemcpyDtoH_v2");
     c->cuLaunchKernel = (fn_cuLaunchKernel)load_sym(lib, "cuLaunchKernel");
+    c->cuLaunchCooperativeKernel = (fn_cuLaunchCooperativeKernel)load_sym(lib, "cuLaunchCooperativeKernel");
+    c->cuOccupancyMaxActiveBlocks = (fn_cuOccupancyMaxActiveBlocksPerMultiprocessor)load_sym(lib, "cuOccupancyMaxActiveBlocksPerMultiprocessor");
     c->cuCtxSynchronize = (fn_cuCtxSynchronize)load_sym(lib, "cuCtxSynchronize");
     c->cuEventCreate = (fn_cuEventCreate)load_sym(lib, "cuEventCreate");
     c->cuEventDestroy = (fn_cuEventDestroy_v2)load_sym(lib, "cuEventDestroy_v2");
@@ -136,12 +148,19 @@ CudaCtx *cuda_ctx_create(char *info_buf, size_t info_cap) {
 
     char name[128] = "CUDA Device";
     if (c->cuDeviceGetName) c->cuDeviceGetName(name, (int)sizeof(name), c->dev);
-    /* CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75, MINOR = 76 */
+    /* CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16, COMPUTE_CAPABILITY = 75/76, COOPERATIVE_LAUNCH = 95 */
     c->sm_major = 8;
     c->sm_minor = 0;
+    c->sm_count = 16;
+    c->coop_launch = 0;
     if (c->cuDeviceGetAttribute) {
         c->cuDeviceGetAttribute(&c->sm_major, 75, c->dev);
         c->cuDeviceGetAttribute(&c->sm_minor, 76, c->dev);
+        c->cuDeviceGetAttribute(&c->sm_count, 16, c->dev);
+        c->cuDeviceGetAttribute(&c->coop_launch, 95, c->dev);
+    }
+    if (!c->cuLaunchCooperativeKernel || !c->cuOccupancyMaxActiveBlocks) {
+        c->coop_launch = 0;
     }
     if (info_buf && info_cap > 0) {
         snprintf(info_buf, info_cap, "%s [CUDA Driver / SM %d.%d] (nvcc --ptx + libcuda.so.1)",
@@ -316,22 +335,43 @@ int cuda_run_compute(
     return rc;
 }
 
+#define INET_CTR_FREEPTR    0
+#define INET_CTR_NEXTACT   32
+#define INET_CTR_ACTIN     64
+#define INET_CTR_INTERS    96
+#define INET_CTR_BOOKEND  128
+#define INET_CTR_STEPID   160
+#define INET_CTR_TOUCHED  192
+#define INET_CTR_OLDFP    224
+#define INET_CTR_LOOPMAX  256
+#define INET_CTR_ACTTH    288
+#define INET_CTR_PARITY   320
+#define INET_CTR_SOFTLIM  352
+#define INET_CTR_LEN      384
+#define INET_CTR_BYTES    (INET_CTR_LEN * 4)
+
 typedef struct CudaINetProg {
     CudaCtx *ctx;
     CUmodule mod;
+    CUfunction fn_prep;
     CUfunction fn_rw;
     CUfunction fn_lk;
+    CUfunction fn_coop;
     CUfunction fn_gather;
+    uint32_t coop_grid;
     CUevent ev0;
     CUevent ev1;
     uint32_t cap_cells;
     uint32_t cap_pairs;
+    uint32_t seen_epoch;
     CUdeviceptr d_tags;
     CUdeviceptr d_ports;
     CUdeviceptr d_fwd;
     CUdeviceptr d_actA;
     CUdeviceptr d_actB;
     CUdeviceptr d_ctrs;
+    CUdeviceptr d_touched;
+    CUdeviceptr d_seen;
 } CudaINetProg;
 
 static int cuda_inet_ensure_arena(CudaINetProg *p, uint32_t max_cells, uint32_t max_pairs) {
@@ -345,17 +385,23 @@ static int cuda_inet_ensure_arena(CudaINetProg *p, uint32_t max_cells, uint32_t 
     if (p->d_actA) { c->cuMemFree(p->d_actA); p->d_actA = 0; }
     if (p->d_actB) { c->cuMemFree(p->d_actB); p->d_actB = 0; }
     if (p->d_ctrs) { c->cuMemFree(p->d_ctrs); p->d_ctrs = 0; }
+    if (p->d_touched) { c->cuMemFree(p->d_touched); p->d_touched = 0; }
+    if (p->d_seen) { c->cuMemFree(p->d_seen); p->d_seen = 0; }
     p->cap_cells = 0;
     p->cap_pairs = 0;
+    p->seen_epoch = 0;
 
     if (c->cuMemAlloc(&p->d_tags, (size_t)max_cells * 4) != 0 ||
         c->cuMemAlloc(&p->d_ports, (size_t)max_cells * 16) != 0 ||
         c->cuMemAlloc(&p->d_fwd, (size_t)max_cells * 16) != 0 ||
         c->cuMemAlloc(&p->d_actA, (size_t)max_pairs * 8) != 0 ||
         c->cuMemAlloc(&p->d_actB, (size_t)max_pairs * 8) != 0 ||
-        c->cuMemAlloc(&p->d_ctrs, 32) != 0) {
+        c->cuMemAlloc(&p->d_ctrs, INET_CTR_BYTES) != 0 ||
+        c->cuMemAlloc(&p->d_touched, (size_t)max_cells * 4) != 0 ||
+        c->cuMemAlloc(&p->d_seen, (size_t)max_cells * 4) != 0) {
         return -6;
     }
+    c->cuMemsetD8(p->d_seen, 0, (size_t)max_cells * 4);
     p->cap_cells = max_cells;
     p->cap_pairs = max_pairs;
     return 0;
@@ -363,26 +409,38 @@ static int cuda_inet_ensure_arena(CudaINetProg *p, uint32_t max_cells, uint32_t 
 
 CudaINetProg *cuda_inet_compile(
     CudaCtx *c,
+    const char *prep_cuda,
     const char *rewrite_cuda,
     const char *link_cuda,
+    const char *coop_cuda,
     const char *gather_cuda,
     double *compile_ms_out
 ) {
-    if (!c || !rewrite_cuda || !link_cuda) return NULL;
+    if (!c || !prep_cuda || !rewrite_cuda || !link_cuda) return NULL;
     double t0 = cuda_now_ms();
-    size_t len1 = strlen(rewrite_cuda), len2 = strlen(link_cuda);
+    size_t len_c = coop_cuda ? strlen(coop_cuda) : 0;
+    size_t len0 = strlen(prep_cuda);
+    size_t len1 = strlen(rewrite_cuda);
+    size_t len2 = strlen(link_cuda);
     size_t len3 = gather_cuda ? strlen(gather_cuda) : 0;
-    char *combined = (char *)malloc(len1 + len2 + len3 + 8);
+    char *combined = (char *)malloc(len_c + len0 + len1 + len2 + len3 + 32);
     if (!combined) return NULL;
-    memcpy(combined, rewrite_cuda, len1);
-    combined[len1] = '\n';
-    memcpy(combined + len1 + 1, link_cuda, len2);
-    if (gather_cuda && len3 > 0) {
-        combined[len1 + 1 + len2] = '\n';
-        memcpy(combined + len1 + 2 + len2, gather_cuda, len3 + 1);
-    } else {
-        combined[len1 + 1 + len2] = '\0';
+    size_t off = 0;
+    /* Place coop_cuda first so #include <cooperative_groups.h> is at file top. */
+    if (coop_cuda && len_c > 0) {
+        memcpy(combined + off, coop_cuda, len_c); off += len_c;
+        combined[off++] = '\n';
     }
+    memcpy(combined + off, prep_cuda, len0); off += len0;
+    combined[off++] = '\n';
+    memcpy(combined + off, rewrite_cuda, len1); off += len1;
+    combined[off++] = '\n';
+    memcpy(combined + off, link_cuda, len2); off += len2;
+    if (gather_cuda && len3 > 0) {
+        combined[off++] = '\n';
+        memcpy(combined + off, gather_cuda, len3); off += len3;
+    }
+    combined[off] = '\0';
 
     char *ptx = compile_cuda_to_ptx(combined, c->sm_major, c->sm_minor);
     free(combined);
@@ -400,11 +458,23 @@ CudaINetProg *cuda_inet_compile(
         return NULL;
     }
     free(ptx);
-    if (c->cuModuleGetFunction(&p->fn_rw, p->mod, "inet_rewrite") != 0 ||
+    if (c->cuModuleGetFunction(&p->fn_prep, p->mod, "inet_step_prep") != 0 ||
+        c->cuModuleGetFunction(&p->fn_rw, p->mod, "inet_rewrite") != 0 ||
         c->cuModuleGetFunction(&p->fn_lk, p->mod, "inet_link_discover") != 0) {
         c->cuModuleUnload(p->mod);
         free(p);
         return NULL;
+    }
+    if (coop_cuda && len_c > 0 && c->coop_launch) {
+        if (c->cuModuleGetFunction(&p->fn_coop, p->mod, "inet_coop_loop") == 0) {
+            int max_bpm = 0;
+            if (c->cuOccupancyMaxActiveBlocks(&max_bpm, p->fn_coop, 64, 0) == 0 && max_bpm > 0) {
+                int bpm = (max_bpm > 8) ? 8 : max_bpm;
+                p->coop_grid = (uint32_t)(c->sm_count * bpm);
+            } else {
+                p->fn_coop = NULL;
+            }
+        }
     }
     if (gather_cuda && len3 > 0) {
         if (c->cuModuleGetFunction(&p->fn_gather, p->mod, "inet_gather_roots") != 0) {
@@ -430,6 +500,8 @@ void cuda_inet_destroy(CudaINetProg *p) {
     if (p->d_actA) c->cuMemFree(p->d_actA);
     if (p->d_actB) c->cuMemFree(p->d_actB);
     if (p->d_ctrs) c->cuMemFree(p->d_ctrs);
+    if (p->d_touched) c->cuMemFree(p->d_touched);
+    if (p->d_seen) c->cuMemFree(p->d_seen);
     if (p->mod) c->cuModuleUnload(p->mod);
     free(p);
 }
@@ -452,9 +524,15 @@ static int cuda_inet_loop(
     double *out_gpu_ms
 ) {
     CudaCtx *c = p->ctx;
-    if (max_alloc < 4u) max_alloc = 4u;
+    (void)max_alloc;
     int rc = cuda_inet_ensure_arena(p, max_cells, max_pairs);
     if (rc != 0) return rc;
+
+    if (p->seen_epoch > 0xFFFF0000u - max_supersteps) {
+        c->cuMemsetD8(p->d_seen, 0, (size_t)p->cap_cells * 4);
+        p->seen_epoch = 0u;
+    }
+    uint32_t step_id0 = p->seen_epoch;
 
     if (init_cells > 0) {
         c->cuMemcpyHtoD(p->d_tags, tags_in, (size_t)init_cells * 4);
@@ -463,64 +541,150 @@ static int cuda_inet_loop(
     if (init_active > 0) {
         c->cuMemcpyHtoD(p->d_actA, active_in, (size_t)init_active * 8);
     }
-    uint32_t init_ctrs[8] = { init_cells, 0, init_active, 0, book_end, 0, 0, 0 };
-    c->cuMemcpyHtoD(p->d_ctrs, init_ctrs, 32);
+
+    uint32_t init_ctrs[INET_CTR_LEN];
+    memset(init_ctrs, 0, sizeof(init_ctrs));
+    init_ctrs[INET_CTR_FREEPTR] = init_cells;
+    init_ctrs[INET_CTR_NEXTACT] = init_active;
+    init_ctrs[INET_CTR_ACTIN] = 0u;
+    init_ctrs[INET_CTR_INTERS] = 0u;
+    init_ctrs[INET_CTR_BOOKEND] = book_end;
+    init_ctrs[INET_CTR_STEPID] = step_id0;
+    init_ctrs[INET_CTR_TOUCHED] = 0u;
+    init_ctrs[INET_CTR_OLDFP] = init_cells;
+    init_ctrs[INET_CTR_LOOPMAX] = max_supersteps;
+    init_ctrs[INET_CTR_ACTTH] = (init_active <= 256u) ? 512u : 0xFFFFFFFFu;
+    init_ctrs[INET_CTR_PARITY] = 0u;
+    init_ctrs[INET_CTR_SOFTLIM] = max_cells;
+    c->cuMemcpyHtoD(p->d_ctrs, init_ctrs, sizeof(init_ctrs));
 
     uint32_t len_tags = max_cells;
     uint32_t len_ports = max_cells * 4u;
     uint32_t len_act = max_pairs * 2u;
-    uint32_t len_ctrs = 8u;
+    uint32_t len_ctrs = INET_CTR_LEN;
+    uint32_t len_touched = max_cells;
 
     uint32_t cur_cells = init_cells;
     uint32_t cur_active = init_active;
     uint32_t total_interactions = 0;
-    uint32_t step = 0;
+    uint32_t exact_steps = 0;
     double total_gpu_ms = 0.0;
 
-    while (cur_active > 0 && step < max_supersteps) {
-        CUdeviceptr act_rd = ((step & 1u) == 0u) ? p->d_actA : p->d_actB;
-        CUdeviceptr act_wr = ((step & 1u) == 0u) ? p->d_actB : p->d_actA;
-
-        uint32_t step_ctrs[2] = { 0, cur_active };
-        c->cuMemcpyHtoD(p->d_ctrs + 4, step_ctrs, 8);
-
-        uint32_t rw_groups = (cur_active + 63u) / 64u;
-        uint64_t est = (uint64_t)cur_cells + (uint64_t)cur_active * (uint64_t)max_alloc;
-        uint32_t cell_bound = (est > (uint64_t)max_cells) ? max_cells : (uint32_t)est;
-        uint32_t live_span = (cell_bound > book_end) ? (cell_bound - book_end) : 0u;
-        uint32_t lk_groups = (live_span + 63u) / 64u;
-
-        void *args_rw[10] = {
+    if (p->fn_coop && p->coop_grid > 0 && cur_active > 0 && max_supersteps > 0) {
+        void *args_coop[16] = {
             &p->d_tags, &len_tags, &p->d_ports, &len_ports, &p->d_fwd, &len_ports,
-            &act_rd, &len_act, &p->d_ctrs, &len_ctrs
+            &p->d_actA, &len_act, &p->d_actB, &len_act,
+            &p->d_ctrs, &len_ctrs, &p->d_touched, &len_touched, &p->d_seen, &len_touched
         };
-        void *args_lk[10] = {
-            &p->d_tags, &len_tags, &p->d_ports, &len_ports, &p->d_fwd, &len_ports,
-            &act_wr, &len_act, &p->d_ctrs, &len_ctrs
-        };
+        uint32_t host_ctrs[INET_CTR_LEN];
 
-        c->cuEventRecord(p->ev0, NULL);
-        if (c->cuLaunchKernel(p->fn_rw, rw_groups, 1, 1, 64, 1, 1, 0, NULL, args_rw, NULL) != 0 ||
-            (lk_groups > 0 && c->cuLaunchKernel(p->fn_lk, lk_groups, 1, 1, 64, 1, 1, 0, NULL, args_lk, NULL) != 0)) {
-            rc = -7;
-            break;
+        /* Pass 1: if narrow start (<= 256 active pairs), launch 1 persistent block
+         * so low-parallelism chains finish at ~50 ns/barrier with zero cross-SM traffic. */
+        if (cur_active <= 256u) {
+            c->cuEventRecord(p->ev0, NULL);
+            if (c->cuLaunchCooperativeKernel(p->fn_coop, 1, 1, 1, 64, 1, 1, 0, NULL, args_coop) != 0) {
+                rc = -7;
+            }
+            c->cuEventRecord(p->ev1, NULL);
+            if (rc == 0) {
+                c->cuMemcpyDtoH(host_ctrs, p->d_ctrs, sizeof(host_ctrs));
+                float ms1 = 0.0f;
+                c->cuEventElapsedTime(&ms1, p->ev0, p->ev1);
+                total_gpu_ms += (double)ms1;
+                cur_cells = host_ctrs[INET_CTR_FREEPTR];
+                cur_active = host_ctrs[INET_CTR_NEXTACT];
+                total_interactions = host_ctrs[INET_CTR_INTERS];
+                exact_steps = host_ctrs[INET_CTR_STEPID] - step_id0;
+                if (cur_cells > max_cells || cur_active > max_pairs) rc = -8;
+            }
         }
-        c->cuEventRecord(p->ev1, NULL);
 
-        uint32_t host_ctrs[4] = { 0, 0, 0, 0 };
-        c->cuMemcpyDtoH(host_ctrs, p->d_ctrs, 16);
-        float step_ms = 0.0f;
-        c->cuEventElapsedTime(&step_ms, p->ev0, p->ev1);
-        total_gpu_ms += (double)step_ms;
-        cur_cells = host_ctrs[0];
-        cur_active = host_ctrs[1];
-        total_interactions = host_ctrs[3];
-        ++step;
-        if (cur_cells > max_cells || cur_active > max_pairs) { rc = -8; break; }
+        /* Pass 2: if frontier grew > 512 (or started wide), run ALL remaining
+         * supersteps to normal form in ONE full-GPU cooperative grid launch. */
+        if (rc == 0 && cur_active > 0 && exact_steps < max_supersteps) {
+            uint32_t wide_th = 0xFFFFFFFFu;
+            c->cuMemcpyHtoD(p->d_ctrs + (size_t)INET_CTR_ACTTH * 4, &wide_th, 4);
+            c->cuEventRecord(p->ev0, NULL);
+            if (c->cuLaunchCooperativeKernel(p->fn_coop, p->coop_grid, 1, 1, 64, 1, 1, 0, NULL, args_coop) != 0) {
+                rc = -7;
+            }
+            c->cuEventRecord(p->ev1, NULL);
+            if (rc == 0) {
+                c->cuMemcpyDtoH(host_ctrs, p->d_ctrs, sizeof(host_ctrs));
+                float ms2 = 0.0f;
+                c->cuEventElapsedTime(&ms2, p->ev0, p->ev1);
+                total_gpu_ms += (double)ms2;
+                cur_cells = host_ctrs[INET_CTR_FREEPTR];
+                cur_active = host_ctrs[INET_CTR_NEXTACT];
+                total_interactions = host_ctrs[INET_CTR_INTERS];
+                exact_steps = host_ctrs[INET_CTR_STEPID] - step_id0;
+                if (cur_cells > max_cells || cur_active > max_pairs) rc = -8;
+            }
+        }
+    } else {
+        /* Fallback batched multi-kernel path for non-cooperative devices. */
+        void *args_prep[2] = { &p->d_ctrs, &len_ctrs };
+        void *args_rw0[14] = {
+            &p->d_tags, &len_tags, &p->d_ports, &len_ports, &p->d_fwd, &len_ports,
+            &p->d_actA, &len_act, &p->d_ctrs, &len_ctrs,
+            &p->d_touched, &len_touched, &p->d_seen, &len_touched
+        };
+        void *args_rw1[14] = {
+            &p->d_tags, &len_tags, &p->d_ports, &len_ports, &p->d_fwd, &len_ports,
+            &p->d_actB, &len_act, &p->d_ctrs, &len_ctrs,
+            &p->d_touched, &len_touched, &p->d_seen, &len_touched
+        };
+        void *args_lk0[12] = {
+            &p->d_tags, &len_tags, &p->d_ports, &len_ports, &p->d_fwd, &len_ports,
+            &p->d_actB, &len_act, &p->d_ctrs, &len_ctrs,
+            &p->d_touched, &len_touched
+        };
+        void *args_lk1[12] = {
+            &p->d_tags, &len_tags, &p->d_ports, &len_ports, &p->d_fwd, &len_ports,
+            &p->d_actA, &len_act, &p->d_ctrs, &len_ctrs,
+            &p->d_touched, &len_touched
+        };
+
+        uint32_t launched = 0;
+        uint32_t batch_idx = 0;
+        while (cur_active > 0 && launched < max_supersteps) {
+            uint32_t rem = max_supersteps - launched;
+            uint32_t batch_k = (batch_idx == 0u) ? 8u : ((batch_idx == 1u) ? 16u : 32u);
+            if (batch_k > rem) batch_k = rem;
+            uint32_t grid_x = (max_cells <= 16384u) ? 64u : ((max_cells <= 524288u) ? 256u : 512u);
+
+            c->cuEventRecord(p->ev0, NULL);
+            for (uint32_t b = 0; b < batch_k; ++b) {
+                uint32_t par = (launched + b) & 1u;
+                if (c->cuLaunchKernel(p->fn_prep, 1, 1, 1, 1, 1, 1, 0, NULL, args_prep, NULL) != 0 ||
+                    c->cuLaunchKernel(p->fn_rw, grid_x, 1, 1, 64, 1, 1, 0, NULL, par ? args_rw1 : args_rw0, NULL) != 0 ||
+                    c->cuLaunchKernel(p->fn_lk, grid_x, 1, 1, 64, 1, 1, 0, NULL, par ? args_lk1 : args_lk0, NULL) != 0) {
+                    rc = -7;
+                    break;
+                }
+            }
+            if (rc != 0) break;
+            c->cuEventRecord(p->ev1, NULL);
+
+            uint32_t host_ctrs[INET_CTR_LEN];
+            c->cuMemcpyDtoH(host_ctrs, p->d_ctrs, sizeof(host_ctrs));
+            float batch_ms = 0.0f;
+            c->cuEventElapsedTime(&batch_ms, p->ev0, p->ev1);
+            total_gpu_ms += (double)batch_ms;
+
+            cur_cells = host_ctrs[INET_CTR_FREEPTR];
+            cur_active = host_ctrs[INET_CTR_NEXTACT];
+            total_interactions = host_ctrs[INET_CTR_INTERS];
+            exact_steps = host_ctrs[INET_CTR_STEPID] - step_id0;
+            launched += batch_k;
+            ++batch_idx;
+            if (cur_cells > max_cells || cur_active > max_pairs) { rc = -8; break; }
+        }
     }
 
+    p->seen_epoch = step_id0 + exact_steps + 1u;
     if (out_final_cells) *out_final_cells = cur_cells;
-    if (out_supersteps) *out_supersteps = step;
+    if (out_supersteps) *out_supersteps = exact_steps;
     if (out_interactions) *out_interactions = total_interactions;
     if (out_gpu_ms) *out_gpu_ms = total_gpu_ms;
     return rc;
@@ -605,8 +769,10 @@ int cuda_inet_exec_roots(
 
 int cuda_run_inet(
     CudaCtx *c,
+    const char *prep_cuda,
     const char *rewrite_cuda,
     const char *link_cuda,
+    const char *coop_cuda,
     uint32_t max_cells,
     uint32_t book_end,
     uint32_t init_cells,
@@ -622,7 +788,7 @@ int cuda_run_inet(
     uint32_t *out_interactions,
     double *out_reduce_ms
 ) {
-    CudaINetProg *p = cuda_inet_compile(c, rewrite_cuda, link_cuda, NULL, NULL);
+    CudaINetProg *p = cuda_inet_compile(c, prep_cuda, rewrite_cuda, link_cuda, coop_cuda, NULL, NULL);
     if (!p) return -3;
     uint32_t cur_cells = 0;
     int rc = cuda_inet_loop(

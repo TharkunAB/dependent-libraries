@@ -42,9 +42,12 @@ import Data.GPU.Kernel.Dependent (
     BufferCtx,
     KernelSpec (..),
     atomicCountKernel,
+    inetCoopLoopKernel,
     inetGatherRootsKernel,
     inetLinkDiscoverKernel,
     inetRewriteKernel,
+    inetSmallLoopKernel,
+    inetStepPrepKernel,
     reduceSumKernel,
     saxpyKernel,
     vecAddKernel,
@@ -185,6 +188,8 @@ foreign import ccall safe "wgpu_run_inet"
         Ptr WgpuCtx ->
         CString ->
         CString ->
+        CString ->
+        CString ->
         Word32 ->
         Word32 ->
         Word32 ->
@@ -202,7 +207,7 @@ foreign import ccall safe "wgpu_run_inet"
         IO CInt
 
 foreign import ccall safe "wgpu_inet_compile"
-    c_wgpu_inet_compile :: Ptr WgpuCtx -> CString -> CString -> Ptr CDouble -> IO (Ptr WgpuINetProg)
+    c_wgpu_inet_compile :: Ptr WgpuCtx -> CString -> CString -> CString -> CString -> CString -> Ptr CDouble -> IO (Ptr WgpuINetProg)
 
 foreign import ccall safe "wgpu_inet_destroy"
     c_wgpu_inet_destroy :: Ptr WgpuINetProg -> IO ()
@@ -261,6 +266,8 @@ foreign import ccall safe "cuda_run_inet"
         Ptr CudaCtx ->
         CString ->
         CString ->
+        CString ->
+        CString ->
         Word32 ->
         Word32 ->
         Word32 ->
@@ -278,7 +285,7 @@ foreign import ccall safe "cuda_run_inet"
         IO CInt
 
 foreign import ccall safe "cuda_inet_compile"
-    c_cuda_inet_compile :: Ptr CudaCtx -> CString -> CString -> CString -> Ptr CDouble -> IO (Ptr CudaINetProg)
+    c_cuda_inet_compile :: Ptr CudaCtx -> CString -> CString -> CString -> CString -> CString -> Ptr CDouble -> IO (Ptr CudaINetProg)
 
 foreign import ccall safe "cuda_inet_destroy"
     c_cuda_inet_destroy :: Ptr CudaINetProg -> IO ()
@@ -478,42 +485,51 @@ runINetRaw ::
     IO CInt
 #ifdef DEPENDENT_GPU_WGPU
 runINetRaw (CtxWGSL pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs =
-    withCString (emitWGSL inetRewriteKernel) $ \cRw ->
-        withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk ->
-            c_wgpu_run_inet pCtx cRw cLk maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
+    withCString (emitWGSL inetStepPrepKernel) $ \cPr ->
+        withCString (emitWGSL inetRewriteKernel) $ \cRw ->
+            withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk ->
+                withCString (emitWGSL inetSmallLoopKernel) $ \cLp ->
+                    c_wgpu_run_inet pCtx cPr cRw cLk cLp maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
 #endif
 #ifdef DEPENDENT_GPU_CUDA
 runINetRaw (CtxCUDA pCtx) maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs =
-    withCString (emitCUDA inetRewriteKernel) $ \cRw ->
-        withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
-            c_cuda_run_inet pCtx cRw cLk maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
+    withCString (emitCUDA inetStepPrepKernel) $ \cPr ->
+        withCString (emitCUDA inetRewriteKernel) $ \cRw ->
+            withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
+                withCString (emitCUDA inetCoopLoopKernel) $ \cLp ->
+                    c_cuda_run_inet pCtx cPr cRw cLk cLp maxCells bookEnd initCells maxPairs initActive maxAlloc maxSteps pTags pPorts pAct pFC pSt pIn pMs
 #endif
 
 compileINetRaw :: GpuCtx -> IO (INetProg, Double)
 #ifdef DEPENDENT_GPU_WGPU
 compileINetRaw (CtxWGSL pCtx) =
     alloca $ \pMs ->
-        withCString (emitWGSL inetRewriteKernel) $ \cRw ->
-            withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk -> do
-                p <- c_wgpu_inet_compile pCtx cRw cLk pMs
-                if p == nullPtr
-                    then error "wgpu_inet_compile failed"
-                    else do
-                        CDouble ms <- peek pMs
-                        pure (ProgWGSL p, ms)
+        withCString (emitWGSL inetStepPrepKernel) $ \cPr ->
+            withCString (emitWGSL inetRewriteKernel) $ \cRw ->
+                withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk ->
+                    withCString (emitWGSL inetSmallLoopKernel) $ \cLp ->
+                        withCString (emitWGSL inetGatherRootsKernel) $ \cGt -> do
+                            p <- c_wgpu_inet_compile pCtx cPr cRw cLk cLp cGt pMs
+                            if p == nullPtr
+                                then error "wgpu_inet_compile failed"
+                                else do
+                                    CDouble ms <- peek pMs
+                                    pure (ProgWGSL p, ms)
 #endif
 #ifdef DEPENDENT_GPU_CUDA
 compileINetRaw (CtxCUDA pCtx) =
     alloca $ \pMs ->
-        withCString (emitCUDA inetRewriteKernel) $ \cRw ->
-            withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
-                withCString (emitCUDA inetGatherRootsKernel) $ \cGt -> do
-                    p <- c_cuda_inet_compile pCtx cRw cLk cGt pMs
-                    if p == nullPtr
-                        then error "cuda_inet_compile failed"
-                        else do
-                            CDouble ms <- peek pMs
-                            pure (ProgCUDA p, ms)
+        withCString (emitCUDA inetStepPrepKernel) $ \cPr ->
+            withCString (emitCUDA inetRewriteKernel) $ \cRw ->
+                withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
+                    withCString (emitCUDA inetCoopLoopKernel) $ \cLp ->
+                        withCString (emitCUDA inetGatherRootsKernel) $ \cGt -> do
+                            p <- c_cuda_inet_compile pCtx cPr cRw cLk cLp cGt pMs
+                            if p == nullPtr
+                                then error "cuda_inet_compile failed"
+                                else do
+                                    CDouble ms <- peek pMs
+                                    pure (ProgCUDA p, ms)
 #endif
 
 destroyINetRaw :: INetProg -> IO ()

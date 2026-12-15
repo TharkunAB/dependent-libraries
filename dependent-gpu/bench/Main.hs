@@ -13,15 +13,18 @@ module Main (main) where
 
 import Data.Bits (shiftL, shiftR, xor, (.&.))
 import Data.GPU.INet.Bridge (FlatINet (..), tagNum)
+import Data.GPU.INet.CombLoader (combModuleToFProg, observeScottNat, parseCombV84)
 import Data.GPU.INet.Compile (
     CombExpr (..),
     CombOp (..),
     FExpr (..),
     FOp (..),
     FProg (..),
+    FVal (..),
     compileBatchPrograms,
     compileProgram,
     evalFOp,
+    evalFProg,
     lowerComb,
  )
 import Data.GPU.Runtime.Native (
@@ -40,6 +43,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc (getNumCapabilities, par, pseq)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (exitFailure)
+import System.IO.Error (tryIOError)
 import Text.Printf (printf)
 
 --------------------------------------------------------------------------------
@@ -532,6 +536,47 @@ runCpuSuite seedRef seed caps = do
         (ans, ms) <- benchPure 5 seedRef (\s -> sumRangePar chunks fibLane s 0 n)
         printf "  CPU(-N%d) fib-batch(N=%4d, n=11..14)  sum=%10u  median=%8.3f ms\n" caps n ans ms
 
+    -- 5. Real verified proof-carrying .ohs closures (VerifiedTreeVec.hs) via evalFProg
+    v4Prog <- loadVerifiedComb "verifiedDepth4.comb"
+    v6Prog <- loadVerifiedComb "verifiedTreeCount6.comb"
+    v8Prog <- loadVerifiedComb "verifiedTreeCount8.comb"
+    forM_
+        [ ("VerifiedTreeVec.depth4(1x)", 1 :: Int, v4Prog)
+        , ("VerifiedTreeVec.depth4(32x)", 32, v4Prog)
+        , ("VerifiedTreeVec.count6(1x)", 1, v6Prog)
+        , ("VerifiedTreeVec.count6(64x)", 64, v6Prog)
+        , ("VerifiedTreeVec.count8(1x)", 1, v8Prog)
+        , ("VerifiedTreeVec.count8(16x)", 16, v8Prog)
+        ]
+        $ \(lbl, n, prog) -> do
+            (ans, ms) <- benchPure 3 seedRef (\s -> sumRangePar chunks (evalVerifiedLane prog) s 0 n)
+            printf "  CPU(-N%d) %-28s sum=%10u  evalFProg=%7.3f ms\n" caps lbl ans ms
+
+{-# NOINLINE evalVerifiedLane #-}
+evalVerifiedLane :: FProg -> Word32 -> Word32
+evalVerifiedLane (FProg defs mainE) !s =
+    case evalFProg (FProg defs (FOp2 FAdd mainE (FOp2 FAnd (FNum s) (FNum 0)))) of
+        VNum v -> v
+        _ -> 0
+
+loadVerifiedComb :: String -> IO FProg
+loadVerifiedComb name = do
+    r1 <- tryIOError (readFile ("examples/" ++ name))
+    s <- case r1 of
+        Right content -> pure content
+        Left _ -> do
+            r2 <- tryIOError (readFile ("dependent-gpu/examples/" ++ name))
+            case r2 of
+                Right content -> pure content
+                Left err -> do
+                    putStrLn ("  FAIL: could not read " ++ name ++ ": " ++ show err)
+                    exitFailure
+    case parseCombV84 s of
+        Left err -> do
+            putStrLn ("  FAIL: parseCombV84 " ++ name ++ ": " ++ err)
+            exitFailure
+        Right m -> pure (observeScottNat (combModuleToFProg m))
+
 runGpuSuite :: Backend -> Word32 -> Bool -> IO ()
 runGpuSuite backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
     withINetProg ctx $ \prog compileMs -> do
@@ -646,6 +691,48 @@ runGpuSuite backend seed isSmallOnly = withGpuCtx backend $ \ctx adapterInfo ->
             printf
                 "  GPU fib-batch(N=%4d, n=11..14)    sum=%10u  steps=%3d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
                 n
+                gotSum
+                (irrSupersteps r)
+                (irrInteractions r)
+                (irrFinalCells r)
+                gpuMs
+                mips
+                e2eMs
+
+        -- 5. Real verified proof-carrying .ohs closures (VerifiedTreeVec.hs)
+        v4Prog <- loadVerifiedComb "verifiedDepth4.comb"
+        v6Prog <- loadVerifiedComb "verifiedTreeCount6.comb"
+        v8Prog <- loadVerifiedComb "verifiedTreeCount8.comb"
+        let ohsConfigs =
+                if isSmallOnly
+                    then
+                        [ ("VerifiedTreeVec.depth4(1x)", 1 :: Int, 4 :: Word32, v4Prog, 262144, 262144, 4096)
+                        , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                        , ("VerifiedTreeVec.count6(16x)", 16, 28, v6Prog, 3145728, 3145728, 2048)
+                        ]
+                    else
+                        [ ("VerifiedTreeVec.depth4(1x)", 1, 4, v4Prog, 262144, 262144, 4096)
+                        , ("VerifiedTreeVec.depth4(32x)", 32, 4, v4Prog, 6000000, 2000000, 4096)
+                        , ("VerifiedTreeVec.count6(1x)", 1, 28, v6Prog, 262144, 262144, 2048)
+                        , ("VerifiedTreeVec.count6(64x)", 64, 28, v6Prog, 12000000, 3000000, 2048)
+                        , ("VerifiedTreeVec.count8(1x)", 1, 84, v8Prog, 1048576, 1048576, 4096)
+                        , ("VerifiedTreeVec.count8(16x)", 16, 84, v8Prog, 14000000, 3000000, 4096)
+                        ]
+        forM_ ohsConfigs $ \(lbl, n, expEach, FProg defs mainE, maxC, maxP, maxSt) -> do
+            let net = compileBatchPrograms defs (replicate n mainE)
+                expSum = expEach * fromIntegral n
+            (r, gpuMs, e2eMs) <- runGpuBench prog net maxC maxP maxSt 3
+            let allNums = all (== tagNum) (irrRootTags r) && length (irrRootVals r) == n
+                gotSum = sum (irrRootVals r)
+            if not allNums
+                then do
+                    putStrLn ("  FAIL: " ++ lbl ++ " root did not reduce to NUM!")
+                    exitFailure
+                else verifyNum lbl gotSum expSum
+            let mips = (fromIntegral (irrInteractions r) / 1.0e6) / (gpuMs / 1000.0)
+            printf
+                "  GPU %-28s sum=%10u  steps=%4d inter=%8d cells=%8d  gpu=%7.3f ms (%6.1f M/s) e2e=%7.3f ms\n"
+                lbl
                 gotSum
                 (irrSupersteps r)
                 (irrInteractions r)
