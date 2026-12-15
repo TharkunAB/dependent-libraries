@@ -1,6 +1,6 @@
 # dependent-libraries
 
-This repository hosts the core standard library monorepo for Dependent Haskell, organized as eight top-level Cabal packages:
+This repository hosts the core standard library monorepo for Dependent Haskell, organized as nine top-level Cabal packages:
 
 - **`dependent-base`** (`dependent-base/`): core runtime datatypes, certified total operations, indexed vectors and lists, decision procedures, and proof combinators. Strictly `base`-only and buildable standalone.
 - **`dependent-math`** (`dependent-math/`): isomorphisms and equivalences, order and relation theory, well-founded induction (`Acc`, `wfNat`, `measureWf`), algebraic structures, semirings and dimension-indexed semiring matrices, combinatory algebras (SKI, Iota, substructural/exponential, Geometry of Interaction, Lafont interaction combinators), lambda/combinator calculi, Hilbert, Edinburgh LF, System T, and intuitionistic adjoint logic, lattices and fixed points, abstract rewriting systems, slice categories, triposes, realizability (assemblies, CwFs, realizability toposes), and setoid-enriched category theory.
@@ -10,6 +10,7 @@ This repository hosts the core standard library monorepo for Dependent Haskell, 
 - **`dependent-transformers`** (`dependent-transformers/`): composable verified monad transformers (`IdentityT`, `ReaderT`, `StateT`, `ExceptT`, accumulating `WriterT`) with FunExt-free setoid monad laws, Moggi/Liang-Hudak-Jones transformer lifting laws, and Reader/Put-Get State/Exception/Writer algebraic laws.
 - **`dependent-mtl`** (`dependent-mtl/`): lawful mtl-style capability classes (`LawfulMonadReader`, `LawfulMonadState`, `LawfulMonadError`, `LawfulMonadWriter`) with verified effect laws that lift automatically across arbitrary stacks of `IdentityT`, `ReaderT`, `StateT`, `ExceptT`, and `WriterT` without function extensionality.
 - **`dependent-stm`** (`dependent-stm/`): zero-extra-dependency Software Transactional Memory primitives built directly on `GHC.Conc.Sync` from `base`, providing invariant-carrying transactional variables (`InvTVar`), transactional synchronizing cells (`DTMVar`), and capacity-indexed bounded FIFO queues (`DTBQueue`) enforcing positive capacity and `0 <= size <= cap` statically inside every transaction.
+- **`dependent-gpu`** (`dependent-gpu/`): pure, total backend-neutral GPU kernel EDSL depending only on `base` and `dependent-base`, with dual Core WebGPU WGSL (`Data.GPU.Emit.WGSL`) and CUDA C (`Data.GPU.Emit.CUDA`) emitters, a total Lafont Interaction Combinator flat-SoA bridge and CPU reference reducer (`Data.GPU.INet.Bridge`), a browser WebGPU runner (`js/webgpu_shim.mjs`), and optional C shims (`-f+wgpu`, `-f+cuda`, both off by default) for native GPU execution.
 
 `dependent-base` follows the module organization of [`linear-base`](https://github.com/tweag/linear-base): modules re-export GHC `base` runtime datatypes directly (`Bool`, `Maybe`, `Either`, `(,)`, `[]`, `NonEmpty`, `Ordering`, `Void`, `(:~:)`, `(:~~:)`, `Sigma`, `Exists`) without wrapper types or data copying, and pair them with certified total operations and proof combinators.
 
@@ -183,6 +184,16 @@ plusZeroSucc = plusZero . Succ
 | `Control.Concurrent.STM.Dependent` | Umbrella re-exporting `STM`, `TVar`, `atomically`, `retry`, `orElse`, `InvTVar`, `DTMVar`, and `DTBQueue` |
 | `Control.Concurrent.STM.Invariant.Dependent` | `checkSTM`, invariant-carrying `InvTVar a p` (`newInvTVar`, `readInvTVar`, `writeInvTVar`, `modifyInvTVar`, `stateInvTVar`, `waitUntilInvTVar`, `waitUpdateInvTVar`), and synchronizing `DTMVar` |
 | `Control.Concurrent.STM.TBQueue.Dependent` | Capacity-indexed two-list FIFO `DTBQueue cap a` requiring `LTNat Zero cap` at creation and preserving `LE sz cap` inside every STM transaction (`writeDTBQueue`, `readDTBQueue`, `tryWriteDTBQueue`, `tryReadDTBQueue`, `peekDTBQueue`, `lengthDTBQueue`, `capacityDTBQueue`, `isEmptyDTBQueue`, `isFullDTBQueue`, `flushDTBQueue`) |
+
+### `dependent-gpu`
+
+| Module | Contents |
+| --- | --- |
+| `Data.GPU.Kernel.Dependent` | Pure, total backend-neutral GPU kernel AST (`KernelSpec`, `BufferCtx`, `Access`, `NonZero`, `AssocOp`), bounds-checked element/atomic/shared-memory operations, and built-in kernels (`vecAddKernel`, `saxpyKernel`, `reduceSumKernel`, `atomicCountKernel`, `inetRewriteKernel`, `inetLinkDiscoverKernel`) |
+| `Data.GPU.Emit.WGSL` | Pure, total Core WebGPU 1.0 WGSL code emitter (`emitWGSL`) |
+| `Data.GPU.Emit.CUDA` | Pure, total CUDA C (`__global__`) code emitter (`emitCUDA`) |
+| `Data.GPU.INet.Bridge` | Pure, total Lafont Interaction Combinator flat-SoA compiler (`BCITerm`, `compileBCIToFlat`, `netDupOfI`, `netEraOfBII`, `netDupOfChurch2`, `packBatchNets`), two-phase CPU reference reducer (`reduceINetCPU`), and normal-form tree readout (`readoutAtRoot`, `readoutAllRoots`) |
+| `Data.GPU.Runtime.Native` | Optional native GPU imperative shell (`withGpuCtx`, `runVecAdd`, `runSaxpy`, `runReduceSum`, `runAtomicCount`, `runINetMultiStep`) gated behind off-by-default `-f+wgpu` and `-f+cuda` Cabal flags |
 
 ## Building and testing
 

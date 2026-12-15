@@ -1,0 +1,94 @@
+cabal-version: 3.0
+name: dependent-gpu
+version: 0.1.0.0
+synopsis: Backend-neutral Dependent Haskell GPU kernel IR with WGSL and CUDA emitters
+description:
+  @dependent-gpu@ provides a pure, total @-XDependentTypes@ GPU compute kernel
+  IR ("Data.GPU.Kernel.Dependent") with zero FFI, C, or LLVM dependencies so it
+  compiles identically on native GHC and WebAssembly GHC. Separate pure total
+  emitters lower the exact same typed kernel AST to core WebGPU 1.0 WGSL
+  ("Data.GPU.Emit.WGSL") and CUDA C ("Data.GPU.Emit.CUDA"). Includes a total
+  flat-SoA Lafont Interaction Combinator bridge ("Data.GPU.INet.Bridge"),
+  optional minimal native shims behind @wgpu@ and @cuda@ flags
+  ("Data.GPU.Runtime.Native"), and a zero-dependency browser WebGPU runner
+  (@js/webgpu_shim.mjs@).
+
+homepage: https://github.com/TharkunAB/dependent-libraries
+bug-reports: https://github.com/TharkunAB/dependent-libraries/issues
+license: BSD-3-Clause
+license-file: LICENSE
+author: Matthias Pall Gissurarson
+maintainer: mpg@mpg.is
+copyright: 2026 Tharkun AB and Matthias Pall Gissurarson
+category: Data Structures, Dependent Types, GPU, Parallelism
+build-type: Simple
+extra-doc-files:
+  CHANGELOG.md
+  README.md
+
+extra-source-files:
+  cbits/cuda_shim.c
+  cbits/wgpu_shim.c
+  js/webgpu_shim.mjs
+
+data-files:
+  js/webgpu_shim.mjs
+
+source-repository head
+  type: git
+  location: https://github.com/TharkunAB/dependent-libraries.git
+  subdir: dependent-gpu
+
+flag wgpu
+  description: Enable the native WebGPU compute backend via libwgpu_native.
+  default: False
+  manual: True
+
+flag cuda
+  description: Enable the native NVIDIA CUDA backend via nvcc --ptx and dlopen(libcuda.so.1).
+  default: False
+  manual: True
+
+library
+  exposed-modules:
+    Data.GPU.Emit.CUDA
+    Data.GPU.Emit.WGSL
+    Data.GPU.INet.Bridge
+    Data.GPU.Kernel.Dependent
+    Data.GPU.Runtime.Native
+
+  hs-source-dirs: src
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -fwrite-totality
+
+  build-depends:
+    base >=4.23 && <5,
+    dependent-base >=0.1 && <0.2,
+
+  if flag(wgpu)
+    cpp-options: -DDEPENDENT_GPU_WGPU
+    c-sources: cbits/wgpu_shim.c
+    cc-options: -O2
+    extra-libraries: wgpu_native
+
+  if flag(cuda)
+    cpp-options: -DDEPENDENT_GPU_CUDA
+    c-sources: cbits/cuda_shim.c
+    cc-options: -O2
+    extra-libraries: dl
+
+test-suite dependent-gpu-laws
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  hs-source-dirs: test
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -rtsopts
+
+  build-depends:
+    base >=4.23 && <5,
+    dependent-base >=0.1 && <0.2,
+    dependent-gpu,

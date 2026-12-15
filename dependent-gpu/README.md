@@ -1,0 +1,32 @@
+# dependent-gpu
+
+Backend-neutral Dependent Haskell GPU compute kernel IR with total WebGPU WGSL and CUDA C emitters.
+
+## Design
+
+`dependent-gpu` follows a functional core, imperative shell design:
+
+- **Pure functional core (`base` + `dependent-base` only):**
+  - `Data.GPU.Kernel.Dependent`: typed compute kernel AST (`KernelSpec`) with static buffer context proofs (`HasBinding`), access permissions (`CanRead`, `CanWrite`, `CanAtomic`), non-zero workgroup/denominator proofs (`NonZero`), and compile-time associativity witnesses (`AssocOp`, taking `plusAssoc`).
+  - `Data.GPU.Emit.WGSL`: pure total emitter to core WebGPU 1.0 WGSL.
+  - `Data.GPU.Emit.CUDA`: pure total emitter to CUDA C (`extern "C" __global__`).
+  - `Data.GPU.INet.Bridge`: pure total Lafont Interaction Combinator flat-SoA compiler, CPU reference reducer, and normal-form tree readout.
+- **Optional imperative shells (disabled by default):**
+  - `-f+wgpu`: builds `cbits/wgpu_shim.c` against `libwgpu_native` (runs on hardware Vulkan/Metal/D3D12 GPUs and headless CI Lavapipe CPU Vulkan).
+  - `-f+cuda`: builds `cbits/cuda_shim.c` (`nvcc --ptx` + `dlopen("libcuda.so.1")`, no `-lcuda` link-time dependency).
+  - `js/webgpu_shim.mjs`: zero-dependency browser `navigator.gpu` runner consuming the exact same `emitWGSL` output.
+
+Because both native flags default to `False`, plain `cabal build` and `cabal haddock` require no C headers, Vulkan libraries, or CUDA toolkit, and compile identically on native GHC and WebAssembly GHC.
+
+## Build and Test
+
+```bash
+# Pure core build, totality check, and CPU law suite (works everywhere, zero system GPU deps)
+cabal build dependent-gpu
+cabal test dependent-gpu
+
+# Enable native WebGPU (wgpu-native) and/or CUDA backends
+cabal test dependent-gpu -f+wgpu
+cabal test dependent-gpu -f+cuda
+cabal test dependent-gpu -f+wgpu -f+cuda
+```

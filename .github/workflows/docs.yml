@@ -79,7 +79,7 @@ jobs:
       - name: Update Cabal repositories
         run: cabal update
 
-      - name: Build Haddock documentation for all 8 packages
+      - name: Build Haddock documentation for all 9 packages
         run: |
           set -euo pipefail
           cabal haddock all \
@@ -121,7 +121,7 @@ jobs:
             cp -R "$doc_src" "_docs_stage/${pkg_id}"
             echo "Staged ${pkg_id} ($(find "_docs_stage/${pkg_id}" -type f | wc -l) files)"
           }
-          for pkg_dir in dependent-base dependent-math dependent-containers dependent-linear dependent-array dependent-transformers dependent-mtl dependent-stm; do
+          for pkg_dir in dependent-base dependent-math dependent-containers dependent-linear dependent-array dependent-transformers dependent-mtl dependent-stm dependent-gpu; do
             stage_pkg "$pkg_dir" dist-newstyle
           done
           stage_pkg dependent-accelerate dist-newstyle-accelerate

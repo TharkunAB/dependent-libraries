@@ -1,0 +1,525 @@
+{-# LANGUAGE CPP #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE ForeignFunctionInterface #-}
+{-# LANGUAGE GADTs #-}
+
+{- | Optional native GPU imperative shell over @wgpu-native@ and CUDA.
+
+Enable native backends via Cabal flags @-f+wgpu@ and/or @-f+cuda@. When both
+flags are disabled (the default), this module still compiles with zero C,
+Vulkan, or CUDA dependencies so Haddock and WebAssembly builds work cleanly.
+-}
+module Data.GPU.Runtime.Native (
+    Backend (..),
+    supportedBackends,
+    GpuCtx,
+    DVec (..),
+    dVecLength,
+    dVecFromList,
+    dVecToList,
+    withGpuCtx,
+    runVecAdd,
+    runSaxpy,
+    runReduceSum,
+    runAtomicCount,
+    INetRunResult (..),
+    runINetGPU,
+) where
+
+import Data.GPU.INet.Bridge (FlatINet (..))
+import Data.Nat.Dependent (Nat (..))
+import Data.Word (Word32)
+import GHC.List (List)
+
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+import Control.Exception (bracket)
+import Data.GPU.INet.Bridge (epNone, tagFree)
+import Data.GPU.Kernel.Dependent (
+    BufferCtx,
+    KernelSpec (..),
+    atomicCountKernel,
+    inetLinkDiscoverKernel,
+    inetRewriteKernel,
+    reduceSumKernel,
+    saxpyKernel,
+    vecAddKernel,
+ )
+import Data.Word (Word64)
+import Foreign.C.String (CString, peekCString, withCString)
+import Foreign.C.Types (CDouble (..), CInt (..), CSize (..))
+import Foreign.Marshal.Alloc (alloca, allocaBytes)
+import Foreign.Marshal.Array (peekArray, pokeArray, withArray)
+import Foreign.Ptr (Ptr, castPtr, nullPtr)
+import Foreign.Storable (Storable, peek, sizeOf)
+#endif
+
+#ifdef DEPENDENT_GPU_WGPU
+import Data.GPU.Emit.WGSL (emitWGSL)
+#endif
+
+#ifdef DEPENDENT_GPU_CUDA
+import Data.GPU.Emit.CUDA (emitCUDA)
+#endif
+
+-- | Native compute backend selected at runtime for the same pure @KernelSpec@.
+data Backend = BackendWGSL | BackendCUDA
+    deriving (Eq, Show)
+
+-- | Backends compiled into this build via Cabal flags @wgpu@ and @cuda@.
+supportedBackends :: List Backend
+supportedBackends = wgpuBackendList ++ cudaBackendList
+
+wgpuBackendList :: List Backend
+#ifdef DEPENDENT_GPU_WGPU
+wgpuBackendList = [BackendWGSL]
+#else
+wgpuBackendList = []
+#endif
+
+cudaBackendList :: List Backend
+#ifdef DEPENDENT_GPU_CUDA
+cudaBackendList = [BackendCUDA]
+#else
+cudaBackendList = []
+#endif
+
+#ifdef DEPENDENT_GPU_WGPU
+data WgpuCtx
+#endif
+
+#ifdef DEPENDENT_GPU_CUDA
+data CudaCtx
+#endif
+
+-- | Active native GPU handle tagged with its execution backend.
+#if defined(DEPENDENT_GPU_WGPU) && defined(DEPENDENT_GPU_CUDA)
+data GpuCtx = CtxWGSL (Ptr WgpuCtx) | CtxCUDA (Ptr CudaCtx)
+#elif defined(DEPENDENT_GPU_WGPU)
+data GpuCtx = CtxWGSL (Ptr WgpuCtx)
+#elif defined(DEPENDENT_GPU_CUDA)
+data GpuCtx = CtxCUDA (Ptr CudaCtx)
+#else
+data GpuCtx
+#endif
+
+-- | Length-indexed host buffer handle enforcing static shape agreement.
+newtype DVec (n :: Nat) a = UnsafeDVec {unDVec :: List a}
+
+-- | Runtime element count of a @DVec@.
+dVecLength :: forall {n :: Nat} a. DVec n a -> Int
+dVecLength (UnsafeDVec xs) = length xs
+
+-- | Construct a length-indexed buffer from a host list.
+dVecFromList :: forall {n :: Nat} a. List a -> DVec n a
+dVecFromList = UnsafeDVec
+
+-- | Extract the host list from a length-indexed buffer.
+dVecToList :: forall {n :: Nat} a. DVec n a -> List a
+dVecToList = unDVec
+
+-- | Result of multi-superstep GPU Lafont Interaction Combinator reduction.
+data INetRunResult = INetRunResult
+    { irTags :: List Word32
+    , irPorts :: List Word32
+    , irFinalCells :: Int
+    , irSupersteps :: Int
+    , irInteractions :: Int
+    , irReduceMs :: Double
+    }
+    deriving (Eq, Show)
+
+#ifdef DEPENDENT_GPU_WGPU
+foreign import ccall safe "wgpu_ctx_create"
+    c_wgpu_ctx_create :: CString -> CSize -> IO (Ptr WgpuCtx)
+
+foreign import ccall safe "wgpu_ctx_destroy"
+    c_wgpu_ctx_destroy :: Ptr WgpuCtx -> IO ()
+
+foreign import ccall safe "wgpu_run_compute"
+    c_wgpu_run_compute ::
+        Ptr WgpuCtx ->
+        CString ->
+        CString ->
+        Word32 ->
+        Word32 ->
+        Ptr (Ptr ()) ->
+        Ptr Word64 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr () ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "wgpu_run_inet"
+    c_wgpu_run_inet ::
+        Ptr WgpuCtx ->
+        CString ->
+        CString ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr CDouble ->
+        IO CInt
+#endif
+
+#ifdef DEPENDENT_GPU_CUDA
+foreign import ccall safe "cuda_ctx_create"
+    c_cuda_ctx_create :: CString -> CSize -> IO (Ptr CudaCtx)
+
+foreign import ccall safe "cuda_ctx_destroy"
+    c_cuda_ctx_destroy :: Ptr CudaCtx -> IO ()
+
+foreign import ccall safe "cuda_run_compute"
+    c_cuda_run_compute ::
+        Ptr CudaCtx ->
+        CString ->
+        CString ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr (Ptr ()) ->
+        Ptr Word64 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Word32 ->
+        Ptr () ->
+        Ptr CDouble ->
+        IO CInt
+
+foreign import ccall safe "cuda_run_inet"
+    c_cuda_run_inet ::
+        Ptr CudaCtx ->
+        CString ->
+        CString ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr Word32 ->
+        Ptr CDouble ->
+        IO CInt
+#endif
+
+withWgpuCtx :: (GpuCtx -> String -> IO a) -> IO a
+#ifdef DEPENDENT_GPU_WGPU
+withWgpuCtx action =
+    allocaBytes 512 $ \infoBuf ->
+        bracket
+            ( do
+                p <- c_wgpu_ctx_create infoBuf 512
+                if p == nullPtr
+                    then error "wgpu_ctx_create failed: no Vulkan/WebGPU adapter available"
+                    else do
+                        info <- peekCString infoBuf
+                        pure (p, info)
+            )
+            (\(p, _) -> c_wgpu_ctx_destroy p)
+            (\(p, info) -> action (CtxWGSL p) info)
+#else
+withWgpuCtx _ = error "dependent-gpu was built without -f+wgpu (BackendWGSL disabled)"
+#endif
+
+withCudaCtx :: (GpuCtx -> String -> IO a) -> IO a
+#ifdef DEPENDENT_GPU_CUDA
+withCudaCtx action =
+    allocaBytes 512 $ \infoBuf ->
+        bracket
+            ( do
+                p <- c_cuda_ctx_create infoBuf 512
+                if p == nullPtr
+                    then error "cuda_ctx_create failed: libcuda.so.1 unavailable"
+                    else do
+                        info <- peekCString infoBuf
+                        pure (p, info)
+            )
+            (\(p, _) -> c_cuda_ctx_destroy p)
+            (\(p, info) -> action (CtxCUDA p) info)
+#else
+withCudaCtx _ = error "dependent-gpu was built without -f+cuda (BackendCUDA disabled)"
+#endif
+
+-- | Acquire a native GPU context for the chosen backend and report adapter info.
+withGpuCtx :: Backend -> (GpuCtx -> String -> IO a) -> IO a
+withGpuCtx BackendWGSL = withWgpuCtx
+withGpuCtx BackendCUDA = withCudaCtx
+
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+natToInt :: Nat -> Int
+natToInt Zero = 0
+natToInt (Succ n) = 1 + natToInt n
+
+runComputeRaw ::
+    forall {wg :: Nat} {k :: Nat} {ctx :: BufferCtx k}.
+    GpuCtx ->
+    KernelSpec wg k ctx ->
+    CString ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Ptr (Ptr ()) ->
+    Ptr Word64 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Word32 ->
+    Ptr () ->
+    Ptr CDouble ->
+    IO CInt
+#ifdef DEPENDENT_GPU_WGPU
+runComputeRaw (CtxWGSL pCtx) spec cEntry workgroups _wgSize numBufs pInPtrs pSizes _pElems pRw outIdx pOut pMs =
+    withCString (emitWGSL spec) $ \cWgsl ->
+        c_wgpu_run_compute pCtx cWgsl cEntry workgroups numBufs pInPtrs pSizes pRw outIdx pOut pMs
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+runComputeRaw (CtxCUDA pCtx) spec cEntry workgroups wgSize numBufs pInPtrs pSizes pElems pRw outIdx pOut pMs =
+    withCString (emitCUDA spec) $ \cCuda ->
+        c_cuda_run_compute pCtx cCuda cEntry workgroups wgSize numBufs pInPtrs pSizes pElems pRw outIdx pOut pMs
+#endif
+
+dispatchKernel ::
+    forall {wg :: Nat} {k :: Nat} {ctx :: BufferCtx k} a.
+    Storable a =>
+    GpuCtx ->
+    KernelSpec wg k ctx ->
+    Int ->
+    Int ->
+    List (Ptr ()) ->
+    List Word64 ->
+    List Word32 ->
+    List Word32 ->
+    Int ->
+    Int ->
+    IO (List a, Double)
+dispatchKernel ctx spec wgSize workgroups inPtrs byteSizes elemCounts rwFlags outIdx outElems = do
+    let entry = kernelEntry spec
+        numBufs = fromIntegral (length inPtrs) :: Word32
+        outElemBytes = sizeOf (error "proxy" :: a)
+    withCString entry $ \cEntry ->
+        allocaBytes (outElems * outElemBytes) $ \pOut ->
+            withArray inPtrs $ \pInPtrs ->
+                withArray byteSizes $ \pSizes ->
+                    withArray elemCounts $ \pElems ->
+                        withArray rwFlags $ \pRw ->
+                            alloca $ \pMs -> do
+                                rc <-
+                                    runComputeRaw
+                                        ctx
+                                        spec
+                                        cEntry
+                                        (fromIntegral workgroups)
+                                        (fromIntegral wgSize)
+                                        numBufs
+                                        pInPtrs
+                                        pSizes
+                                        pElems
+                                        pRw
+                                        (fromIntegral outIdx)
+                                        (castPtr pOut)
+                                        pMs
+                                if rc /= 0
+                                    then error ("GPU dispatch failed with code " ++ show rc)
+                                    else do
+                                        out <- peekArray outElems pOut
+                                        CDouble ms <- peek pMs
+                                        pure (out, ms)
+
+runBinaryKernel ::
+    forall {wg :: Nat} {k :: Nat} {ctx :: BufferCtx k} a.
+    Storable a =>
+    GpuCtx ->
+    KernelSpec wg k ctx ->
+    Int ->
+    Int ->
+    List a ->
+    List a ->
+    IO (List a, Double)
+runBinaryKernel ctx spec wgSize workgroups xs ys = do
+    let n = length xs
+        elemBytes = sizeOf (error "proxy" :: a)
+        byteLen = fromIntegral (n * elemBytes) :: Word64
+        nU32 = fromIntegral n :: Word32
+    withArray xs $ \pX ->
+        withArray ys $ \pY ->
+            dispatchKernel
+                ctx
+                spec
+                wgSize
+                workgroups
+                [castPtr pX, castPtr pY, nullPtr]
+                [byteLen, byteLen, byteLen]
+                [nU32, nU32, nU32]
+                [0, 0, 1]
+                2
+                n
+
+runINetRaw ::
+    GpuCtx ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr Word32 ->
+    Ptr CDouble ->
+    IO CInt
+#ifdef DEPENDENT_GPU_WGPU
+runINetRaw (CtxWGSL pCtx) maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs =
+    withCString (emitWGSL inetRewriteKernel) $ \cRw ->
+        withCString (emitWGSL inetLinkDiscoverKernel) $ \cLk ->
+            c_wgpu_run_inet pCtx cRw cLk maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs
+#endif
+#ifdef DEPENDENT_GPU_CUDA
+runINetRaw (CtxCUDA pCtx) maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs =
+    withCString (emitCUDA inetRewriteKernel) $ \cRw ->
+        withCString (emitCUDA inetLinkDiscoverKernel) $ \cLk ->
+            c_cuda_run_inet pCtx cRw cLk maxCells initCells maxPairs initActive maxSteps pTags pPorts pAct pFC pSt pIn pMs
+#endif
+#endif
+
+-- | Execute @vecAddKernel@ on two length-matched @DVec n Float@ buffers.
+runVecAdd :: forall {n :: Nat}. GpuCtx -> DVec n Float -> DVec n Float -> IO (DVec n Float, Double)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+runVecAdd ctx (UnsafeDVec xs) (UnsafeDVec ys) = do
+    let wg = (length xs + 63) `div` 64
+    (out, ms) <- runBinaryKernel ctx vecAddKernel 64 wg xs ys
+    pure (UnsafeDVec out, ms)
+#else
+runVecAdd _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+-- | Execute @saxpyKernel@ (@2.5 * x + y@) on two length-matched @DVec n Float@ buffers.
+runSaxpy :: forall {n :: Nat}. GpuCtx -> DVec n Float -> DVec n Float -> IO (DVec n Float, Double)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+runSaxpy ctx (UnsafeDVec xs) (UnsafeDVec ys) = do
+    let wg = (length xs + 63) `div` 64
+    (out, ms) <- runBinaryKernel ctx saxpyKernel 64 wg xs ys
+    pure (UnsafeDVec out, ms)
+#else
+runSaxpy _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+-- | Execute proof-checked @reduceSumKernel@ (64-element workgroup/block tree reduction).
+runReduceSum :: forall {n :: Nat}. GpuCtx -> DVec n Float -> IO (List Float, Double)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+runReduceSum ctx (UnsafeDVec xs) = do
+    let n = length xs
+        numGroups = (n + 63) `div` 64
+        elemBytes = sizeOf (0.0 :: Float)
+        inBytes = fromIntegral (n * elemBytes) :: Word64
+        outBytes = fromIntegral (numGroups * elemBytes) :: Word64
+    withArray xs $ \pIn ->
+        dispatchKernel
+            ctx
+            reduceSumKernel
+            64
+            numGroups
+            [castPtr pIn, nullPtr]
+            [inBytes, outBytes]
+            [fromIntegral n, fromIntegral numGroups]
+            [0, 1]
+            1
+            numGroups
+#else
+runReduceSum _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+-- | Execute @atomicCountKernel@ (32-bit unsigned atomicAdd into 8 histogram bins).
+runAtomicCount :: forall {n :: Nat}. GpuCtx -> DVec n Word32 -> IO (List Word32, Double)
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+runAtomicCount ctx (UnsafeDVec xs) = do
+    let n = length xs
+        bins = 8 :: Int
+        wg = (n + 63) `div` 64
+        elemBytes = sizeOf (0 :: Word32)
+        inBytes = fromIntegral (n * elemBytes) :: Word64
+        outBytes = fromIntegral (bins * elemBytes) :: Word64
+        zeros = replicate bins (0 :: Word32)
+    withArray xs $ \pIn ->
+        withArray zeros $ \pZero ->
+            dispatchKernel
+                ctx
+                atomicCountKernel
+                64
+                wg
+                [castPtr pIn, castPtr pZero]
+                [inBytes, outBytes]
+                [fromIntegral n, fromIntegral bins]
+                [0, 1]
+                1
+                bins
+#else
+runAtomicCount _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
+
+{- | Run multi-superstep GPU Lafont reduction on a flat SoA net using
+@inetRewriteKernel@ and @inetLinkDiscoverKernel@.
+-}
+runINetGPU :: GpuCtx -> FlatINet -> Int -> Int -> IO INetRunResult
+#if defined(DEPENDENT_GPU_WGPU) || defined(DEPENDENT_GPU_CUDA)
+runINetGPU ctx net maxCells maxSupersteps = do
+    let initCells = natToInt (fiNumCells net)
+        initActive = length (fiActive net) `div` 2
+        maxPairs = maxCells
+    allocaBytes (maxCells * 4) $ \pTags ->
+        allocaBytes (maxCells * 16) $ \pPorts -> do
+            pokeArray pTags (fiTags net ++ replicate (maxCells - initCells) tagFree)
+            pokeArray pPorts (fiPorts net ++ replicate ((maxCells - initCells) * 4) epNone)
+            withArray (if null (fiActive net) then [0, 0] else fiActive net) $ \pAct ->
+                alloca $ \pFinalCells ->
+                    alloca $ \pSteps ->
+                        alloca $ \pInters ->
+                            alloca $ \pMs -> do
+                                rc <-
+                                    runINetRaw
+                                        ctx
+                                        (fromIntegral maxCells)
+                                        (fromIntegral initCells)
+                                        (fromIntegral maxPairs)
+                                        (fromIntegral initActive)
+                                        (fromIntegral maxSupersteps)
+                                        pTags
+                                        pPorts
+                                        pAct
+                                        pFinalCells
+                                        pSteps
+                                        pInters
+                                        pMs
+                                if rc /= 0
+                                    then error ("GPU INet reduction failed with code " ++ show rc)
+                                    else do
+                                        fc <- fromIntegral <$> peek pFinalCells
+                                        st <- fromIntegral <$> peek pSteps
+                                        ni <- fromIntegral <$> peek pInters
+                                        CDouble ms <- peek pMs
+                                        outTags <- peekArray fc pTags
+                                        outPorts <- peekArray (fc * 4) pPorts
+                                        pure
+                                            INetRunResult
+                                                { irTags = outTags
+                                                , irPorts = outPorts
+                                                , irFinalCells = fc
+                                                , irSupersteps = st
+                                                , irInteractions = ni
+                                                , irReduceMs = ms
+                                                }
+#else
+runINetGPU _ _ _ _ = error "dependent-gpu was built without native backends (-f+wgpu / -f+cuda)"
+#endif
