@@ -43,6 +43,7 @@ import Data.GPU.DeltaVM.Comb (
     combModuleToUnreducedFlatINet,
     decodeGoIScottBool,
     decodeGoIScottNatAt,
+    fexprToUnreducedFlatINet,
     goiProbeIdentityL,
     goiProbeIdentityR,
     goiProbeScottBool,
@@ -104,6 +105,15 @@ import Data.GPU.GoI.Typecheck (
     mkTamperedExpConvQuery,
     obligationToGoI,
     pureVecConvToGoI,
+ )
+import Data.GPU.Hybrid (
+    Circuit (..),
+    GateOp (..),
+    circuitToDeltaVMState,
+    circuitToFExpr,
+    decodeHybridDeltaVM,
+    evalCircuitHs,
+    evalHybridDeltaVMRef,
  )
 import Data.GPU.INet.Bridge (
     BCITerm (..),
@@ -1279,6 +1289,25 @@ testNativeBackend backend = withGpuCtx backend $ \ctx adapterInfo -> do
         checkGpuOhsBool "DepLinkTop.topAppendHead" (parseCombJson sampleTopAppendHeadJson) 2 24 333 True
         checkGpuOhsBool "DepLinkTop.topEval" (parseCombV84 sampleTopEvalComb) 3 48 4200 False
 
+        -- Live GPU Hybrid neural-symbolic heterogeneous padded DeltaLoopedTP batch parity
+        let hybCircsG =
+                [ MkCircuit False [GateNot, GateXor True, GateOr False, GateAnd True, GateXor False]
+                , MkCircuit True [GateXor True, GateNot, GateAnd True, GateId, GateXor True]
+                , MkCircuit True [GateAnd False, GateOr True, GateXor True, GateNot]
+                , MkCircuit False [GateId, GateOr False, GateXor True, GateXor True, GateNot]
+                ]
+            hybGG = 180 :: Word32
+            hybCapG = 24 :: Word32
+            hybDkG = minDeltaAlphabet hybGG hybCapG
+            hybWG = compileDeltaVMWeights hybGG hybCapG hybDkG
+            hybStatesG = map (\c -> case circuitToDeltaVMState (natFromInt (fromIntegral hybGG)) hybDkG c of Right s -> s; Left e -> error e) hybCircsG
+        rHybGpu <- execDeltaVMBatch dvmProg hybWG 360 hybStatesG
+        let hybDecGpu = map (decodeHybridDeltaVM hybGG) (dvrStates rHybGpu)
+            hybExpGpu = map (Just . evalCircuitHs) hybCircsG
+        assertTrue
+            (printf "GPU DeltaLoopedTP Hybrid 4-circuit heterogeneous padded batch (g=%u, dk=%u, gpu=%.3f ms)" hybGG hybDkG (dvrGpuMs rHybGpu))
+            (hybDecGpu == hybExpGpu)
+
     -- Live HOAS Data.GPU.GoI parity across INet (Primops & Pure) + DeltaVM on this backend:
     let goiB = case backend of
             BackendCUDA -> CUDA
@@ -1391,6 +1420,33 @@ testGoIHOAS label bk = do
     let cfgDvmTc = cfgDvm{goiDeltaCap = 40, goiDeltaTicks = 1024}
     tcDvm <- runViaGoIProgramsWith cfgDvmTc [pureVecConvToGoI (natFromInt 1) (natFromInt 2) (natFromInt 3), pureVecConvToGoI (natFromInt 1) (natFromInt 2) (natFromInt 2)]
     assertTrue (label ++ " GoI Typecheck DeltaVM 0-ALU Vec (1+2) == [True, False]") (tcDvm == [True, False])
+    -- Hybrid neural-symbolic circuit bridge: direct total lowering matches FExpr lowering and reference semantics
+    let hybCircs =
+            [ MkCircuit False [GateNot, GateXor True, GateOr False, GateAnd True]
+            , MkCircuit True [GateXor True, GateNot, GateAnd True, GateId, GateXor False]
+            , MkCircuit True [GateAnd False, GateOr True, GateXor True]
+            , MkCircuit False [GateId, GateOr False, GateXor True, GateXor True]
+            ]
+        hybG = 160 :: Word32
+        hybCap = 24 :: Word32
+        hybDk = minDeltaAlphabet hybG hybCap
+        hybW = compileDeltaVMWeights hybG hybCap hybDk
+        hybCw = prepareDeltaVMWeights hybW
+        hybDirectRes = map (evalHybridDeltaVMRef (natFromInt (fromIntegral hybG)) (natFromInt 320) hybCw hybDk) hybCircs
+        hybExpRes = map (Right . evalCircuitHs) hybCircs
+        hybFExprCheck c = do
+            netF <- fexprToUnreducedFlatINet (circuitToFExpr c)
+            gF <- flatINetToGoIGraph netF
+            let gSz = goiGraphSize gF
+                dkF = minDeltaAlphabet gSz hybCap
+                wF = prepareDeltaVMWeights (compileDeltaVMWeights gSz hybCap dkF)
+                stF = loadDeltaVMState dkF gF (MkGoIVMStateFlat VMRun (ggEntryPort gF) goiProbeScottBool)
+                endF = evalDeltaLoopedTPCompiled (natFromInt 320) wF stF
+            case decodeHybridDeltaVM gSz endF of
+                Just b -> Right b
+                Nothing -> Left "FExpr DeltaVM decode failed"
+        hybFExprRes = map hybFExprCheck hybCircs
+    assertTrue (label ++ " Hybrid DeltaLoopedTP direct total circuits match evalCircuitHs & FExpr bridge") (hybDirectRes == hybExpRes && hybFExprRes == hybExpRes)
 
     -- 4. Compact FProg serialization roundtrip (plugin bridge)
     let fpOrig = reifyGoIFun polyFn
