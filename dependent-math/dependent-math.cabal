@@ -46,7 +46,29 @@ library
     Data.Category.Limits.Dependent
     Data.Category.Monad.Dependent
     Data.Category.Sheaf.Dependent
+    Data.Category.Slice.Rel.Adjunction.Dependent
+    Data.Category.Slice.Rel.Bare.Dependent
+    Data.Category.Slice.Rel.Composite.Dependent
+    Data.Category.Slice.Rel.Dependent
+    Data.Category.Slice.Rel.Functor.Dependent
+    Data.Category.Slice.Rel.Identity.Dependent
+    Data.Category.Slice.Rel.Laws.Dependent
+    Data.Category.Slice.Rel.LCCC.Dependent
+    Data.Category.Slice.Rel.Nat.Adjunction.Dependent
+    Data.Category.Slice.Rel.Nat.BaseChange.Dependent
+    Data.Category.Slice.Rel.Nat.Composite.Dependent
+    Data.Category.Slice.Rel.Nat.Dependent
+    Data.Category.Slice.Rel.Nat.Example.Dependent
+    Data.Category.Slice.Rel.Nat.Graph.Dependent
+    Data.Category.Slice.Rel.Nat.LCCC.Dependent
+    Data.Category.Slice.Rel.Nat.Pi.Dependent
+    Data.Category.Slice.Rel.Nat.Pullback.Dependent
     Data.Category.Topos.Dependent
+    Data.Category.Tripos.Dependent
+    Data.Category.Tripos.FromLCCC.Dependent
+    Data.Category.Tripos.LCCC.Dependent
+    Data.Category.Tripos.Topos.Dependent
+    Data.Category.Tripos.Topos.Limits.Dependent
     Data.Category.Yoneda.Dependent
     Data.Codec.PrefixBit.Dependent
     Data.Combinator.Bracket.Dependent
