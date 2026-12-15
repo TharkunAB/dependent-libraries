@@ -696,20 +696,25 @@ runGoISessionPrograms sess progs = do
     let cfg = gsConfig sess
         mode = goiMode cfg
         reified = map (prepareFProg cfg . reifyGoIExpr) progs
-        (allDefs, obsExprs) = foldl step ([], []) (zip [(0 :: Int) ..] reified)
-        step (accDefs, accEs) (idx, FProg ds e) =
-            let pfx = "$p" ++ show idx ++ "_"
-                rnMap = [(nm, pfx ++ nm) | (nm, _) <- ds]
-                ds' = [(pfx ++ nm, renameRefs rnMap rhs) | (nm, rhs) <- ds]
+        (sharedDefsRev, localDefsRev, obsExprs) = foldl step ([], [], []) (zip [(0 :: Int) ..] reified)
+        step (accShared, accLocal, accEs) (idx, FProg ds e) =
+            let isShared (nm, _) = case nm of
+                    ('$' : _) -> True
+                    _ -> False
+                sharedDs = filter isShared ds
+                localDs = filter (not . isShared) ds
+                pfx = "$p" ++ show idx ++ "_"
+                rnMap = [(nm, pfx ++ nm) | (nm, _) <- localDs]
+                localDs' = [(pfx ++ nm, renameRefs rnMap rhs) | (nm, rhs) <- localDs]
                 e' = renameRefs rnMap e
-                (defs1, oe) = observeResultExpr (Proxy :: Proxy b) mode (accDefs ++ ds', e')
-             in (dedupDefsP defs1, oe : accEs)
-        dedupDefsP = go []
-          where
-            go _ [] = []
-            go seen ((k, v) : rest)
-                | k `elem` seen = go seen rest
-                | otherwise = (k, v) : go (k : seen) rest
+                accShared1 = foldl addShared accShared sharedDs
+                (obsShared, oe) = observeResultExpr (Proxy :: Proxy b) mode ([], e')
+                accShared2 = foldl addShared accShared1 obsShared
+             in (accShared2, reverse localDs' ++ accLocal, oe : accEs)
+        addShared seen kv@(k, _)
+            | any ((== k) . fst) seen = seen
+            | otherwise = kv : seen
+        allDefs = reverse sharedDefsRev ++ reverse localDefsRev
         renameRefs [] expr = expr
         renameRefs mp expr = goR expr
           where
@@ -744,10 +749,10 @@ runGoISessionPrograms sess progs = do
                         nItems = length finalExprs
                         initCells = length (fiTags net)
                         isWgsl = gsBackend sess == Just BackendWGSL
-                        capCells = if isWgsl then 7500000 else 32000000
-                        capPairs = if isWgsl then 3500000 else 12000000
-                        maxCells = max 65536 (min capCells (initCells * 8 + nItems * 64))
-                        maxPairs = max 32768 (min capPairs (initCells * 4 + nItems * 32))
+                        capCells = if isWgsl then 7500000 else 48000000
+                        capPairs = if isWgsl then 3500000 else 16000000
+                        maxCells = max 65536 (min capCells (initCells * 12 + nItems * 256))
+                        maxPairs = max 32768 (min capPairs (initCells * 6 + nItems * 128))
                         maxSteps = max 64 (goiMaxSupersteps cfg)
                     case gsBackend sess of
                         Nothing -> do

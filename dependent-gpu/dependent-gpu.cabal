@@ -75,6 +75,7 @@ library
     Data.GPU.Emit.WGSL
     Data.GPU.GoI
     Data.GPU.GoI.Core
+    Data.GPU.GoI.Typecheck
     Data.GPU.INet.Bridge
     Data.GPU.INet.CombLoader
     Data.GPU.INet.Compile
@@ -141,6 +142,21 @@ benchmark dependent-gpu-bench
 benchmark dependent-gpu-synth
   type: exitcode-stdio-1.0
   main-is: SynthDemo.hs
+  hs-source-dirs: examples
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -threaded
+    -rtsopts
+
+  build-depends:
+    base >=4.23 && <5,
+    dependent-base >=0.1 && <0.2,
+    dependent-gpu,
+
+benchmark dependent-gpu-typecheck
+  type: exitcode-stdio-1.0
+  main-is: TypecheckDemo.hs
   hs-source-dirs: examples
   default-language: GHC2024
   ghc-options:

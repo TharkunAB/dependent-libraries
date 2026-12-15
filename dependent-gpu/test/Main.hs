@@ -96,6 +96,15 @@ import Data.GPU.GoI (
     serializeFProg,
     withGoISession,
  )
+import Data.GPU.GoI.Typecheck (
+    checkObligationHs,
+    convQueryToGoI,
+    generateObligations,
+    mkExpConvQuery,
+    mkTamperedExpConvQuery,
+    obligationToGoI,
+    pureVecConvToGoI,
+ )
 import Data.GPU.INet.Bridge (
     BCITerm (..),
     CPUResult (..),
@@ -1352,6 +1361,17 @@ testGoIHOAS label bk = do
             (nPrim == [natFromInt 3, natFromInt 5, natFromInt 7])
         hetS <- runGoISessionPrograms sess [gAdd (gWord32 10) (gWord32 5), fibGoI (gWord32 6)]
         assertTrue (label ++ " GoI HOAS runGoISessionPrograms == [15, 8]") (hetS == [15, 8])
+        let k16 = natFromInt 16
+            tcQs =
+                [ mkExpConvQuery k16 42
+                , mkTamperedExpConvQuery k16 42 False
+                , mkTamperedExpConvQuery k16 42 True
+                ]
+        tcConvRes <- runGoISessionPrograms sess (map convQueryToGoI tcQs)
+        assertTrue (label ++ " GoI Typecheck optimal-sharing conv k=16 == [True, False, False]") (tcConvRes == [True, False, False])
+        let tcObs = generateObligations (natFromInt 10)
+        tcOblRes <- runGoISessionPrograms sess (map obligationToGoI tcObs)
+        assertTrue (label ++ " GoI Typecheck bidirectional 10 obligation families exact parity") (tcOblRes == map checkObligationHs tcObs)
 
     -- 2. Pure INet (0 hardware ALU cells!): Bool, Nat, List roundtrip, Tree roundtrip
     bPure <- runViaGoIBatchWith cfgPure boolFlipAnd [True, False]
@@ -1368,6 +1388,9 @@ testGoIHOAS label bk = do
     assertTrue (label ++ " GoI HOAS DeltaVM Bool == [False, True]") (bDvm == [False, True])
     nDvm <- runViaGoIWith cfgDvm natAdd3GoI (natFromInt 2)
     assertTrue (label ++ " GoI HOAS DeltaVM Nat (2 + 3 == 5)") (nDvm == natFromInt 5)
+    let cfgDvmTc = cfgDvm{goiDeltaCap = 40, goiDeltaTicks = 1024}
+    tcDvm <- runViaGoIProgramsWith cfgDvmTc [pureVecConvToGoI (natFromInt 1) (natFromInt 2) (natFromInt 3), pureVecConvToGoI (natFromInt 1) (natFromInt 2) (natFromInt 2)]
+    assertTrue (label ++ " GoI Typecheck DeltaVM 0-ALU Vec (1+2) == [True, False]") (tcDvm == [True, False])
 
     -- 4. Compact FProg serialization roundtrip (plugin bridge)
     let fpOrig = reifyGoIFun polyFn
