@@ -192,6 +192,10 @@ plusZeroSucc = plusZero . Succ
 | `Data.GPU.Kernel.Dependent` | Pure, total backend-neutral GPU kernel AST (`KernelSpec`, `BufferCtx`, `Access`, `NonZero`, `AssocOp`), bounds-checked element/atomic/shared-memory operations, and built-in kernels (`vecAddKernel`, `saxpyKernel`, `reduceSumKernel`, `atomicCountKernel`, `inetRewriteKernel`, `inetLinkDiscoverKernel`) |
 | `Data.GPU.Emit.WGSL` | Pure, total Core WebGPU 1.0 WGSL code emitter (`emitWGSL`) |
 | `Data.GPU.Emit.CUDA` | Pure, total CUDA C (`__global__`) code emitter (`emitCUDA`) |
+| `Data.GPU.Emit.AVX512` | Pure, total 16-wide x86-64 AVX-512 + OpenMP C code emitter (`emitAVX512`) |
+| `Data.GPU.GoI` | Plugin-free typed HOAS `runViaGoI`, `runViaGoIBatch`, and `runViaGoIProgramsWith` offload API across `CUDA`, `AVX512`, `WebGPU`, `DeltaVM`, and pure `CPU` |
+| `Data.GPU.GoI.Core` | Typed HOAS-to-Interaction-Net core representation (`GoIExpr`, `GoIProgram`, `compileGoIProgram`) |
+| `Data.GPU.GoI.Typecheck` | GPU-offloaded bidirectional dependent typechecker and optimal-sharing conversion engine (`tcCheck`, `tcConvertBatch`, `tcConvertViaGoI`) |
 | `Data.GPU.INet.Bridge` | Pure, total Lafont Interaction Combinator flat-SoA compiler (`BCITerm`, `compileBCIToFlat`, `netDupOfI`, `netEraOfBII`, `netDupOfChurch2`, `packBatchNets`), two-phase CPU reference reducer (`reduceINetCPU`), and normal-form tree readout (`readoutAtRoot`, `readoutAllRoots`) |
 | `Data.GPU.INet.Compile` | Pure functional-to-Interaction-Calculus compiler (`FExpr`, `FProg`, `CombTier`, `CombLoweringMode`) supporting lambda abstractions, `let`, pairs, 32-bit unsigned arithmetic, branch-lifted conditionals, recursive `REF` templates, and MicroHs/SKI combinators |
 | `Data.GPU.INet.CombLoader` | Zero-dependency loader (`parseCombJson`, `parseCombV84`, `combModuleToFProg`) for MicroHs `.comb` (`v8.4`) and Combinate JSON combinator closures, with scalar and Scott-encoded normal-form observers |
