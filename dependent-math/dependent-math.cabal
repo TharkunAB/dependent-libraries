@@ -68,6 +68,11 @@ library
     Data.Lattice.Order.Dependent
     Data.List.Env.Dependent
     Data.List.Thinning.Dependent
+    Data.Logic.Adjoint.DependentLNL.Dependent
+    Data.Logic.Adjoint.Herbelin.Dependent
+    Data.Logic.Adjoint.Mode.Dependent
+    Data.Logic.Adjoint.NatDed.Dependent
+    Data.Logic.Adjoint.Sequent.Dependent
     Data.Logic.Hilbert.Bracket.Dependent
     Data.Logic.Hilbert.Certificate.Dependent
     Data.Logic.Hilbert.Certificate.Properties.Dependent
