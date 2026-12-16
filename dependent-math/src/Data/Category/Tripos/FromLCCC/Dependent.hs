@@ -1536,29 +1536,31 @@ natRegularLCCC =
                                                         case eqM of
                                                             Refl -> absurd (ltIrrefl (leLtTrans (natLEFromSHom k) ltAY))
                                 DichGt ltM ->
-                                    case rPi of
-                                        MkPiTop _ ->
-                                            MkNatSHom
-                                                ( recastNatSHom
-                                                    ( sliceComp
-                                                        compC
-                                                        triC
-                                                        (MkSHom (natCompSpec f pf) MkNatTri)
-                                                        (unit (MkSObj eb eq) MkPullRel (MkPiBelow ltM))
-                                                    )
-                                                )
-                                        MkPiBelow _ ->
-                                            case k of
-                                                MkSHom em' _ ->
-                                                    MkNatSHom
-                                                        ( recastNatSHom
-                                                            ( sliceComp
-                                                                compC
-                                                                triC
-                                                                (MkSHom em' MkNatTri)
-                                                                (unit (MkSObj eb eq) MkPullRel (MkPiBelow ltM))
-                                                            )
+                                    -- Share the unit before refining rPi and k.
+                                    let fromUnit = unit (MkSObj eb eq) MkPullRel (MkPiBelow ltM)
+                                     in case rPi of
+                                            MkPiTop _ ->
+                                                MkNatSHom
+                                                    ( recastNatSHom
+                                                        ( sliceComp
+                                                            compC
+                                                            triC
+                                                            (MkSHom (natCompSpec f pf) MkNatTri)
+                                                            fromUnit
                                                         )
+                                                    )
+                                            MkPiBelow _ ->
+                                                case k of
+                                                    MkSHom em' _ ->
+                                                        MkNatSHom
+                                                            ( recastNatSHom
+                                                                ( sliceComp
+                                                                    compC
+                                                                    triC
+                                                                    (MkSHom em' MkNatTri)
+                                                                    fromUnit
+                                                                )
+                                                            )
                 , rlExTopLe = \_ (MkSliceObjOk (Reveal a Refl) _) (MkSliceObjOk (Reveal a' Refl) (Reveal p' Refl)) _ MkSigmaRel ->
                     case natLEProofSpec p' of
                         Reveal a'LeA Refl -> MkNatSHom (natSHomFromLE a' a a'LeA)
