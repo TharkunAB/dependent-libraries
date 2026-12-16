@@ -7,6 +7,7 @@
 module AdjointLayersLaws (checkAdjointLayersLaws) where
 
 import Data.Category.Tripos.Dependent qualified as Tripos
+import Data.Kind (Type)
 import Data.Logic.Adjoint.Dual.Dependent qualified as Dual
 import Data.Logic.Adjoint.HOL.Dependent qualified as HOL
 import Data.Logic.Adjoint.Level.Dependent qualified as Lvl
@@ -80,6 +81,7 @@ checkDualAndHOL =
                 && (case HOL.intTriposModeTheory of AdjMode.MkModeTheory{} -> True)
                 && (case HOL.setPropTriposBridge of HOL.MkTriposALBridge{} -> True)
                 && checkSierpinskiNuclei
+                && checkLocalicNucleusReindex
                 && (case HOL.combTermTriposBridge of HOL.MkTriposALBridge{} -> True)
                 && (case HOL.skTriposBridge of HOL.MkTriposALBridge{} -> True)
      in dualOk && holOk
@@ -87,16 +89,62 @@ checkDualAndHOL =
 -- | Apply each bridge's inflation map to the middle predicate at world 'False'.
 checkSierpinskiNuclei :: Bool
 checkSierpinskiNuclei =
-    let mid :: Tripos.SatDown Bool Tripos.BoolLE (Tripos.SierpMid Tripos.MkTriUnit) False
-        mid = Tripos.MkSatDown Tripos.BoolLERefl Tripos.MkSierpMid
-        midOk :: Tripos.AllOk (Tripos.TPred (Tripos.LocProp Bool) Tripos.TriUnit) Tripos.SierpMid
+    let midOk :: Tripos.AllOk (Tripos.TPred (Tripos.LocProp Bool) Tripos.TriUnit) Tripos.SierpMid
         midOk = Tripos.MkAllOk
         identity = HOL.tabNucleus HOL.sierpinskiTriposBridge @Tripos.TriUnit @Tripos.UnitOk
         doubleNegation = HOL.tabNucleus (HOL.localicDNTriposBridge Tripos.boolOrderPreorder) @Tripos.TriUnit @Tripos.UnitOk
      in case (HOL.ltInfl identity midOk, HOL.ltInfl doubleNegation midOk) of
             (Tripos.MkLocEnt inflateIdentity, Tripos.MkLocEnt inflateDoubleNegation) ->
-                case (inflateIdentity Tripos.MkUnitOk mid, inflateDoubleNegation Tripos.MkUnitOk mid) of
+                case (inflateIdentity Tripos.MkUnitOk midAtFalse, inflateDoubleNegation Tripos.MkUnitOk midAtFalse) of
                     (Tripos.MkSatDown _ (HOL.MkLocIdPred Tripos.MkSierpMid), Tripos.MkSatDown _ (HOL.MkLocDNPred (Tripos.MkLocImp _))) -> True
+
+-- | The middle predicate holds at the lower Sierpiński world.
+midAtFalse :: Tripos.SatDown Bool Tripos.BoolLE (Tripos.SierpMid Tripos.MkTriUnit) False
+midAtFalse = Tripos.MkSatDown Tripos.BoolLERefl Tripos.MkSierpMid
+
+-- | Reindex the middle predicate along the terminal map from Bool.
+type PulledMid = Tripos.LocReidx Bool Tripos.BoolLE Bool Tripos.TriUnit (Tripos.BangRel Bool) Tripos.SierpMid
+
+-- | A witness at the lower world gives double negation at the upper world.
+doubleNegationAtTrue ::
+    forall {i :: Type} {p :: Tripos.TPred (Tripos.LocProp Bool) i} {x :: i}.
+    Tripos.SatDown Bool Tripos.BoolLE (p x) False ->
+    Tripos.SatDown Bool Tripos.BoolLE (HOL.LocDNPred Bool Tripos.BoolLE i p x) True
+doubleNegationAtTrue atFalse =
+    Tripos.MkSatDown Tripos.BoolLERefl
+        ( HOL.MkLocDNPred
+            ( Tripos.MkLocImp $ \_ (Tripos.MkSatDown _ (Tripos.MkLocImp refute)) ->
+                case refute Tripos.BoolLEBottom atFalse of
+                    Tripos.MkSatDown _ b -> case b of {}
+            )
+        )
+
+-- | Apply each reindexing map to independent witnesses on both sides.
+checkLocalicNucleusReindex :: Bool
+checkLocalicNucleusReindex =
+    let po = Tripos.boolOrderPreorder
+        point :: Tripos.AllOk Bool True
+        point = Tripos.MkAllOk
+        pulled :: Tripos.SatDown Bool Tripos.BoolLE (PulledMid True) False
+        pulled = Tripos.MkSatDown Tripos.BoolLERefl (Tripos.MkLocReidx Tripos.MkBangRel midAtFalse)
+        wrapped = Tripos.MkSatDown Tripos.BoolLERefl (HOL.MkLocIdPred Tripos.MkSierpMid)
+        idLeft = Tripos.MkSatDown Tripos.BoolLERefl (Tripos.MkLocReidx Tripos.MkBangRel wrapped)
+        idRight = Tripos.MkSatDown Tripos.BoolLERefl (HOL.MkLocIdPred (Tripos.MkLocReidx Tripos.MkBangRel midAtFalse))
+        dnLeft = Tripos.MkSatDown Tripos.BoolLERefl (Tripos.MkLocReidx Tripos.MkBangRel (doubleNegationAtTrue midAtFalse))
+        dnRight = doubleNegationAtTrue pulled
+        identity = case HOL.localicIdReindex po of
+            Tripos.MkPreEquiv (Tripos.MkLocEnt fwd) (Tripos.MkLocEnt bwd) ->
+                case (fwd point idLeft, bwd point idRight) of
+                    ( Tripos.MkSatDown _ (HOL.MkLocIdPred (Tripos.MkLocReidx Tripos.MkBangRel (Tripos.MkSatDown _ Tripos.MkSierpMid)))
+                        , Tripos.MkSatDown _ (Tripos.MkLocReidx Tripos.MkBangRel (Tripos.MkSatDown _ (HOL.MkLocIdPred Tripos.MkSierpMid)))
+                        ) -> True
+        doubleNegation = case HOL.localicDNReindex po (Tripos.bangSetFun @Bool @(Tripos.AllOk Bool)) of
+            Tripos.MkPreEquiv (Tripos.MkLocEnt fwd) (Tripos.MkLocEnt bwd) ->
+                case (fwd point dnLeft, bwd point dnRight) of
+                    ( Tripos.MkSatDown _ (HOL.MkLocDNPred (Tripos.MkLocImp _))
+                        , Tripos.MkSatDown _ (Tripos.MkLocReidx Tripos.MkBangRel (Tripos.MkSatDown _ (HOL.MkLocDNPred (Tripos.MkLocImp _))))
+                        ) -> True
+     in identity && doubleNegation
 
 -- | Check substitution under quantifiers and instantiation with a bound variable.
 checkLinSubstitution :: Bool

@@ -187,12 +187,14 @@ module Data.Logic.Adjoint.HOL.Dependent (
     TriposALBridge (..),
     LocIdPred (..),
     localicIdNucleus,
+    localicIdReindex,
     localicTriposBridge,
     setPropTriposBridge,
     sierpinskiTriposBridge,
     sierpinskiSeparatesFromHOL,
     LocDNPred (..),
     localicDNNucleus,
+    localicDNReindex,
     localicDNTriposBridge,
     PIdPred (..),
     realizabilityIdNucleus,
@@ -226,6 +228,7 @@ import Data.Category.Tripos.Dependent (
     LocMeet (..),
     LocMeetGraph (..),
     LocProp,
+    LocReidx (..),
     LocReidxGraph (..),
     LocTr (..),
     PreEquiv (..),
@@ -2405,6 +2408,26 @@ localicIdNucleus _ =
                 )
         }
 
+-- | Reindexing commutes with the identity wrapper for any relation.
+localicIdReindex ::
+    IsPreorder w le ->
+    PreEquiv
+        (LocEnt w le i okI)
+        (LocReidx w le i j f (LocIdPred w j p))
+        (LocIdPred w i (LocReidx w le i j f p))
+localicIdReindex po =
+    MkPreEquiv
+        ( MkLocEnt
+            ( \_ (MkSatDown uv (MkLocReidx fxy (MkSatDown vz (MkLocIdPred py)))) ->
+                satDownIntro po (MkLocIdPred (MkLocReidx fxy (MkSatDown (poTrans po uv vz) py)))
+            )
+        )
+        ( MkLocEnt
+            ( \_ (MkSatDown uv (MkLocIdPred (MkLocReidx fxy (MkSatDown vz py)))) ->
+                satDownIntro po (MkLocReidx fxy (MkSatDown (poTrans po uv vz) (MkLocIdPred py)))
+            )
+        )
+
 -- | @M_LJ + o_{id}@ bridge to the general localic / Kripke tripos over any preorder.
 localicTriposBridge ::
     forall (w :: Type) (leW :: w -> w -> Type).
@@ -2589,6 +2612,80 @@ localicDNNucleus po =
                         )
                 )
         }
+
+-- | Reindexing commutes with double negation along a total functional graph.
+-- See Note [Double negation and localic reindexing].
+localicDNReindex ::
+    IsPreorder w le ->
+    SetFun i j okI okJ f ->
+    PreEquiv
+        (LocEnt w le i okI)
+        (LocReidx w le i j f (LocDNPred w le j p))
+        (LocDNPred w le i (LocReidx w le i j f p))
+localicDNReindex po sf =
+    MkPreEquiv
+        ( MkLocEnt
+            ( \_ (MkSatDown uv (MkLocReidx fxy dn)) ->
+                mapDoubleNegation po (\py -> satDownIntro po (MkLocReidx fxy py)) (satDownMono po uv dn)
+            )
+        )
+        ( MkLocEnt
+            ( \ox dn -> case sfTotal sf ox of
+                MkSomeRelOut _ fxy ->
+                    satDownIntro po
+                        ( MkLocReidx fxy
+                            ( mapDoubleNegation po
+                                ( \(MkSatDown uv (MkLocReidx fxy' py)) -> case sfFun sf ox fxy' fxy of
+                                    Refl -> satDownMono po uv py
+                                )
+                                dn
+                            )
+                        )
+            )
+        )
+
+{- Note [Double negation and localic reindexing]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+From a reindexed double negation, use the supplied graph edge @f x y@ to
+reindex each witness of @p y@ at @x@. This direction works for any relation.
+In the reverse direction, 'sfTotal' selects a target @y@ for @x@. Then
+'sfFun' transports the predicate witness from any other target to @y@.
+The result gives entailment in both directions in the source fiber.
+-}
+
+-- | Saturation of the bottom predicate is empty at each world.
+absurdLocBot :: SatDown w le (LocBot w i x) u -> a
+absurdLocBot (MkSatDown _ b) = case b of {}
+
+-- | Map a saturated double-negation witness to a predicate at the same world.
+mapDoubleNegation ::
+    forall
+        {w :: Type}
+        {le :: w -> w -> Type}
+        {i :: Type}
+        {j :: Type}
+        {p :: TPred (LocProp w) i}
+        {q :: TPred (LocProp w) j}
+        {x :: i}
+        {y :: j}
+        {u :: w}.
+    IsPreorder w le ->
+    (forall {v :: w}. SatDown w le (p x) v -> SatDown w le (q y) v) ->
+    SatDown w le (LocDNPred w le i p x) u ->
+    SatDown w le (LocDNPred w le j q y) u
+mapDoubleNegation po h (MkSatDown uz (MkLocDNPred (MkLocImp notNotP))) =
+    satDownIntro po
+        ( MkLocDNPred
+            ( MkLocImp
+                ( \vu (MkSatDown vr (MkLocImp notQ)) ->
+                    absurdLocBot
+                        ( notNotP
+                            (poTrans po vu uz)
+                            (satDownIntro po (MkLocImp (\sv ps -> absurdLocBot (notQ (poTrans po sv vr) (h ps)))))
+                        )
+                )
+            )
+        )
 
 -- | @M_LJ + o_{~~}@ bridge equipping any localic tripos with its double-negation Lawvere-Tierney nucleus.
 localicDNTriposBridge ::
