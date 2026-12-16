@@ -68,6 +68,72 @@ checkAdjointLogic =
                     DepLNL.MkCollapseContrast (Herb.MkDerivableCC _) (Herb.MkDerivableT _) _ -> True
      in modesOk && seqOk && ndOk && herbOk && lnlOk
 
+-- | A computation that returns a proof with a Boolean witness.
+type ZetaResult = DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop)
+
+-- | Evaluate a zeta step whose captured refutation must run the let body.
+checkZetaRefutation :: Bool
+checkZetaRefutation =
+    let ret ::
+            foreach (b :: Bool) ->
+            DepLNL.HasTypeC g d (DepLNL.CReturn (DepLNL.UPPair (DepLNL.UBool b) DepLNL.UPUnit)) ZetaResult
+        ret b =
+            DepLNL.HTCReturn
+                (DepLNL.UFSigma DepLNL.UFTop)
+                (DepLNL.UPPair (DepLNL.UBool b) DepLNL.UPUnit)
+                (DepLNL.HTUPair DepLNL.UFTop (DepLNL.UBool b) DepLNL.UPUnit DepLNL.HTUUnit)
+        letPair ::
+            DepLNL.HasTypeC g d c ZetaResult ->
+            DepLNL.HasTypeC (DepLNL.UFSigma DepLNL.UFTop : DepLNL.shiftPrfCtxU Zero g) (DepLNL.shiftPrfCtxC Zero d) b ZetaResult ->
+            DepLNL.HasTypeC g d (DepLNL.CLet c b) ZetaResult
+        letPair = DepLNL.HTCLet (DepLNL.UFSigma DepLNL.UFTop) (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
+        callPair :: DepLNL.HasTypeC g (ZetaResult : d) c ZetaResult -> DepLNL.HasTypeC g d (DepLNL.CCallCC c) ZetaResult
+        callPair = DepLNL.HTCCallCC (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
+        send = DepLNL.HTCApplyNeg (DepLNL.HTCRefute DepLNL.KLZero) (ret False)
+        reified =
+            DepLNL.HTCCallCC
+                (DepLNL.CFNeg (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop)))
+                ( DepLNL.HTCThrow
+                    (DepLNL.KLSucc DepLNL.KLZero)
+                    (letPair (callPair (DepLNL.HTCThrow (DepLNL.KLSucc DepLNL.KLZero) (DepLNL.HTCRefute DepLNL.KLZero))) (ret True))
+                )
+        observe :: DepLNL.HasTypeC '[] '[] c ZetaResult -> Bool
+        observe t = DepLNL.soundC @Bool [] [] t (Herb.EnvInit Zero) DepLNL.ValEnvNil DepLNL.VESNil DepLNL.KESNil (either (const False) (const True))
+        preservesTrue ::
+            DepLNL.StepC c c' ->
+            DepLNL.HasTypeC '[] '[] c ZetaResult ->
+            DepLNL.HasTypeC '[] '[] c' ZetaResult ->
+            Bool
+        preservesTrue step before after = step `seq` (observe before && observe after)
+     in preservesTrue
+            DepLNL.SCZetaLet
+            (letPair (callPair send) (ret True))
+            (callPair (letPair (DepLNL.HTCApplyNeg reified (ret False)) (ret True)))
+            && not (observe (callPair (letPair send (ret True))))
+
+-- | Check continuation targets and proof-variable binding in a moved let body.
+checkZetaLet :: Bool
+checkZetaLet =
+    let k0 = Zero
+        k1 = Succ k0
+        k2 = Succ k1
+        k3 = Succ k2
+        bindProof = DepLNL.CReturn DepLNL.UPUnit
+        bound = DepLNL.CReturn (DepLNL.UPVar Zero)
+        free = DepLNL.CReturn (DepLNL.UPVar (Succ Zero))
+        freeShifted = DepLNL.CReturn (DepLNL.UPVar (Succ (Succ Zero)))
+        body = DepLNL.CThrow k1 bound
+        refuteThroughLet k u =
+            DepLNL.CCallCC (DepLNL.CThrow k (DepLNL.CLet (DepLNL.CCallCC (DepLNL.CThrow k1 (DepLNL.CRefute k0))) u))
+     in DepLNL.wrapLetC k0 body (DepLNL.CRefute k0) == refuteThroughLet k1 (DepLNL.CThrow k2 bound)
+            && DepLNL.wrapLetC k0 body (DepLNL.CRefute k1) == DepLNL.CRefute k1
+            && DepLNL.wrapLetC k0 body (DepLNL.CCallCC (DepLNL.CRefute k1))
+                == DepLNL.CCallCC (refuteThroughLet k2 (DepLNL.CThrow k3 bound))
+            && DepLNL.wrapLetC k0 bound (DepLNL.CLet bindProof (DepLNL.CThrow k0 bindProof))
+                == DepLNL.CLet bindProof (DepLNL.CThrow k0 (DepLNL.CLet bindProof bound))
+            && DepLNL.wrapLetC k0 free (DepLNL.CLam (DepLNL.CThrow k0 bindProof))
+                == DepLNL.CLam (DepLNL.CThrow k0 (DepLNL.CLet bindProof freeShifted))
+
 checkSliceAndTripos :: Bool
 checkSliceAndTripos =
     let sliceOk = case natLCCC of MkSliceLCCC{} -> True
@@ -121,4 +187,4 @@ checkRealizability =
 
 checkAdjointRealizabilityLaws :: Bool
 checkAdjointRealizabilityLaws =
-    checkAdjointLogic && checkSliceAndTripos && checkRealizability
+    checkAdjointLogic && checkZetaLet && checkZetaRefutation && checkSliceAndTripos && checkRealizability

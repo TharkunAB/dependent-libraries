@@ -589,24 +589,47 @@ wrapLetThrow :: Bool -> Nat -> CComp -> CComp -> CComp
 wrapLetThrow True k inner u = CThrow k (CLet inner u)
 wrapLetThrow False k inner _ = CThrow k inner
 
-{- | Structural commutation helper for @zeta_let@ in mode @C@: replace every
-throw to continuation @target@ with a throw to @target@ wrapped in @CLet (-) u@.
+{- Note [Moving a proof let across a continuation binder]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The body u of the moved let binds proof slot zero. When u moves under
+a proof binder, preserve slot zero and shift the free proof variables.
+
+A direct throw to the captured slot runs the moved let before it throws.
+A refutation of that slot must return the continuation that runs the
+let. Capture the refutation's receiver in the outer CCallCC. The
+inner CCallCC captures the continuation of the let input. Its slot
+zero is that input continuation and its slot one is the receiver.
+Send the input continuation to the receiver as a refutation.
+The inner CCallCC does not bind a slot in u. Shift u once to account
+for the receiver.
+-}
+
+{- | Compose each use of continuation @target@ with the moved let body @u@.
+See Note [Moving a proof let across a continuation binder].
 -}
 wrapLetC :: Nat -> CComp -> CComp -> CComp
 wrapLetC _ _ (CReturn p) = CReturn p
 wrapLetC target u (CLet c1 c2) =
-    CLet (wrapLetC target u c1) (wrapLetC target (shiftPrfCComp Zero u) c2)
+    CLet (wrapLetC target u c1) (wrapLetC target (shiftPrfCComp (Succ Zero) u) c2)
 wrapLetC _ _ (CRetDom t) = CRetDom t
 wrapLetC target u (CLetDom c1 c2) =
     CLetDom (wrapLetC target u c1) (wrapLetC target (shiftDomCComp Zero u) c2)
 wrapLetC _ _ (CForce p) = CForce p
 wrapLetC target u (CLamD c) = CLamD (wrapLetC target (shiftDomCComp Zero u) c)
 wrapLetC target u (CAppD c t) = CAppD (wrapLetC target u c) t
-wrapLetC target u (CLam c) = CLam (wrapLetC target (shiftPrfCComp Zero u) c)
+wrapLetC target u (CLam c) = CLam (wrapLetC target (shiftPrfCComp (Succ Zero) u) c)
 wrapLetC target u (CApp c p) = CApp (wrapLetC target u c) p
 wrapLetC target u (CCallCC c) = CCallCC (wrapLetC (Succ target) (shiftKCComp Zero u) c)
 wrapLetC target u (CThrow k c) = wrapLetThrow (eqNat target k) k (wrapLetC target u c) u
-wrapLetC _ _ (CRefute k) = CRefute k
+wrapLetC target u (CRefute k) =
+    case eqNat target k of
+        False -> CRefute k
+        True ->
+            CCallCC
+                ( CThrow
+                    (Succ k)
+                    (CLet (CCallCC (CThrow (Succ Zero) (CRefute Zero))) (shiftKCComp Zero u))
+                )
 wrapLetC target u (CApplyNeg c1 c2) = CApplyNeg (wrapLetC target u c1) (wrapLetC target u c2)
 wrapLetC target u (CDNI c) = CDNI (wrapLetC target u c)
 
@@ -2323,7 +2346,7 @@ soundC g d (HTCDNI hc) rho gamma gEnv kEnv k =
 soundC g d (HTCConv cv hc) rho gamma gEnv kEnv k =
     soundC @r g d hc rho gamma gEnv kEnv (kTypeUnconv @r rho gamma cv k)
 
--- | Evaluation continuation of @CLet@ used by 'soundC' and 'cpsSoundZetaLet'.
+-- | Evaluation continuation of @CLet@ used by 'soundC'.
 letContC ::
     forall (r :: Type) {c2 :: CComp}.
     foreach (g :: [UForm]) (d :: [CForm]) (a :: UForm) (y :: CForm) ->
