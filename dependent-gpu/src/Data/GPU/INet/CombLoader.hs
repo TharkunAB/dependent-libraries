@@ -620,17 +620,16 @@ combModuleToFProgWith mode (LoadedCombModule rootName defs) = do
     mapM_ (validateExprForMode mode . snd) defs
     let (loweredBase, stFinal) = lowerAllDefs (ReifyState 0 0 []) defs
         lowered = loweredBase ++ reverse (rsLifted stFinal)
-        -- Inline the root definition body as fpMain so scalar/constant roots
-        -- reduce directly at the boundary port without waiting on a bare FRef.
-        resolveRoot n = case lookup n lowered of
-            Just (FRef next) | next /= n -> resolveRoot next
-            Just body -> body
-            Nothing -> FRef n
-    Right
-        FProg
-            { fpDefs = lowered
-            , fpMain = resolveRoot rootName
-            }
+        -- Inline a root reached through bare aliases. Do not follow references
+        -- inside the terminal body, where they can implement recursion.
+        resolveRoot seen n
+            | n `elem` seen = Left ("Data.GPU.INet.CombLoader: cyclic root alias at " ++ show n)
+            | otherwise = case lookup n lowered of
+                Just (FRef next) -> resolveRoot (n : seen) next
+                Just body -> Right body
+                Nothing -> Left ("Data.GPU.INet.CombLoader: missing root definition " ++ show n)
+    body <- resolveRoot [] rootName
+    Right FProg{fpDefs = lowered, fpMain = body}
 
 {- | Lower a loaded MicroHs / Combinate module into a compilable 'FProg' using
 'HardwarePrimops' mode.
