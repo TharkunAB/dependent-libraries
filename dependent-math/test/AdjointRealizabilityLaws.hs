@@ -6,6 +6,8 @@
 
 module AdjointRealizabilityLaws (checkAdjointRealizabilityLaws) where
 
+import Data.Algebra.Combinatory.Dependent (IsCombinatoryAlgebra (caRefl))
+import Data.Algebra.Combinatory.Lowering.Dependent (skIsCombinatoryAlgebra, skLowering)
 import Data.Algebra.Combinatory.Morphism.Dependent (Exists (..))
 import Data.Algebra.Combinatory.Term.Dependent (combTermIsCombinatoryAlgebra)
 import Data.Category.Slice.Rel.LCCC.Dependent (SliceLCCC (..))
@@ -30,6 +32,8 @@ import Data.Realizability.Assembly.LCCC.Dependent qualified as Asm
 import Data.Realizability.Assembly.Tripos.Dependent qualified as AsmTri
 import Data.Realizability.SystemT.Dependent qualified as RealSysT
 import Data.Realizability.Topos.Embed.Dependent (asmToRTObj)
+import Data.Realizability.Topos.Functor.Dependent qualified as RTFun
+import Data.Realizability.Topos.Geometric.Dependent qualified as RTGeo
 import Data.Realizability.Topos.Limits.Dependent qualified as RT
 import Data.Realizability.Tripos.Dependent qualified as RealTri
 import Data.Realizability.Tripos.Topos.Dependent qualified as RealTriTopos
@@ -363,6 +367,47 @@ checkAssemblySigma =
     checkSigmaAt SupportLeft SupportRight LeftToRight == (True, True)
         && checkSigmaAt SupportRight SupportLeft RightToLeft == (False, False)
 
+-- | Compare the first projection after lowering with the lowered first
+-- projection. Observe the second projection separately on the same pair.
+checkLoweredProductAt :: ProbeSupport p -> ProbeSupport q -> (Bool, Bool, Bool)
+checkLoweredProductAt left right =
+    let k = CComb CK
+        s = CComb CS
+        ca = combTermIsCombinatoryAlgebra
+        sk = skIsCombinatoryAlgebra
+        pair =
+            RTFun.MkMapRTRel k k
+                (RT.MkRTProdEq (ProbeAt left) (ProbeAt right))
+                (caRefl sk k) (caRefl sk k)
+     in case RTGeo.skLoweringGeometricMorphism of
+            MkExists _ (RTGeo.MkRTGeometricMorphism inverseObject inverseArrow _ productIso _ _ _ _ _ _ _ _) ->
+                case productIso probeSet probeSet of
+                    RT.MkRTIso toProduct _ _ _ ->
+                        let mapped = inverseObject probeSet
+                         in case ( RT.compRT k s sk toProduct (RT.rtFstMor k s sk mapped mapped)
+                                 , inverseArrow (RT.rtFstMor k s ca probeSet probeSet)
+                                 , RT.compRT k s sk toProduct (RT.rtSndMor k s sk mapped mapped)
+                                 , RTFun.rtMapPreservesProdFst k s k s ca sk skLowering probeSet probeSet
+                                 ) of
+                                ( RT.MkRTMor _ _ _ _ _ _ _ _ _ _ _ lTrack lTotal
+                                    , RT.MkRTMor _ _ _ _ _ _ _ _ _ _ _ rTrack rTotal
+                                    , RT.MkRTMor _ _ _ _ _ _ _ _ _ _ _ _ sndTotal
+                                    , RT.MkRTMorEq _ forward _ backward
+                                    ) ->
+                                        case (lTotal k pair, rTotal k pair, sndTotal k pair) of
+                                            (RT.MkSomeRel leftEdge, RT.MkSomeRel rightEdge, RT.MkSomeRel sndEdge) ->
+                                                case (forward (CApp lTrack k) leftEdge, backward (CApp rTrack k) rightEdge, sndEdge) of
+                                                    ( RTFun.MkMapRTRel _ _ (RT.MkRTFstRel firstFwd _) _ _
+                                                        , RT.MkRTComp _ (RT.MkRTFstRel (RTFun.MkMapRTRel _ _ firstBwd _ _) _)
+                                                        , RT.MkRTComp _ (RT.MkRTSndRel _ (RTFun.MkMapRTRel _ _ second _ _))
+                                                        ) -> (identityIsRight firstFwd, identityIsRight firstBwd, identityIsRight second)
+
+-- | Lowering commutes with the first projection on pairs of distinct points.
+checkLoweredProduct :: Bool
+checkLoweredProduct =
+    checkLoweredProductAt SupportLeft SupportRight == (False, False, True)
+        && checkLoweredProductAt SupportRight SupportLeft == (True, True, False)
+
 checkRealizability :: Bool
 checkRealizability =
     let kTerm = CComb CK
@@ -395,7 +440,7 @@ checkRealizability =
                 && (case AsmTri.skAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.iotaAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.skLoweringTriposGeomBridge of MkExists _ _ -> True)
-     in sysTOk && realOk && checkRTEquivalence && checkAssemblySigma
+     in sysTOk && realOk && checkRTEquivalence && checkAssemblySigma && checkLoweredProduct
 
 checkAdjointRealizabilityLaws :: Bool
 checkAdjointRealizabilityLaws =

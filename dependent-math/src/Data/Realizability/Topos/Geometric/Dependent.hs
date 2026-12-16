@@ -27,8 +27,8 @@ Includes:
     with inverse image @RT(gamma)@ preserving all finite limits.
   * Regularity comparison (Faber and van Oosten Corollary 1.12): whenever
     @gamma -| delta@ in @PCA@, @RT(delta)(Y) =~= F_*(Y)@ ('rtAdjDirIso').
-  * Concrete compiler instance: the geometric morphism
-    @RT({S, K}) -> RT(MicroHs)@ induced by lowering
+  * Concrete term-model instance: the geometric morphism
+    @RT({S, K}) -> RT(CombTerm)@ induced by lowering
     ('skLoweringGeometricMorphism', 'skLoweringDirIso').
 
 See Note [Geometric morphisms from computational density].
@@ -78,7 +78,7 @@ module Data.Realizability.Topos.Geometric.Dependent (
     -- * Regular direct image comparison for PCA adjunctions (Corollary 1.12)
     rtAdjDirIso,
 
-    -- * Concrete compiler instance: RT({S, K}) -> RT(MicroHs)
+    -- * Concrete term-model instance: RT({S, K}) -> RT(CombTerm)
     skLoweringGeometricMorphism,
     skLoweringDirIso,
 ) where
@@ -271,7 +271,7 @@ carrier types (Hyland, Johnstone, and Pitts 1980, Theorem 4.1; van Oosten
      @RT(delta)(Y) =~= F_*(Y)@ via uniqueness of right adjoints (Faber and
      van Oosten Corollary 1.12). Instantiating at 'skLoweringAdjunction' and
      'skLoweringDense' gives 'skLoweringGeometricMorphism' and
-     'skLoweringDirIso' for @RT({S, K}) -> RT(MicroHs)@.
+     'skLoweringDirIso' for @RT({S, K}) -> RT(CombTerm)@.
 -}
 
 -- ---------------------------------------------------------------------------
@@ -3829,12 +3829,13 @@ rtAdjDirIso kA sA kB sB caA caB adj@(MkCombAdjunction amG amD _ _) (MkRTGeometri
      in MkRTIso toDir fromDir rt1 rt2
 
 -- ---------------------------------------------------------------------------
--- 6. Concrete compiler instance: RT({S, K}) -> RT(MicroHs)
+-- 6. Concrete term-model instance: RT({S, K}) -> RT(CombTerm)
 -- ---------------------------------------------------------------------------
 
-{- | Geometric morphism @RT({S, K}) -> RT(MicroHs)@ induced by lowering
+{- | Geometric morphism @RT({S, K}) -> RT(CombTerm)@ induced by lowering
 ('skLowering', 'skLoweringDense'). Its inverse image is @RT(skLowering) :
-RT(MicroHs) -> RT({S, K})@, preserving all finite limits.
+RT(CombTerm) -> RT({S, K})@, preserving all finite limits.
+The source algebra is the combinator term model with @CApp@ and @CombConv@.
 See Note [Geometric morphisms from computational density].
 -}
 skLoweringGeometricMorphism ::
@@ -3863,9 +3864,9 @@ skLoweringGeometricMorphism =
         skLowering
         skLoweringDense
 
-{- | Regularity comparison for @RT({S, K}) -> RT(MicroHs)@ (Corollary 1.12):
+{- | Regularity comparison for @RT({S, K}) -> RT(CombTerm)@ (Corollary 1.12):
 for every object @Y@ of @RT({S, K})@, the direct image @F_*(Y)@ is canonically
-isomorphic in @RT(MicroHs)@ to @RT(skPreimage)(Y)@.
+isomorphic in @RT(CombTerm)@ to @RT(skPreimage)(Y)@.
 -}
 skLoweringDirIso ::
     forall (eps :: CombTerm) (y :: Type) (eqY :: y -> y -> CombTerm -> Type).
