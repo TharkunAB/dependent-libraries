@@ -83,6 +83,36 @@ checkDualAndHOL =
                 && (case HOL.skTriposBridge of HOL.MkTriposALBridge{} -> True)
      in dualOk && holOk
 
+-- | Check substitution under quantifiers and instantiation with a bound variable.
+checkLinSubstitution :: Bool
+checkLinSubstitution =
+    let v0 = HOL.LTVar Zero
+        v2 = HOL.LTVar (Succ (Succ Zero))
+        v3 = HOL.LTVar (Succ (Succ (Succ Zero)))
+        constant = HOL.LTConst Zero
+        nested x older =
+            HOL.LFForall (HOL.LFExists (HOL.LFPar (HOL.LFNegAtom x) (HOL.LFPar (HOL.LFAtom v0) (HOL.LFAtom older))))
+        witness ::
+            HOL.LinSeq
+                HOL.NoEps
+                Zero
+                '[HOL.LFForall (HOL.LFExists (HOL.LFForall (HOL.LFPar (HOL.LFNegAtom (HOL.LTVar (Succ Zero))) (HOL.LFAtom (HOL.LTVar (Succ (Succ Zero)))))))]
+        witness =
+            HOL.LSForall
+                HOL.RemHere
+                ( HOL.LSExists
+                    @(HOL.LTVar Zero)
+                    HOL.RemHere
+                    (HOL.ISVar HOL.FinZero)
+                    (HOL.LSForall HOL.RemHere (HOL.LSPar HOL.RemHere (HOL.LSAx HOL.RemHere)))
+                )
+     in HOL.substLinForm Zero v0 (nested v2 v3) == nested v2 v2
+            && HOL.substLinForm Zero constant (nested v2 v3) == nested constant v2
+            && ( case witness of
+                    HOL.LSForall _ _ -> True
+                    _ -> False
+               )
+
 checkLevelAndNonComputable :: Bool
 checkLevelAndNonComputable =
     let u0 = Lvl.L0
@@ -136,4 +166,4 @@ checkLevelAndNonComputable =
 
 checkAdjointLayersLaws :: Bool
 checkAdjointLayersLaws =
-    checkProductModeTheory && checkDualAndHOL && checkLevelAndNonComputable
+    checkProductModeTheory && checkDualAndHOL && checkLinSubstitution && checkLevelAndNonComputable

@@ -1206,8 +1206,9 @@ substLinForm :: Nat -> LinTerm -> LinForm -> LinForm
 substLinForm k u (LFAtom t) = LFAtom (substLinTerm k u t)
 substLinForm k u (LFNegAtom t) = LFNegAtom (substLinTerm k u t)
 substLinForm k u (LFPar a b) = LFPar (substLinForm k u a) (substLinForm k u b)
-substLinForm k u (LFExists body) = LFExists (substLinForm (Succ k) (shiftLinTerm Zero u) body)
-substLinForm k u (LFForall body) = LFForall (substLinForm (Succ k) (shiftLinTerm Zero u) body)
+-- substLinTerm lifts the replacement once for each binder in the cutoff.
+substLinForm k u (LFExists body) = LFExists (substLinForm (Succ k) u body)
+substLinForm k u (LFForall body) = LFForall (substLinForm (Succ k) u body)
 
 -- | Witness that de Bruijn index @v@ is strictly below scope depth @d@.
 type FinLt :: Nat -> Nat -> Type
