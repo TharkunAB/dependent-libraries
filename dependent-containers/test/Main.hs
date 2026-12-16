@@ -67,9 +67,12 @@ import Data.Tree.Dependent (
 import Data.Tree.RedBlack.Dependent qualified as RB
 import Data.Trie.Dependent qualified as Trie
 import Data.Type.Equality.Dependent ((:~:) (Refl))
-import Data.Vec.Dependent (Vec (..), lookupVec)
+import Data.Vec.Dependent (Vec (..), lookupVec, toListVec)
 import Prelude (Either (..), IO, Int, Maybe (..), String, Word, error, id, maxBound, minBound, negate, pure, putStrLn, (+), (<>), (==))
+import QueueSequenceLaws (queueSequenceLaws)
 import StreamLaws (streamLaws)
+import Test.Tasty (defaultMain, testGroup)
+import Test.Tasty.QuickCheck (ioProperty, once, testProperty)
 
 assertBool :: String -> Bool -> IO ()
 assertBool _ True = pure ()
@@ -155,7 +158,22 @@ anyFourDec :: foreach (t :: Tree Nat) -> Dec (AnyTree ((:~:) (4 :: Nat)) t)
 anyFourDec = decAnyTree (decEq (4 :: Nat))
 
 main :: IO ()
-main = do
+main =
+    defaultMain
+        ( testGroup
+            "dependent-containers"
+            [ testProperty "existing laws" (once (ioProperty checkExistingLaws))
+            , queueSequenceLaws
+            ]
+        )
+  where
+    checkExistingLaws = do
+        existingLaws
+        pure True
+
+-- | Run the existing deterministic container checks.
+existingLaws :: IO ()
+existingLaws = do
     -- Exercise sorted list witnesses and decision procedure
     case (sortedExample, permExample, permSymExample, permReflExample) of
         (_, _, _, _) -> pure ()
@@ -323,7 +341,7 @@ main = do
          ) of
         (Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl, Refl) -> pure ()
 
-    -- Exercise size-indexed 2-3 finger tree Seq (cons, snoc, deep splits, viewL/viewR, O(log n) indexSeq, mapSeq, toVecSeq)
+    -- Exercise size-indexed 2-3 finger tree Seq (cons, snoc, deep splits, viewL/viewR, indexSeq, mapSeq, toVecSeq)
     let seq10 =
             Seq.snocSeq
                 ( Seq.snocSeq
@@ -364,8 +382,9 @@ main = do
     assertBool
         "seq mapSeq"
         (Seq.headSeq (Seq.mapSeq (plus 10) seq10) == 11 && Seq.lastSeq (Seq.mapSeq (plus 10) seq10) == 20)
-    case Seq.toVecSeq seq10 of
-        _ -> pure ()
+    assertBool
+        "seq toVecSeq"
+        (toListVec (Seq.toVecSeq seq10) == (1 : 2 : 3 : 4 : 5 : 6 : 7 : 8 : 9 : 10 : []))
     let seqApp = Seq.appendSeq seq10 (Seq.reverseSeq seq10)
     assertBool "seq append length" (Seq.lengthSeq seqApp == 20)
     assertBool

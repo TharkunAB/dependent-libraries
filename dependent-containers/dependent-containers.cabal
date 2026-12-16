@@ -54,7 +54,10 @@ library
 test-suite dependent-containers-laws
   type: exitcode-stdio-1.0
   main-is: Main.hs
-  other-modules: StreamLaws
+  other-modules:
+    QueueSequenceLaws
+    StreamLaws
+
   hs-source-dirs: test
   default-language: GHC2024
   ghc-options: -Wall
@@ -63,3 +66,5 @@ test-suite dependent-containers-laws
     dependent-base >=0.1 && <0.2,
     dependent-containers,
     dependent-math >=0.3.3 && <0.6,
+    tasty >=1.5 && <1.6,
+    tasty-quickcheck >=0.11 && <0.12,
