@@ -120,6 +120,13 @@ module Data.Logic.Adjoint.HOL.Dependent (
     InScope (..),
     Rem (..),
     LinSeq (..),
+    ScopedLinForm (..),
+    ScopedLinContext (..),
+    ScopedLinSeq (..),
+    scopedParPremise,
+    scopedForallPremise,
+    scopedExistsPremise,
+    scopedEpsPremise,
     LinDrinker,
     linDrinkerWithEps,
     linDrinkerNoEps,
@@ -1233,6 +1240,9 @@ data Rem xs x rest where
 (@sigma(m) = sigma(dual m) = {}@, zero weakening and zero contraction),
 parameterized by 'EpsFlag' to establish mode sensitivity of Hilbert's
 choice operator at a rigid linear mode.
+
+The rule indices describe raw sequents. Use 'ScopedLinSeq' to supply
+scope evidence for a derivation.
 -}
 type LinSeq :: EpsFlag -> Nat -> [LinForm] -> Type
 data LinSeq ef d ctx where
@@ -1259,6 +1269,135 @@ data LinSeq ef d ctx where
         InScope WithEps d t ->
         LinSeq WithEps d (LFAtom t : rest) ->
         LinSeq WithEps d ctx
+
+-- | A linear formula whose terms are in scope at depth @d@ and flag @ef@.
+type ScopedLinForm :: EpsFlag -> Nat -> LinForm -> Type
+data ScopedLinForm ef d f where
+    ScopedLinAtom :: InScope ef d t -> ScopedLinForm ef d (LFAtom t)
+    ScopedLinNegAtom :: InScope ef d t -> ScopedLinForm ef d (LFNegAtom t)
+    ScopedLinPar :: ScopedLinForm ef d a -> ScopedLinForm ef d b -> ScopedLinForm ef d (LFPar a b)
+    ScopedLinExists :: ScopedLinForm ef (Succ d) body -> ScopedLinForm ef d (LFExists body)
+    ScopedLinForall :: ScopedLinForm ef (Succ d) body -> ScopedLinForm ef d (LFForall body)
+
+-- | Scope evidence for every formula in a linear sequent.
+type ScopedLinContext :: EpsFlag -> Nat -> [LinForm] -> Type
+data ScopedLinContext ef d ctx where
+    ScopedLinNil :: ScopedLinContext ef d '[]
+    ScopedLinCons :: ScopedLinForm ef d f -> ScopedLinContext ef d fs -> ScopedLinContext ef d (f : fs)
+
+{- | A derivation with scope evidence for its conclusion.
+For each rule with a premise, the corresponding @scoped*Premise@ function
+uses the rule's witnesses to give scope evidence at the premise's indices.
+Induction on a finite derivation gives scope at every node, with the same
+epsilon flag throughout. The axiom needs only its conclusion evidence.
+-}
+type ScopedLinSeq :: EpsFlag -> Nat -> [LinForm] -> Type
+data ScopedLinSeq ef d ctx = ScopedLinSeq (ScopedLinContext ef d ctx) (LinSeq ef d ctx)
+
+-- | Give scope evidence for the two formulas exposed by 'LSPar'.
+scopedParPremise ::
+    Rem ctx (LFPar a b) rest ->
+    ScopedLinContext ef d ctx ->
+    ScopedLinContext ef d (a : b : rest)
+scopedParPremise at scope = case removeScopedLinForm at scope of
+    (ScopedLinPar l r, rest) ->
+        ScopedLinCons l (ScopedLinCons r rest)
+
+-- | Give scope evidence for 'LSForall' under a fresh eigenvariable.
+scopedForallPremise ::
+    Rem ctx (LFForall body) rest ->
+    ScopedLinContext ef d ctx ->
+    ScopedLinContext ef (Succ d) (body : shiftLinForms Zero rest)
+scopedForallPremise at scope = case removeScopedLinForm at scope of
+    (ScopedLinForall body, rest) -> ScopedLinCons body (shiftScopedLinContext Zero rest)
+
+-- | Give scope evidence for the instance selected by 'LSExists'.
+scopedExistsPremise ::
+    Rem ctx (LFExists body) rest ->
+    InScope ef d t ->
+    ScopedLinContext ef d ctx ->
+    ScopedLinContext ef d (substLinForm Zero t body : rest)
+scopedExistsPremise at witness scope = case removeScopedLinForm at scope of
+    (ScopedLinExists body, rest) -> ScopedLinCons (substScopedLinForm CutHere witness body) rest
+
+-- | Give scope evidence for the atom with the witness used by 'LSEps'.
+scopedEpsPremise ::
+    Rem ctx (LFAtom LTEps) rest ->
+    InScope WithEps d t ->
+    ScopedLinContext WithEps d ctx ->
+    ScopedLinContext WithEps d (LFAtom t : rest)
+scopedEpsPremise at witness scope = case removeScopedLinForm at scope of
+    (_, rest) -> ScopedLinCons (ScopedLinAtom witness) rest
+
+-- | Extract the evidence for the selected formula and the remaining context.
+removeScopedLinForm ::
+    Rem ctx f rest ->
+    ScopedLinContext ef d ctx ->
+    (ScopedLinForm ef d f, ScopedLinContext ef d rest)
+removeScopedLinForm RemHere (ScopedLinCons f fs) = (f, fs)
+removeScopedLinForm (RemThere at) (ScopedLinCons g gs) = case removeScopedLinForm at gs of
+    (f, rest) -> (f, ScopedLinCons g rest)
+
+-- | Insert a binder at the given cutoff in a bounded variable's scope.
+shiftScopedLinVar :: foreach (k :: Nat) -> FinLt v d -> FinLt (shiftLinVar k v) (Succ d)
+shiftScopedLinVar Zero v = FinSucc v
+shiftScopedLinVar (Succ _) FinZero = FinZero
+shiftScopedLinVar (Succ k) (FinSucc v) = FinSucc (shiftScopedLinVar k v)
+
+-- | Insert a binder in the scope of a term.
+shiftScopedLinTerm :: foreach (k :: Nat) -> InScope ef d t -> InScope ef (Succ d) (shiftLinTerm k t)
+shiftScopedLinTerm k (ISVar v) = ISVar (shiftScopedLinVar k v)
+shiftScopedLinTerm _ ISConst = ISConst
+shiftScopedLinTerm _ ISEps = ISEps
+
+-- | Insert a binder in the scope of a formula.
+shiftScopedLinForm :: foreach (k :: Nat) -> ScopedLinForm ef d f -> ScopedLinForm ef (Succ d) (shiftLinForm k f)
+shiftScopedLinForm k (ScopedLinAtom t) = ScopedLinAtom (shiftScopedLinTerm k t)
+shiftScopedLinForm k (ScopedLinNegAtom t) = ScopedLinNegAtom (shiftScopedLinTerm k t)
+shiftScopedLinForm k (ScopedLinPar a b) = ScopedLinPar (shiftScopedLinForm k a) (shiftScopedLinForm k b)
+shiftScopedLinForm k (ScopedLinExists body) = ScopedLinExists (shiftScopedLinForm (Succ k) body)
+shiftScopedLinForm k (ScopedLinForall body) = ScopedLinForall (shiftScopedLinForm (Succ k) body)
+
+-- | Insert a binder throughout a context.
+shiftScopedLinContext ::
+    foreach (k :: Nat) ->
+    ScopedLinContext ef d ctx ->
+    ScopedLinContext ef (Succ d) (shiftLinForms k ctx)
+shiftScopedLinContext _ ScopedLinNil = ScopedLinNil
+shiftScopedLinContext k (ScopedLinCons f fs) =
+    ScopedLinCons (shiftScopedLinForm k f) (shiftScopedLinContext k fs)
+
+-- | A substitution cutoff @k@ under @k@ binders above the witness depth.
+type LinScopeCut :: Nat -> Nat -> Nat -> Type
+data LinScopeCut k base depth where
+    CutHere :: LinScopeCut Zero base base
+    CutUnder :: LinScopeCut k base depth -> LinScopeCut (Succ k) base (Succ depth)
+
+-- | Substitute a scoped witness and remove its binder from a term's scope.
+substScopedLinTerm ::
+    LinScopeCut k base depth ->
+    InScope ef base u ->
+    InScope ef (Succ depth) t ->
+    InScope ef depth (substLinTerm k u t)
+substScopedLinTerm _ _ ISConst = ISConst
+substScopedLinTerm _ _ ISEps = ISEps
+substScopedLinTerm CutHere u (ISVar FinZero) = u
+substScopedLinTerm CutHere _ (ISVar (FinSucc v)) = ISVar v
+substScopedLinTerm (CutUnder _) _ (ISVar FinZero) = ISVar FinZero
+substScopedLinTerm (CutUnder cut) u (ISVar (FinSucc v)) =
+    shiftScopedLinTerm Zero (substScopedLinTerm cut u (ISVar v))
+
+-- | Substitute a scoped witness and remove its binder from a formula's scope.
+substScopedLinForm ::
+    LinScopeCut k base depth ->
+    InScope ef base u ->
+    ScopedLinForm ef (Succ depth) f ->
+    ScopedLinForm ef depth (substLinForm k u f)
+substScopedLinForm cut u (ScopedLinAtom t) = ScopedLinAtom (substScopedLinTerm cut u t)
+substScopedLinForm cut u (ScopedLinNegAtom t) = ScopedLinNegAtom (substScopedLinTerm cut u t)
+substScopedLinForm cut u (ScopedLinPar a b) = ScopedLinPar (substScopedLinForm cut u a) (substScopedLinForm cut u b)
+substScopedLinForm cut u (ScopedLinExists body) = ScopedLinExists (substScopedLinForm (CutUnder cut) u body)
+substScopedLinForm cut u (ScopedLinForall body) = ScopedLinForall (substScopedLinForm (CutUnder cut) u body)
 
 {- | The linear Drinker formula @exists x. ((exists y. P(y)) -o P(x))@, written
 in one-sided form as @exists x. ((forall y. P(y)^perp) par P(x))@.

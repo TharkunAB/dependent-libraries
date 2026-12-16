@@ -96,7 +96,18 @@ checkLinSubstitution =
             HOL.LinSeq
                 HOL.NoEps
                 Zero
-                '[HOL.LFForall (HOL.LFExists (HOL.LFForall (HOL.LFPar (HOL.LFNegAtom (HOL.LTVar (Succ Zero))) (HOL.LFAtom (HOL.LTVar (Succ (Succ Zero)))))))]
+                '[ HOL.LFForall
+                    ( HOL.LFExists
+                        ( HOL.LFForall
+                            ( HOL.LFExists
+                                ( HOL.LFPar
+                                    (HOL.LFNegAtom (HOL.LTVar (Succ (Succ Zero))))
+                                    (HOL.LFAtom (HOL.LTVar (Succ (Succ (Succ Zero)))))
+                                )
+                            )
+                        )
+                    )
+                 ]
         witness =
             HOL.LSForall
                 HOL.RemHere
@@ -104,14 +115,89 @@ checkLinSubstitution =
                     @(HOL.LTVar Zero)
                     HOL.RemHere
                     (HOL.ISVar HOL.FinZero)
-                    (HOL.LSForall HOL.RemHere (HOL.LSPar HOL.RemHere (HOL.LSAx HOL.RemHere)))
+                    ( HOL.LSForall
+                        HOL.RemHere
+                        ( HOL.LSExists
+                            @(HOL.LTConst Zero)
+                            HOL.RemHere
+                            HOL.ISConst
+                            (HOL.LSPar HOL.RemHere (HOL.LSAx HOL.RemHere))
+                        )
+                    )
                 )
+        scope =
+            HOL.ScopedLinCons
+                ( HOL.ScopedLinForall
+                    ( HOL.ScopedLinExists
+                        ( HOL.ScopedLinForall
+                            ( HOL.ScopedLinExists
+                                ( HOL.ScopedLinPar
+                                    (HOL.ScopedLinNegAtom (HOL.ISVar (HOL.FinSucc (HOL.FinSucc HOL.FinZero))))
+                                    (HOL.ScopedLinAtom (HOL.ISVar (HOL.FinSucc (HOL.FinSucc (HOL.FinSucc HOL.FinZero)))))
+                                )
+                            )
+                        )
+                    )
+                )
+                HOL.ScopedLinNil
      in HOL.substLinForm Zero v0 (nested v2 v3) == nested v2 v2
             && HOL.substLinForm Zero constant (nested v2 v3) == nested constant v2
-            && ( case witness of
-                    HOL.LSForall _ _ -> True
-                    _ -> False
-               )
+            && scopeSteps (HOL.ScopedLinSeq scope witness) == 5
+
+-- | Follow the checked premise of each rule.
+scopeSteps :: HOL.ScopedLinSeq ef d ctx -> Int
+scopeSteps (HOL.ScopedLinSeq scope deriv) = go scope deriv
+  where
+    go :: HOL.ScopedLinContext ef d ctx -> HOL.LinSeq ef d ctx -> Int
+    go current (HOL.LSAx _) = current `seq` 0
+    go current (HOL.LSPar at premise) = 1 + go (HOL.scopedParPremise at current) premise
+    go current (HOL.LSForall at premise) = 1 + go (HOL.scopedForallPremise at current) premise
+    go current (HOL.LSExists at witness premise) = 1 + go (HOL.scopedExistsPremise at witness current) premise
+    go current (HOL.LSEps at witness premise) = 1 + go (HOL.scopedEpsPremise at witness current) premise
+
+-- | Refute a scoped Drinker derivation at depth zero without epsilon.
+refuteScopedDrinker :: HOL.ScopedLinSeq HOL.NoEps Zero '[HOL.LinDrinker] -> Void
+refuteScopedDrinker (HOL.ScopedLinSeq _ deriv) = HOL.linDrinkerNoEps deriv
+
+-- | Check scope at an open axiom, a lifted side context and an epsilon rule.
+checkLinScope :: Bool
+checkLinScope =
+    let openAx ::
+            HOL.LinSeq
+                HOL.NoEps
+                (Succ Zero)
+                '[HOL.LFAtom (HOL.LTVar Zero), HOL.LFNegAtom (HOL.LTVar Zero)]
+        openAx = HOL.LSAx (HOL.RemThere HOL.RemHere)
+        openScope =
+            HOL.ScopedLinCons
+                (HOL.ScopedLinAtom (HOL.ISVar HOL.FinZero))
+                (HOL.ScopedLinCons (HOL.ScopedLinNegAtom (HOL.ISVar HOL.FinZero)) HOL.ScopedLinNil)
+        lifted ::
+            HOL.LinSeq
+                HOL.NoEps
+                (Succ Zero)
+                '[HOL.LFAtom (HOL.LTVar Zero), HOL.LFForall (HOL.LFNegAtom (HOL.LTVar (Succ Zero)))]
+        lifted = HOL.LSForall (HOL.RemThere HOL.RemHere) (HOL.LSAx HOL.RemHere)
+        liftedScope =
+            HOL.ScopedLinCons
+                (HOL.ScopedLinAtom (HOL.ISVar HOL.FinZero))
+                ( HOL.ScopedLinCons
+                    (HOL.ScopedLinForall (HOL.ScopedLinNegAtom (HOL.ISVar (HOL.FinSucc HOL.FinZero))))
+                    HOL.ScopedLinNil
+                )
+        drinkerScope =
+            HOL.ScopedLinCons
+                ( HOL.ScopedLinExists
+                    ( HOL.ScopedLinPar
+                        (HOL.ScopedLinForall (HOL.ScopedLinNegAtom (HOL.ISVar HOL.FinZero)))
+                        (HOL.ScopedLinAtom (HOL.ISVar HOL.FinZero))
+                    )
+                )
+                HOL.ScopedLinNil
+     in scopeSteps (HOL.ScopedLinSeq openScope openAx) == 0
+            && scopeSteps (HOL.ScopedLinSeq liftedScope lifted) == 1
+            && scopeSteps (HOL.ScopedLinSeq drinkerScope HOL.linDrinkerWithEps) == 4
+            && const True refuteScopedDrinker
 
 checkLevelAndNonComputable :: Bool
 checkLevelAndNonComputable =
@@ -166,4 +252,4 @@ checkLevelAndNonComputable =
 
 checkAdjointLayersLaws :: Bool
 checkAdjointLayersLaws =
-    checkProductModeTheory && checkDualAndHOL && checkLinSubstitution && checkLevelAndNonComputable
+    checkProductModeTheory && checkDualAndHOL && checkLinSubstitution && checkLinScope && checkLevelAndNonComputable
