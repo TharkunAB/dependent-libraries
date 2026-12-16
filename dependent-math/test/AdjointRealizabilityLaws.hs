@@ -206,6 +206,12 @@ checkZetaConvertedRefutation =
                     )
                 )
                 body
+        old :: DepLNL.KInsert (Succ Zero) inputC '[inputC] '[inputC, inputC]
+        old = DepLNL.KIThere DepLNL.KIHere
+        new :: DepLNL.KInsert (Succ Zero) DepLNL.CFDom '[inputC] '[inputC, DepLNL.CFDom]
+        new = DepLNL.KIThere DepLNL.KIHere
+        untouchedBody :: forall {g} {d}. DepLNL.HasTypeC g d (DepLNL.CRetDom yes) DepLNL.CFDom
+        untouchedBody = error "replacement evaluated the untouched slot's let body"
         reified ::
             DepLNL.HasTypeC
                 '[]
@@ -213,8 +219,37 @@ checkZetaConvertedRefutation =
                 (DepLNL.wrapLetC (Succ Zero) (DepLNL.CRetDom yes) (DepLNL.CRefute (Succ Zero)))
                 (DepLNL.CFNeg inputC)
         reified =
-            DepLNL.wrapLetRefuteHasType
-                (Succ Zero) a inputC DepLNL.CFDom conversion (DepLNL.KLSucc DepLNL.KLZero) body
+            DepLNL.replaceKRefuteHasType
+                a inputC DepLNL.CFDom old new conversion (DepLNL.KLSucc DepLNL.KLZero) body
+        matchedThrow ::
+            DepLNL.HasTypeC
+                '[]
+                '[inputC, DepLNL.CFDom]
+                (DepLNL.CThrow (Succ Zero) (DepLNL.CLet (DepLNL.CReturn proof) (DepLNL.CRetDom yes)))
+                DepLNL.CFDom
+        matchedThrow =
+            DepLNL.replaceKThrowHasType
+                a DepLNL.CFDom old new conversion (DepLNL.KLSucc DepLNL.KLZero) value body
+        otherThrow ::
+            DepLNL.HasTypeC '[] '[inputC, DepLNL.CFDom] (DepLNL.CThrow Zero (DepLNL.CReturn proof)) DepLNL.CFDom
+        otherThrow =
+            DepLNL.replaceKThrowHasType a DepLNL.CFDom old new conversion DepLNL.KLZero value untouchedBody
+        otherRefute ::
+            DepLNL.HasTypeC '[] '[inputC, DepLNL.CFDom] (DepLNL.CRefute Zero) (DepLNL.CFNeg inputC)
+        otherRefute =
+            DepLNL.replaceKRefuteHasType a inputC DepLNL.CFDom old new conversion DepLNL.KLZero untouchedBody
+        observeOpen :: DepLNL.HasTypeC '[] '[inputC, DepLNL.CFDom] c DepLNL.CFDom -> Bool
+        observeOpen t =
+            DepLNL.soundC
+                @Bool
+                []
+                [inputC, DepLNL.CFDom]
+                t
+                (Herb.EnvInit Zero)
+                DepLNL.ValEnvNil
+                DepLNL.VESNil
+                (DepLNL.KESCons (const False) (DepLNL.KESCons id DepLNL.KESNil))
+                (error "throw invoked the current continuation")
         target =
             DepLNL.HTCCallCC DepLNL.CFDom
                 ( DepLNL.HTCLet a DepLNL.CFDom
@@ -230,6 +265,9 @@ checkZetaConvertedRefutation =
             Bool
         check step before after = step `seq` (observe before && observe after)
      in check DepLNL.SCZetaLet source target
+            && observeOpen matchedThrow
+            && not (observeOpen otherThrow)
+            && not (observeOpen (DepLNL.HTCApplyNeg otherRefute value))
 
 -- | Check continuation targets and proof-variable binding in a moved let body.
 checkZetaLet :: Bool

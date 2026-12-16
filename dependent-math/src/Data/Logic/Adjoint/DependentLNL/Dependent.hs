@@ -98,6 +98,8 @@ module Data.Logic.Adjoint.DependentLNL.Dependent (
     DerivableU (..),
     shiftKHasTypeC,
     wrapLetRefuteHasType,
+    replaceKThrowHasType,
+    replaceKRefuteHasType,
 
     -- * Two-mode semantic model (D = Bool for U, polymorphic CPS for C)
     SemValU (..),
@@ -903,6 +905,26 @@ shiftPrfKInsert ::
 shiftPrfKInsert KIHere = KIHere
 shiftPrfKInsert (KIThere ins) = KIThere (shiftPrfKInsert ins)
 
+-- | Classify a lookup after replacing one continuation type.
+type KLookupReplacement :: CForm -> CForm -> [CForm] -> Nat -> CForm -> Bool -> Type
+data KLookupReplacement x y d k z matched where
+    KLReplaced :: KLookup d k y -> KLookupReplacement x y d k x True
+    KLUnchanged :: KLookup d k z -> KLookupReplacement x y d k z False
+
+-- | Two insertions into the same context identify the one replaced slot.
+replaceKLookup ::
+    KInsert target x rest d ->
+    KInsert target y rest d' ->
+    KLookup d k z ->
+    KLookupReplacement x y d' k z (eqNat target k)
+replaceKLookup KIHere KIHere KLZero = KLReplaced KLZero
+replaceKLookup KIHere KIHere (KLSucc lk) = KLUnchanged (KLSucc lk)
+replaceKLookup (KIThere _) (KIThere _) KLZero = KLUnchanged KLZero
+replaceKLookup (KIThere old) (KIThere new) (KLSucc lk) =
+    case replaceKLookup old new lk of
+        KLReplaced changed -> KLReplaced (KLSucc changed)
+        KLUnchanged same -> KLUnchanged (KLSucc same)
+
 -- | Continuation-weakening admissibility for mode-@C@ typing derivations.
 shiftKHasTypeC ::
     forall {g :: [UForm]} {k :: Nat} {y :: CForm} {d :: [CForm]} {dWithY :: [CForm]} {c :: CComp} {x :: CForm}.
@@ -942,18 +964,67 @@ wrapLetRefuteHasType ::
     HasTypeC g d (wrapLetC target u (CRefute target)) (CFNeg x)
 wrapLetRefuteHasType target a x y cv lk body =
     case eqNatRefl target of
-        Refl ->
-            HTCCallCC
-                (CFNeg x)
-                ( HTCThrow
-                    (KLSucc lk)
-                    ( HTCLet
-                        a
-                        y
-                        (HTCConv cv (HTCCallCC x (HTCThrow (KLSucc KLZero) (HTCRefute KLZero))))
-                        (shiftKHasTypeC KIHere body)
-                    )
-                )
+        Refl -> wrapLetMatchedRefuteHasType a x y cv lk body
+
+-- | Type the two captures in the matched refutation.
+wrapLetMatchedRefuteHasType ::
+    forall {g :: [UForm]} {d :: [CForm]} {u :: CComp} {k :: Nat}.
+    foreach (a :: UForm) (x :: CForm) (y :: CForm) ->
+    ConvCForm x (CFF a) ->
+    KLookup d k y ->
+    HasTypeC (shiftPrfUForm Zero a : shiftPrfCtxU Zero g) (shiftPrfCtxC Zero d) u (shiftPrfCForm Zero y) ->
+    HasTypeC
+        g
+        d
+        (CCallCC (CThrow (Succ k) (CLet (CCallCC (CThrow (Succ Zero) (CRefute Zero))) (shiftKCComp Zero u))))
+        (CFNeg x)
+wrapLetMatchedRefuteHasType a x y cv lk body =
+    HTCCallCC
+        (CFNeg x)
+        ( HTCThrow
+            (KLSucc lk)
+            ( HTCLet
+                a
+                y
+                (HTCConv cv (HTCCallCC x (HTCThrow (KLSucc KLZero) (HTCRefute KLZero))))
+                (shiftKHasTypeC KIHere body)
+            )
+        )
+
+{- | Type a throw after replacement of the continuation at @target@. The
+operand is already typed in the new context. A throw to the replaced
+slot uses the moved let. Other throws use the original slot.
+-}
+replaceKThrowHasType ::
+    foreach (a :: UForm) (y :: CForm) ->
+    KInsert target x rest d ->
+    KInsert target y rest d' ->
+    ConvCForm x (CFF a) ->
+    KLookup d k z ->
+    HasTypeC g d' c z ->
+    HasTypeC (shiftPrfUForm Zero a : shiftPrfCtxU Zero g) (shiftPrfCtxC Zero d') u (shiftPrfCForm Zero y) ->
+    HasTypeC g d' (wrapLetThrow (eqNat target k) k c u) out
+replaceKThrowHasType a y old new cv lk operand body =
+    case replaceKLookup old new lk of
+        KLReplaced changed -> HTCThrow changed (HTCLet a y (HTCConv cv operand) body)
+        KLUnchanged same -> HTCThrow same operand
+
+{- | Type a refutation after replacement of the continuation at @target@.
+A lookup of the replaced slot composes it with the moved let. A lookup
+of any other slot yields that same refutation in the new context.
+-}
+replaceKRefuteHasType ::
+    foreach (a :: UForm) (x :: CForm) (y :: CForm) ->
+    KInsert target x rest d ->
+    KInsert target y rest d' ->
+    ConvCForm x (CFF a) ->
+    KLookup d k z ->
+    HasTypeC (shiftPrfUForm Zero a : shiftPrfCtxU Zero g) (shiftPrfCtxC Zero d') u (shiftPrfCForm Zero y) ->
+    HasTypeC g d' (wrapLetC target u (CRefute k)) (CFNeg z)
+replaceKRefuteHasType a x y old new cv lk body =
+    case replaceKLookup old new lk of
+        KLReplaced changed -> wrapLetMatchedRefuteHasType a x y cv changed body
+        KLUnchanged same -> HTCRefute same
 
 -- ---------------------------------------------------------------------------
 -- 5. Two-mode semantic model (D = Bool for U, polymorphic CPS for C)
