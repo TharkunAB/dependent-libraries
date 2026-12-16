@@ -80,17 +80,15 @@ import Prelude (snd)
 
 {- Note [Accumulating WriterT representation]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-'WriterT w m a' wraps an accumulator-passing transition @w -> m (a, w)@ whose
-initial accumulator in 'runWriterT' is 'wMempty'. Compared to the naive
-@m (a, w)@ representation, accumulating 'WriterT':
-  1. Avoids O(n^2) left-nested log appends in long monadic chains.
-  2. Composes with 'LawfulMonad' and 'LawfulMonadTrans' using erased
-     continuations, so arbitrary stacks such as
-     @WriterT [Nat] (StateT Nat (ReaderT Nat Identity))@ verify cleanly without
-     function extensionality.
-  3. Uses all three 'LawfulMonoid' laws ('wIdL', 'wIdR', 'wAssoc') directly in
-     the Writer algebraic laws ('tellMempty', 'tellAppend', 'listenPure',
-     'listenTell', 'passPureId').
+'WriterT w m a' wraps an accumulator-passing transition @w -> m (a, w)@.
+'runWriterT' starts it at 'wMempty'. Bind passes the accumulator to the next
+computation. 'tell' appends to the accumulated prefix. For list logs, forcing
+the complete log from @n@ singleton tells takes quadratic work in this
+definition because each append traverses the prefix accumulated so far.
+
+The 'LawfulMonad' and 'LawfulMonadTrans' instances use erased continuations
+and pointwise equality. The Writer algebraic laws use the three
+'LawfulMonoid' laws ('wIdL', 'wIdR', 'wAssoc').
 -}
 
 -- | Type-level monoid identity element for log type @w@.
@@ -161,15 +159,15 @@ instance LawfulMonoid Nat where
 
 {- Note [WriterT accumulator invariant and listen/pass]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-'WriterT w m a' stores an accumulator-passing function @w -> m (a, w)@ so that
-'tell' appends onto an incoming log without quadratic reassociation of 'mBind'.
+'WriterT w m a' stores an accumulator-passing function @w -> m (a, w)@.
 'MkWriterT' is exported so monad-transformer stack instances (such as
 @dependent-mtl@) can lift effects across 'WriterT'.
 
 Intended writer computations constructed via 'mPure', 'mBind', 'tLift', 'tell',
-'listen', and 'pass' satisfy the monoid-homomorphism invariant: running the
-action from incoming log @acc@ equals running it from 'wMempty' and left-
-prepending @acc@ onto the produced local log. 'listen' and 'pass' rely on this
+'listen', and 'pass' satisfy the accumulator invariant when the log monoid
+and the base monad obey their laws. Running the action from an incoming log
+@acc@ equals running it from 'wMempty' and prepending @acc@ to the produced
+local log. 'listen' and 'pass' rely on this
 invariant by executing the subcomputation from 'wMempty' to isolate its local
 log before appending it onto @acc@. Arbitrary functions wrapped directly with
 'MkWriterT' that inspect the incoming prefix @acc@ break that invariant and can

@@ -54,11 +54,18 @@ import Prelude (Either (..), Maybe (..))
 
 {- Note [FunExt-free setoid monad and transformer laws]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Without a function extensionality axiom, computations carrying functions such
-as @ReaderT r m a@ and @StateT s m a@ cannot be equated by propositional
-equality @(:~:)@. Following the setoid design of "Data.Category.Dependent",
-each monad @m@ supplies an open equivalence family 'MonadEq' together with
-type-level bridges 'PureOp' and 'BindOp' (and 'LiftOp' for transformers).
+Pointwise equality of function-valued computations does not in general imply
+propositional equality @(:~:)@ without function extensionality. Following the
+setoid design of "Data.Category.Dependent", each monad @m@ supplies an open
+equivalence family 'MonadEq' and type-level operations 'PureOp' and 'BindOp'.
+Transformers also use 'LiftOp'.
+
+The laws relate 'MonadSpec' indices. Right identity, associativity, and
+pointwise continuation congruence require a 'MonadWitness' for the computation
+being bound. The transformer lift law for bind requires a witness for its base
+computation. Applying these laws to runtime programs requires the runtime
+methods to agree with the type-level operations and 'MonadEq' to preserve the
+observations of interest. Each instance is responsible for this agreement.
 
 Computational methods ('mPure', 'mBind', 'tLift') live in proof-free '*Core'
 superclasses so GHC exports full dictionary unfoldings. Runtime monads and

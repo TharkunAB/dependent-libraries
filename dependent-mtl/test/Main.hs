@@ -108,6 +108,17 @@ runStackB :: StackB a -> Nat -> Nat -> (Either Bool (a, [Nat]), Nat)
 runStackB comp env st0 =
     runIdentity (runReaderT (runStateT (runExceptT (runWriterT comp)) st0) env)
 
+-- | Read state after handling a failure that followed a state write and a log entry.
+rollbackProgram ::
+    forall m.
+    (LawfulMonadStateCore Nat m, LawfulMonadErrorCore Bool m, LawfulMonadWriterCore [Nat] m) =>
+    Nat ->
+    m Nat
+rollbackProgram st =
+    mCatchError
+        (mSeq (mPut st) (mSeq (mTell [st]) (mThrowError True)))
+        (\_ -> mGet)
+
 -- | Witness equality in StackA at concrete inputs.
 checkEqA ::
     forall a (x :: MonadSpec StackA a) (y :: MonadSpec StackA a).
@@ -157,6 +168,20 @@ main = do
     assertBool
         "StackB polymorphic execution"
         (runStackB polyProgram two one == (Right ((five, [three, one]), [three, one]), five))
+
+    let passProgram :: StackA Nat
+        passProgram =
+            mSeq (mTell [three, one]) $
+                mPass (mSeq (mPut two) (mSeq (mTell [one]) (mPure (four, \_ -> [two]))))
+    assertBool
+        "StackA pass changes only the local log and preserves the state write"
+        (runStackA passProgram three one == (Right (four, two), [three, one, two]))
+    assertBool
+        "StackA catch restores state and keeps the log entry"
+        (runStackA (rollbackProgram two) three one == (Right (one, one), [two]))
+    assertBool
+        "StackB catch keeps state and restores the log"
+        (runStackB (rollbackProgram two) three one == (Right (two, []), two))
 
     -- Verify all four capability law families on StackA (Reader outer, Writer deepest)
     checkEqA (mrLocalId @Nat @StackA (type (PureOp StackA Nat two))) two one nilNat

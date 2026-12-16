@@ -27,6 +27,7 @@ import Control.Monad.Chain.Dependent (
     (>>=?),
  )
 import Control.Monad.Lawful.Dependent (
+    BindOp,
     EitherWitness (..),
     Identity (..),
     IdentitySpec (..),
@@ -103,8 +104,12 @@ import Control.Monad.Trans.State.Dependent (
     runStateT,
  )
 import Control.Monad.Trans.Writer.Dependent (
+    PassOp,
+    TellOp,
+    TellSeq,
     WriterT (..),
     WriterTEq (..),
+    WriterTSpec,
     WriterTWitness (..),
     execWriterT,
     listen,
@@ -121,7 +126,7 @@ import Data.Bool.Dependent (not (..))
 import Data.Decision (DecEq (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Sigma.Dependent (Sigma (Pair))
-import Data.Type.Equality.Dependent ((:~:) (Refl))
+import Data.Type.Equality.Dependent (U, (:~:) (Refl))
 import Data.Vec.Dependent (SomeVec, Vec (..), replicateVec, toListVec)
 import Prelude (Bool (..), Either (..), IO, Maybe (..), String, error, id, pure, putStrLn, ($), (&&), (<>), (==))
 
@@ -162,6 +167,27 @@ type SCompSpec = MkStateTSpec (\st -> MkIdentitySpec '(st, Succ st))
 
 sCompSpecW :: StateTWitness Nat Identity Nat SCompSpec
 sCompSpecW = StateTW (\st -> IdW (st, Succ st))
+
+-- | Replace the local log with a single False entry.
+type ReplacePassLog :: [Bool] %U -> [Bool]
+type ReplacePassLog = \_ -> '[False]
+
+-- | Emit a log entry before returning the given result.
+type EmitSpec :: forall a -> [Bool] -> a -> WriterTSpec [Bool] Identity a
+type EmitSpec a w x =
+    BindOp (WriterT [Bool] Identity) () a
+        (TellOp @[Bool] @Identity w)
+        (TellSeq @[Bool] @Identity @a (PureOp (WriterT [Bool] Identity) a x))
+
+-- | Applying pass changes the local log and preserves the incoming prefix.
+passLocalLog ::
+    WriterTEq
+        [Bool]
+        Identity
+        Bool
+        (PassOp @[Bool] @Identity @Bool (EmitSpec (Bool, [Bool] %U -> [Bool]) '[True] '(True, ReplacePassLog)))
+        (EmitSpec Bool '[False] True)
+passLocalLog = MkWriterTEq (\_ -> Refl)
 
 main :: IO ()
 main = do
@@ -406,6 +432,13 @@ main = do
     assertBool
         "WriterT pass"
         (runIdentity (runWriterT (pass (mSeq (tell l1) (mPure (two, id))))) == (two, [one]))
+
+    case passLocalLog of
+        MkWriterTEq eq -> case eq [True, False] of Refl -> pure ()
+    let localAction = mSeq (tell [True]) (mPure (True, \_ -> [False]))
+    assertBool
+        "WriterT pass changes only the local log"
+        (runIdentity (runWriterT (mSeq (tell [True, False]) (pass localAction))) == (True, [True, False, False]))
 
     -- 5-layer stack with WriterT over Stack
     let wStack :: WriterT [Nat] Stack Nat
