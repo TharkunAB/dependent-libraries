@@ -14,14 +14,14 @@ canonical ACUI normal forms ('LevelNF', 'normLevel'), decidable entailment and
 equality ('decLevelLe', 'decLevelEq') with soundness, completeness, and
 antisymmetry proofs, strict irreflexivity ('levelLeNotUpSelf', no @U u : U u@
 cycles), universe-vs-mode separation ('levelGapNoCompat'),
-a stratified Tarski universe / @ULift@ model ('StratCode', 'ElStrat',
-'ULiftBox') enforcing the Hook-Howe strong-Sigma boundary
-('hookHoweStrongSigmaLifted', 'noHookHoweSigmaInSameUniv'), and the
-@ModeP -> ModeL@ boundary guard ('ModePCode', 'StratifiedAt',
+level-indexed formation codes with a structural decoding into host types
+('StratCode', 'ElStrat', 'ULiftBox'), the level bound motivated by Hook and
+Howe ('hookHoweStrongSigmaLifted', 'noHookHoweSigmaInSameUniv'), and a
+boundary check on @ModeP@ descriptors ('ModePCode', 'StratifiedAt',
 'checkModePBoundary').
 
 See Note [Canonical ACUI Normal Forms for Universe Levels] and
-Note [Stratified Tarski Universe, Hook-Howe Sigma, and ModeP Boundary].
+Note [Universe Formation Levels and the ModeP Boundary].
 -}
 module Data.Logic.Adjoint.Level.Dependent (
     -- * Peano natural order and arithmetic lemmas
@@ -113,7 +113,7 @@ module Data.Logic.Adjoint.Level.Dependent (
     normMaxUpDist,
     normMaxAbsorbUp,
 
-    -- * Stratified Tarski universe, ULift, and Hook-Howe strong Sigma boundary
+    -- * Formation-level codes and the Hook-Howe bound
     StratCode (..),
     ULiftBox (..),
     StratSum (..),
@@ -193,27 +193,25 @@ manuscript, December 2026); 'LevelExpr' is therefore an orthogonal algebraic
 index sort.
 -}
 
-{- Note [Stratified Tarski Universe, Hook-Howe Sigma, and ModeP Boundary]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Predicative stratification (Girard 1972; Martin-Löf 1984, Intuitionistic
-Type Theory; Coquand 1986; Hook and Howe 1986, Cornell TR 86-760; Hurkens
-1995; Carneiro 2019) avoids @Type :: Type@ paradoxes by indexing
-universes by 'LevelExpr':
+{- Note [Universe Formation Levels and the ModeP Boundary]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'StratCode' records formation-level arithmetic. 'ElStrat' decodes the
+codes into host types. 'SCPi' and 'SCSigma' each take two independent codes
+and decode to an ordinary function and pair, respectively. 'SCProp'
+decodes to the two values of 'StratPropVal'. 'SCULift' decodes to a data
+wrapper around the payload.
 
-  * @U u@ inhabits @U (LUp u)@ ('SCUniv'); self-typing requires @LUp u <= u@,
-    which is uninhabited ('levelLeNotUpSelf').
-  * Dependent products and strong dependent pairs inhabit @U (LMax u v)@
-    ('SCPi', 'SCSigma').
-  * Strong @Sigma@ over @U u@ inhabits @U (LMax (LUp u) v)@ — at least
-    @LUp u@ ('hookHoweStrongSigmaLifted') and never @U u@
-    ('noHookHoweSigmaInSameUniv'), blocking the impredicative strong
-    existential collapse of Hook and Howe (1986).
-  * Impredicative @Prop@ inhabits @U L0@ ('SCProp') and lifts explicitly to
-    @U (LMax L0 u)@ via zero-cost 'SCULift' / 'ULiftBox'.
-  * Unstratified @ModeP@ datatypes ('MPDyn', 'MPPolyBox', 'MPHurkens') fail
-    the @ModeP -> ModeL@ boundary guard ('checkModePBoundary',
-    'noDynCrossing', 'noPolyBoxCrossing', 'noHurkensCrossing'), while small
-    predicative @ModeP@ types promote automatically to 'StratCode'.
+In 'StratCode', 'SCUniv' assigns @U u@ the level @LUp u@. Hook and Howe
+(1986, Cornell TR 86-760) study an impredicative strong existential with
+dependent elimination. That result motivates the formation rule tested
+here. 'hookHoweStrongSigmaLifted' gives @LUp u <= LMax (LUp u) v@.
+'noHookHoweSigmaInSameUniv' refutes @LMax (LUp u) v <= u@. The proof uses
+only the level algebra. A dependent calculus would also need code families,
+substitution, and dependent introduction and elimination.
+
+'checkModePBoundary' accepts only the descriptors covered by 'StratifiedAt'.
+It rejects the tags 'MPDyn', 'MPPolyBox', and 'MPHurkens', including within
+compound descriptors. The check consumes descriptor syntax alone.
 -}
 
 -- ---------------------------------------------------------------------------
@@ -1478,12 +1476,11 @@ normMaxAbsorbUp u =
         (levelLeCompleteNF (LUp u) (LMax u (LUp u)) (levelLeSound (LUp u) (LMax u (LUp u)) LLMaxR))
 
 -- ---------------------------------------------------------------------------
--- 4. Stratified Tarski universe, ULift, and Hook-Howe strong Sigma boundary
+-- 4. Formation-level codes and the Hook-Howe bound
 -- ---------------------------------------------------------------------------
 
-{- | Stratified Tarski universe codes indexed by 'LevelExpr', mirroring the
-formation rules of @-XStratifiedTypes@ (@U u :: U (LUp u)@, @Prop :: U L0@,
-@ULift :: U u -> U (LMax u v)@, @Pi@ and strong @Sigma@ at @LMax u v@).
+{- | Codes indexed by the formation levels of their constructors.
+See Note [Universe Formation Levels and the ModeP Boundary].
 -}
 type StratCode :: LevelExpr -> Type
 data StratCode u where
@@ -1499,7 +1496,7 @@ data StratCode u where
     SCProd :: StratCode u -> StratCode v -> StratCode (LMax u v)
     SCSum :: StratCode u -> StratCode v -> StratCode (LMax u v)
 
--- | Zero-cost explicit lifting box @ULift@ preserving payload representation.
+-- | Data wrapper used to decode 'SCULift'. An escaping box has a constructor.
 type ULiftBox :: Type -> Type
 data ULiftBox a where
     MkULiftBox :: {unULiftBox :: a} -> ULiftBox a
@@ -1510,13 +1507,13 @@ data StratSum a b where
     SInl :: a -> StratSum a b
     SInr :: b -> StratSum a b
 
--- | Semantic truth value for decoding impredicative @Prop :: U L0@.
+-- | The two truth values used to decode 'SCProp'.
 data StratPropVal
     = SPFalse
     | SPTrue
     deriving (Eq, Show)
 
--- | Structural Tarski decoding of 'StratCode' into host types.
+-- | Structural decoding of 'StratCode' into host types.
 type ElStrat :: forall {u :: LevelExpr}. StratCode u -> Type
 type family ElStrat c where
     ElStrat SCUnit = ()
@@ -1543,36 +1540,34 @@ uliftIsoFrom (MkULiftBox x) = x
 uliftZeroLevelEq :: foreach (u :: LevelExpr) -> normLevel (LMax L0 u) :~: normLevel u
 uliftZeroLevelEq = normMaxZeroL
 
-{- | Hook-Howe strong @Sigma@ bound (Hook and Howe 1986): strong
-@Sigma (a :: U u) (B a)@ inhabits @LMax (LUp u) v@, which is strictly at
-least @LUp u@.
--}
+-- | The formation level @LMax (LUp u) v@ is at least @LUp u@.
 hookHoweStrongSigmaLifted :: LevelLe (LUp u) (LMax (LUp u) v)
 hookHoweStrongSigmaLifted = LLMaxL
 
--- | Hook-Howe negative theorem: strong @Sigma (a :: U u) (B a)@ can NEVER inhabit @U u@.
+-- | The formation level @LMax (LUp u) v@ exceeds @u@.
 noHookHoweSigmaInSameUniv :: foreach (u :: LevelExpr) (v :: LevelExpr) -> LevelLe (LMax (LUp u) v) u -> Void
 noHookHoweSigmaInSameUniv u v p = levelLeNotUpSelf u (LLTrans (LMax (LUp u) v) LLMaxL p)
 
-{- | Universe-polymorphic @Category u v@ lives in @U (LMax (LUp u) (LUp v))@
-because @obj :: U u@ lives in @U (LUp u)@ and @hom :: obj -> obj -> U v@ lives
-in @U (LMax u (LUp v))@.
+{- | A pair of universe codes with the formation level expected for
+@Category u v@. Its body decodes to @(StratCode u, StratCode v)@.
+A category structure would also require an object-indexed hom family,
+operations, and laws.
 -}
 categoryCode :: foreach (u :: LevelExpr) (v :: LevelExpr) -> StratCode (LMax (LUp u) (LUp v))
 categoryCode u v = SCSigma (SCUniv u) (SCUniv v)
 
--- | @HaskCat \@u = Category (LUp u) u@ lives at @LMax (LUp (LUp u)) (LUp u)@.
+-- | Specialize 'categoryCode' to objects at level @LUp u@ and homs at level @u@.
 haskCatCode :: foreach (u :: LevelExpr) -> StratCode (LMax (LUp (LUp u)) (LUp u))
 haskCatCode u = categoryCode (LUp u) u
 
--- | The canonical level of @HaskCat \@u@ normalizes to @LUp (LUp u)@.
+-- | The level of 'haskCatCode' normalizes to @LUp (LUp u)@.
 haskCatLevelEq :: foreach (u :: LevelExpr) -> normLevel (LMax (LUp (LUp u)) (LUp u)) :~: normLevel (LUp (LUp u))
 haskCatLevelEq u =
     case normMaxComm (LUp (LUp u)) (LUp u) of
         Refl -> normMaxAbsorbUp (LUp u)
 
-{- | Canonical @Prop@ tripos over @HaskCat \@u@ lifts @Prop :: U L0@ into
-@U (LMax L0 u)@ via 'SCULift'.
+{- | Pair the lifted proposition code with the code for @U u@.
+This gives a formation level for the proposed tripos over @HaskCat \@u@.
 -}
 propTriposCode :: foreach (u :: LevelExpr) -> StratCode (LMax (LMax L0 u) (LUp u))
 propTriposCode u = SCProd (SCULift L0 u SCProp) (SCUniv u)
@@ -1592,9 +1587,7 @@ propTriposLevelEq u =
 -- 5. ModeP to ModeL stratification boundary guard
 -- ---------------------------------------------------------------------------
 
-{- | Descriptor of a @ModeP@ datatype crossing the @ModeP -> ModeL@ boundary
-(small predicative types vs impredicative @Type :: Type@ types).
--}
+-- | Syntax for proposed @ModeP -> ModeL@ boundary crossings.
 data ModePCode
     = MPUnit
     | MPBool
@@ -1607,7 +1600,7 @@ data ModePCode
     | MPHurkens
     deriving (Eq, Show)
 
--- | Inductive certificate that a @ModeP@ datatype is predicatively stratified at @u@.
+-- | Certificate that a @ModeP@ descriptor has formation level @u@.
 type StratifiedAt :: ModePCode -> LevelExpr -> Type
 data StratifiedAt c u where
     SAUnit :: StratifiedAt MPUnit L0
@@ -1631,7 +1624,7 @@ promoteModeP (SAProd sa sb) = SCProd (promoteModeP sa) (promoteModeP sb)
 promoteModeP (SASum sa sb) = SCSum (promoteModeP sa) (promoteModeP sb)
 promoteModeP (SAArr sa sb) = SCPi (promoteModeP sa) (promoteModeP sb)
 
--- | Automated @ModeP -> ModeL@ boundary guard rejecting impredicative @Type :: Type@ crossings.
+-- | Infer a formation level for the supported @ModeP@ descriptors.
 checkModePBoundary :: foreach (c :: ModePCode) -> Maybe (SomeStratified c)
 checkModePBoundary MPUnit = Just (MkSomeStratified L0 SAUnit)
 checkModePBoundary MPBool = Just (MkSomeStratified L0 SABool)
@@ -1652,14 +1645,14 @@ checkModePBoundary MPDyn = Nothing
 checkModePBoundary MPPolyBox = Nothing
 checkModePBoundary MPHurkens = Nothing
 
--- | Negative theorem: @data Dyn = forall (a :: Type). MkDyn a@ can never cross into @U u@.
+-- | The tag 'MPDyn' has no 'StratifiedAt' constructor.
 noDynCrossing :: StratifiedAt MPDyn u -> Void
 noDynCrossing sa = case sa of {}
 
--- | Negative theorem: @data PolyBox = MkPolyBox (forall (a :: Type). a -> a)@ can never cross into @U u@.
+-- | The tag 'MPPolyBox' has no 'StratifiedAt' constructor.
 noPolyBoxCrossing :: StratifiedAt MPPolyBox u -> Void
 noPolyBoxCrossing sa = case sa of {}
 
--- | Negative theorem: Hurkens' impredicative self-encoding can never cross into @U u@.
+-- | The tag 'MPHurkens' has no 'StratifiedAt' constructor.
 noHurkensCrossing :: StratifiedAt MPHurkens u -> Void
 noHurkensCrossing sa = case sa of {}

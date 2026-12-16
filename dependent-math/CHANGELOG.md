@@ -17,12 +17,13 @@
   intuitionistic envelopes, value/hypothesis mode classes, and Ghost Doubling.
 * Add `Data.Logic.Adjoint.HOL.Dependent` for the 3-mode classical HOL dual mode
   theory, syntactic Lafont proof irrelevance (`ProofEquiv`), `HOLCalc` soundness
-  and non-degeneracy, mode-sensitive Hilbert choice, and mechanized Tripos
-  bridges (`holTripos`, `intTriposModeTheory`, `TriposALBridge`).
+  and non-degeneracy, mode-sensitive Hilbert choice, a classical tripos
+  (`holTripos`), and a pairing of intuitionistic mode theory, tripos and
+  fiberwise nucleus (`intTriposModeTheory`, `TriposALBridge`).
 * Add `Data.Logic.Adjoint.Level.Dependent` for predicative universe-level
-  join-semilattice ACUI normal forms, decidable entailment/equality, stratified
-  Tarski universes with Hook-Howe strong-Sigma separation, and mode boundary
-  guards.
+  join-semilattice ACUI normal forms, decidable entailment and equality,
+  formation-level codes with a Hook-Howe bound, and mode boundary checks
+  on descriptors.
 * Add `Data.Logic.Adjoint.NonComputable.Dependent` for the 4-mode
   soundness-by-executability lattice, 5-mode dual HOL bridge, `NCTerm` calculus
   with constructive logical canonicity, and direct/set-model soundness for

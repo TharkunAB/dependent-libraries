@@ -21,9 +21,9 @@ calculus ('HOLCalc', 'holSoundness', 'holCalcConsistent',
 'holNoHerbelinCollapse'), mode sensitivity of Hilbert's @epsilon@ operator
 ('LinSeq', 'linDrinkerWithEps', 'linDrinkerNoEps'), the classical Boolean
 'Tripos' ('holTripos') and 'Hyperdoctrine' ('holHyperdoctrine'), and the
-mechanized intuitionistic adjoint mode theory @M_LJ + o_{j+}@ ('IntTriposMode',
-'intTriposModeTheory', 'LTNucleus', 'TriposALBridge') instantiated directly on
-'setPropTripos', 'localicTripos', 'sierpinskiTripos', and 'realizabilityTripos'.
+intuitionistic adjoint mode theory @M_LJ + o_{j+}@ ('IntTriposMode',
+'intTriposModeTheory') paired with triposes and fiberwise nuclei
+('LTNucleus', 'TriposALBridge').
 
 See Note [The 3-Mode Classical HOL Dual Mode Theory],
 Note [Mode Sensitivity of Hilbert Choice and Non-Degeneracy of v], and
@@ -397,12 +397,14 @@ mapping each constructive @v@-carrier @A@ to classical @c@-predicates
   * a classical Boolean categorical 'Hyperdoctrine' ('holHyperdoctrine') over
     total @Set@ functions with wrapper 'HOLPred'.
 
-Replacing the self-dual classical mode @c@ by the 3-mode intuitionistic adjoint
-theory @M_LJ + o_{j+}@ ('IntTriposMode': @ITV >= ITO >= ITJ@,
-'intTriposModeTheory', dual envelope 'intTriposDualEnvelope'; Reed 2009;
-Pruiksma, Chargin, Pfenning, and Reed 2018) together with a Lawvere-Tierney
-nucleus ('LTNucleus'; Lawvere 1971; Tierney 1972; Mac Lane and Moerdijk 1992)
-mechanizes the intuitionistic tripos family directly via 'TriposALBridge':
+The 3-mode intuitionistic theory @M_LJ + o_{j+}@ has order
+@ITV >= ITO >= ITJ@ ('intTriposModeTheory', 'intTriposDualEnvelope').
+'TriposALBridge' stores this theory, the original tripos, and a
+Lawvere-Tierney nucleus for each fiber. A tripos of closed predicates needs
+compatibility with reindexing and the tripos operations on those predicates.
+A semantics of the modal rules also needs an interpretation of derivations.
+
+The following bridges use the same mode theory:
 
   * @j = id@ over @TriUnit@ yields 'setPropTriposBridge' (wrapping
     'Data.Category.Tripos.Dependent.setPropTripos');
@@ -2287,9 +2289,8 @@ intTriposNotJGeV g = case g of {}
 intTriposNotJGeO :: IntTriposGe ITJ ITO -> Void
 intTriposNotJGeO g = case g of {}
 
-{- | Lawvere-Tierney nucleus / closure operator @j@ on a Heyting prealgebra
-@(p, ok, ent, meetR)@ (Lawvere 1971; Tierney 1972; Mac Lane and Moerdijk 1992),
-modeling the modal shift @ITO -> ITJ@.
+{- | A nucleus @j@ on one Heyting prealgebra @(p, ok, ent, meetR)@.
+It supplies fiberwise evidence for the proposed shift @ITO -> ITJ@.
 -}
 type LTNucleus ::
     forall (p :: Type) ->
@@ -2340,7 +2341,8 @@ ltMeetEquiv hp nuc ox oy oxy mXY mJ =
 
 {- | Typed bridge pairing the intuitionistic adjoint mode theory
 @M_LJ + o_{j+}@ ('intTriposModeTheory') with a concrete 'Tripos' and a
-fiberwise Lawvere-Tierney nucleus ('LTNucleus').
+fiberwise nucleus ('LTNucleus').
+See Note [Tripos-AL Bridge: Classical HOL vs Intuitionistic and Realizability Triposes].
 -}
 type TriposALBridge ::
     forall (prop :: Type) ->

@@ -6,6 +6,7 @@
 
 module AdjointLayersLaws (checkAdjointLayersLaws) where
 
+import Data.Category.Tripos.Dependent qualified as Tripos
 import Data.Logic.Adjoint.Dual.Dependent qualified as Dual
 import Data.Logic.Adjoint.HOL.Dependent qualified as HOL
 import Data.Logic.Adjoint.Level.Dependent qualified as Lvl
@@ -78,10 +79,24 @@ checkDualAndHOL =
                 && (case HOL.holHyperdoctrine of _ -> True)
                 && (case HOL.intTriposModeTheory of AdjMode.MkModeTheory{} -> True)
                 && (case HOL.setPropTriposBridge of HOL.MkTriposALBridge{} -> True)
-                && (case HOL.sierpinskiTriposBridge of HOL.MkTriposALBridge{} -> True)
+                && checkSierpinskiNuclei
                 && (case HOL.combTermTriposBridge of HOL.MkTriposALBridge{} -> True)
                 && (case HOL.skTriposBridge of HOL.MkTriposALBridge{} -> True)
      in dualOk && holOk
+
+-- | Apply each bridge's inflation map to the middle predicate at world 'False'.
+checkSierpinskiNuclei :: Bool
+checkSierpinskiNuclei =
+    let mid :: Tripos.SatDown Bool Tripos.BoolLE (Tripos.SierpMid Tripos.MkTriUnit) False
+        mid = Tripos.MkSatDown Tripos.BoolLERefl Tripos.MkSierpMid
+        midOk :: Tripos.AllOk (Tripos.TPred (Tripos.LocProp Bool) Tripos.TriUnit) Tripos.SierpMid
+        midOk = Tripos.MkAllOk
+        identity = HOL.tabNucleus HOL.sierpinskiTriposBridge @Tripos.TriUnit @Tripos.UnitOk
+        doubleNegation = HOL.tabNucleus (HOL.localicDNTriposBridge Tripos.boolOrderPreorder) @Tripos.TriUnit @Tripos.UnitOk
+     in case (HOL.ltInfl identity midOk, HOL.ltInfl doubleNegation midOk) of
+            (Tripos.MkLocEnt inflateIdentity, Tripos.MkLocEnt inflateDoubleNegation) ->
+                case (inflateIdentity Tripos.MkUnitOk mid, inflateDoubleNegation Tripos.MkUnitOk mid) of
+                    (Tripos.MkSatDown _ (HOL.MkLocIdPred Tripos.MkSierpMid), Tripos.MkSatDown _ (HOL.MkLocDNPred (Tripos.MkLocImp _))) -> True
 
 -- | Check substitution under quantifiers and instantiation with a bound variable.
 checkLinSubstitution :: Bool
@@ -199,24 +214,45 @@ checkLinScope =
             && scopeSteps (HOL.ScopedLinSeq drinkerScope HOL.linDrinkerWithEps) == 4
             && const True refuteScopedDrinker
 
-checkLevelAndNonComputable :: Bool
-checkLevelAndNonComputable =
+-- | Check decisions against fixed consequences of natural-number order and max.
+checkLevelSolver :: Bool
+checkLevelSolver =
     let u0 = Lvl.L0
         u1 = Lvl.LUp u0
-        uMax = Lvl.LMax u0 u1
-        lvlOk =
-            ( case Lvl.decLevelLe u0 u1 of
-                Lvl.DecLevelLeYes _ _ -> True
-                Lvl.DecLevelLeNo _ _ -> False
+        x = Lvl.LVar Zero
+        y = Lvl.LVar (Succ Zero)
+        sx = Lvl.LUp x
+        sy = Lvl.LUp y
+        xy = Lvl.LMax x y
+        check a b expectLe expectEq =
+            ( case Lvl.decLevelLe a b of
+                Lvl.DecLevelLeYes _ _ -> expectLe
+                Lvl.DecLevelLeNo _ _ -> not expectLe
             )
-                && ( case Lvl.decLevelLe u1 u0 of
-                        Lvl.DecLevelLeNo _ _ -> True
-                        Lvl.DecLevelLeYes _ _ -> False
+                && ( case Lvl.decLevelEq a b of
+                        Lvl.DecLevelEqYes Refl _ _ -> expectEq
+                        Lvl.DecLevelEqNo _ -> not expectEq
                    )
-                && ( case Lvl.decLevelEq uMax u1 of
-                        Lvl.DecLevelEqYes Refl _ _ -> True
-                        Lvl.DecLevelEqNo _ -> False
-                   )
+     in check u0 u1 True False
+            && check u1 u0 False False
+            && check (Lvl.LMax u0 u1) u1 True True
+            && check x sx True False
+            && check sx x False False
+            && check x y False False
+            && check y x False False
+            && check (Lvl.LMax u1 x) sx True False
+            && check (Lvl.LMax x sx) sx True True
+            && check xy (Lvl.LMax y x) True True
+            && check (Lvl.LMax sx sy) (Lvl.LUp xy) True True
+            && check xy (Lvl.LMax sx y) True False
+
+checkLevelAndNonComputable :: Bool
+checkLevelAndNonComputable =
+    let rejectsModeP c = case Lvl.checkModePBoundary c of
+            Nothing -> True
+            Just _ -> False
+        lvlOk =
+            checkLevelSolver
                 && const True Lvl.levelLeNotUpSelf
                 && const True Lvl.noHookHoweSigmaInSameUniv
                 && const True Lvl.levelGapNoCompat
@@ -224,6 +260,9 @@ checkLevelAndNonComputable =
                         Just (Lvl.MkSomeStratified _ _) -> True
                         Nothing -> False
                    )
+                && rejectsModeP (Lvl.MPArr Lvl.MPBool (Lvl.MPSum Lvl.MPUnit Lvl.MPDyn))
+                && rejectsModeP (Lvl.MPProd Lvl.MPPolyBox Lvl.MPBool)
+                && rejectsModeP (Lvl.MPSum Lvl.MPNat (Lvl.MPArr Lvl.MPUnit Lvl.MPHurkens))
                 && const True Lvl.noHurkensCrossing
         ncOk =
             let _logCons :: NC.NCTerm '[] NC.MLogical NC.TYVoid -> Void
