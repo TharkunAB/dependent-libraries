@@ -321,6 +321,11 @@ testPureCore = do
                 (natToInt (cpuSupersteps r) == expSteps && natToInt (cpuInteractions r) == expInter && gotRoots == expRoots)
 
     checkNet "BCI I I -> I" (compileBCIToFlat (TApp TI TI)) 1 1 [idTree]
+
+    -- The absent root at cell 2^20 shares the low 22 bits of root zero's port key.
+    let identity = compileBCIToFlat TI
+    assertTrue "readout distinguishes an absent root at cell 2^20" $
+        readoutAllRoots roFuel (fiTags identity) (fiPorts identity) [0, 1048576] == [idTree, RTBlocked]
     checkNet "BCI B I I I -> I" (compileBCIToFlat (TApp (TApp (TApp TB TI) TI) TI)) 3 5 [idTree]
     checkNet "BCI C (B I I) I I -> I" (compileBCIToFlat (TApp (TApp (TApp TC (TApp (TApp TB TI) TI)) TI) TI)) 4 9 [idTree]
     checkNet "Lafont DUP_0(I) -> (I, I)" netDupOfI 2 2 [idTree, idTree]
