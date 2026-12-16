@@ -2,17 +2,18 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Plain algebraic syntax and executable rewriting operations for Lafont's
-Interaction Combinators (Lafont, 1990 and 1997).
+{- | Plain algebraic syntax and rewriting for labelled symmetric interaction
+combinators. The numbered rules with one duplicator label are those of Mazza's
+symmetric interaction combinators (2007, Sections 2.2 and 5).
 
 Provides:
 
   * Prefix-free binary-trie cell addresses ('CellId') that eliminate global
     counters and enable order-independent fresh cell allocation.
-  * Lafont's three combinator cells ('CKCon', 'CKDup' with level tag, 'CKEra')
+  * Three combinator kinds ('CKCon', 'CKDup' with level tag, 'CKEra')
     and explicit undirected port wiring ('WireStore').
   * Atomic wiring primitives ('WODisconnect', 'WOConnectFresh', 'WORedirect',
-    'WOSplice') and two-phase lock-free parallel reduction
+    'WOSplice'), snapshot planning, and sequential plan application
     ('planRedex', 'stepPair', 'stepSeq', 'stepParallelLockFree').
   * Pure @CON@-only compilation of closed @BCI@ 'HTerm' terms and linear 'GoI'
     circuits ('compileBCIToINet', 'compileGoIToINet').
@@ -37,7 +38,7 @@ module Data.Algebra.Combinatory.GoI.INet.Syntax.Dependent (
     eqEndpoint (..),
     endpointCell (..),
 
-    -- * Lafont combinator cells
+    -- * Combinator cells
     CellKind (..),
     eqCellKind (..),
     isConKind (..),
@@ -74,7 +75,7 @@ module Data.Algebra.Combinatory.GoI.INet.Syntax.Dependent (
     netCells (..),
     netWires (..),
 
-    -- * Lafont interaction rules and lock-free parallel reduction
+    -- * Interaction rules and batch reduction
     planCommute (..),
     planAnnihilate (..),
     planEraBin (..),
@@ -89,7 +90,7 @@ module Data.Algebra.Combinatory.GoI.INet.Syntax.Dependent (
     planBatch (..),
     stepParallelLockFree (..),
 
-    -- * Executable active-pair discovery and parallel normalization
+    -- * Active-pair discovery and normalization
     isActivePairHit (..),
     isActivePairBool (..),
     cellInList (..),
@@ -223,12 +224,12 @@ endpointCell (EFree _) = Nothing
 endpointCell (EPort c _) = Just c
 
 -- ---------------------------------------------------------------------------
--- Lafont combinator cells
+-- Combinator cells
 -- ---------------------------------------------------------------------------
 
-{- | Lafont's three Interaction Combinator agents (Lafont, 1997):
+{- | Cell kinds for the labelled symmetric rules.
 
-  * 'CKCon': constructor (@gamma@), arity 2.
+  * 'CKCon': constructor (@zeta@), arity 2.
   * 'CKDup' @l@: duplicator (@delta_l@) tagged with level @l@, arity 2.
     Two duplicators with equal levels annihilate; distinct levels commute.
   * 'CKEra': eraser (@epsilon@), arity 0.
@@ -418,7 +419,7 @@ netWires :: INet -> WireStore
 netWires (MkINet _ ws) = ws
 
 -- ---------------------------------------------------------------------------
--- Lafont interaction rules and lock-free parallel reduction
+-- Interaction rules and batch reduction
 -- ---------------------------------------------------------------------------
 
 -- | Build the annihilation 'RedexPlan' for two binary cells (@CON-CON@ or same-label @DUP-DUP@).
@@ -474,7 +475,7 @@ planDupDup :: Bool -> CellId -> Nat -> CellId -> Nat -> RedexPlan
 planDupDup True u _ v _ = planAnnihilate u v
 planDupDup False u l1 v l2 = planCommute u (CKDup l1) v (CKDup l2)
 
--- | Compute the Lafont interaction 'RedexPlan' from the two cell kinds.
+-- | Compute the interaction 'RedexPlan' from the two cell kinds.
 planRedexKinds :: CellId -> CellKind -> CellId -> CellKind -> RedexPlan
 planRedexKinds u CKCon v CKCon = planAnnihilate u v
 planRedexKinds u (CKDup l1) v (CKDup l2) = planDupDup (eqNat l1 l2) u l1 v l2
@@ -498,7 +499,7 @@ planRedexMaybe u (Just ku) v (Just kv) = planRedexKinds u ku v kv
 planRedexMaybe _ Nothing _ _ = MkRedexPlan [] []
 planRedexMaybe _ (Just _) _ Nothing = MkRedexPlan [] []
 
-{- | Phase 1 (lock-free snapshot decode): compute the local 'RedexPlan' for one
+{- | Compute the local 'RedexPlan' for one
 active pair by reading only the two cells' kinds from the frozen net.
 -}
 planRedex :: INet -> ActivePair -> RedexPlan
@@ -515,7 +516,7 @@ applyRedexPlans :: List RedexPlan -> INet -> INet
 applyRedexPlans [] net = net
 applyRedexPlans (p : ps) net = applyRedexPlans ps (applyRedexPlan p net)
 
--- | Reduce a single active pair in an 'INet'.
+-- | Plan and apply one step for a supplied active pair.
 stepPair :: ActivePair -> INet -> INet
 stepPair p net = applyRedexPlan (planRedex net p) net
 
@@ -529,17 +530,17 @@ planBatch :: INet -> List ActivePair -> List RedexPlan
 planBatch _ [] = []
 planBatch net (p : ps) = planRedex net p : planBatch net ps
 
-{- | Two-phase lock-free parallel reduction of a disjoint batch of active pairs.
+{- | Plan a disjoint batch of active pairs against one immutable net, then
+apply the plans from left to right.
 
-Phase 1 ('planBatch') decodes every active pair purely against the immutable
-snapshot @net@ without synchronization. Phase 2 ('applyRedexPlans') commits the
-confluent cell and wire updates.
+Each call to 'planRedex' reads only the two cell kinds in the initial net.
+'applyRedexPlans' applies the cell and wire updates to the evolving net.
 -}
 stepParallelLockFree :: List ActivePair -> INet -> INet
 stepParallelLockFree ps net = applyRedexPlans (planBatch net ps) net
 
 -- ---------------------------------------------------------------------------
--- Executable active-pair discovery and parallel normalization
+-- Active-pair discovery and normalization
 -- ---------------------------------------------------------------------------
 
 -- | Helper for 'isActivePairBool'.
@@ -621,7 +622,7 @@ findDisjointBatch :: INet -> List ActivePair
 findDisjointBatch net =
     findDisjointBatchGo net [] (collectLiveCells (netCells net) (netCells net) []) []
 
--- | Perform one lock-free parallel round reducing all discovered disjoint active pairs.
+-- | Reduce one batch of discovered disjoint active pairs.
 stepAllDisjoint :: INet -> INet
 stepAllDisjoint net = stepParallelLockFree (findDisjointBatch net) net
 
@@ -630,7 +631,7 @@ normalizeNetStep :: Nat -> List ActivePair -> INet -> INet
 normalizeNetStep _ [] net = net
 normalizeNetStep fuel ps net = normalizeNet fuel (stepParallelLockFree ps net)
 
--- | Fuel-bounded lock-free parallel normalization of an 'INet'.
+-- | Run up to the supplied number of disjoint reduction rounds.
 normalizeNet :: Nat -> INet -> INet
 normalizeNet Zero net = net
 normalizeNet (Succ fuel) net = normalizeNetStep fuel (findDisjointBatch net) net
@@ -731,14 +732,14 @@ materializeNet Nothing = Nothing
 materializeNet (Just (MkCompileNetOut cs ops)) =
     Just (MkINet (applyCellEntries cs []) (applyWireOps ops []))
 
-{- | Compile a closed @BCI@ 'HTerm' into a pure @CON@-only Lafont Interaction
-Net rooted at free interface port @EFree Zero@.
+{- | Compile a closed @BCI@ 'HTerm' into a @CON@-only interaction net rooted
+at free interface port @EFree Zero@.
 -}
 compileBCIToINet :: HTerm -> Maybe INet
 compileBCIToINet t = materializeNet (compileBCIToNetAt (RootCell Zero) (EFree Zero) t)
 
 {- | Compile a pure combinator 'GoI' circuit (built from 'AKI', 'AKB', 'AKC',
-and 'GApp') into the exact same @CON@-only Lafont Interaction Net fragment.
+and 'GApp') into the same @CON@-only interaction-net fragment.
 Returns 'Nothing' on opaque 'AKTable' wire tables.
 -}
 compileGoIToNetAt :: CellId -> Endpoint -> GoI -> Maybe CompileNetOut

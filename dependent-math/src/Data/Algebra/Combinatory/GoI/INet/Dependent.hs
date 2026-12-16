@@ -7,30 +7,32 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Lafont Interaction Combinators (Lafont, 1990 and 1997), lock-free parallel
-active-pair confluence, and pure @CON@-only linear @BCI@ compilation.
+{- | Labelled symmetric interaction combinators, disjoint active-pair
+confluence, and pure @CON@-only linear @BCI@ compilation.
 
 Provides:
 
-  * Soundness of Lafont's four interaction rules (@CON-CON@ annihilation,
+  * Preservation of the wiring and address invariants by the interaction rules
+    (@CON-CON@ annihilation,
     @DUP-DUP@ same-label annihilation vs distinct-label commutation,
-    @DUP-CON@ commutation, and @ERA-*@ erasure) preserving symmetric
+    @DUP-CON@ commutation, and @ERA-*@ erasure). The invariants are symmetric
     irreflexive port wiring ('ValidWiring') and prefix-free cell identifiers
     ('PrefixFree', 'stepPairPreservesValid').
   * The Disjoint Active-Pair Diamond Property ('stepPairCommutes', Strong
     Confluence, Lafont 1997): any two disjoint active pairs stay mutually
     active and commute in one step up to extensional net equivalence ('NetEqv').
-  * Lock-free parallel execution soundness ('stepParallelLockFreeEqSeq',
+  * Snapshot planning soundness ('stepParallelLockFreeEqSeq',
     'stepParallelPreservesValid', 'stepParallelSwap'): decoding a disjoint
     batch purely against the immutable initial snapshot agrees verbatim with
-    sequential execution in any order.
+    sequential execution in the same order. Swapping two leading pairs gives
+    an extensionally equal result.
   * Pure @CON@-only linear net invariants ('IsConOnly',
     'stepPairPreservesConOnly', 'compileBCIIsConOnly', 'compileBCIValidNet',
-    'compileBCIGoIAgree') and universal @CON-CON@ beta-contraction theorems for
-    @I@, @B@, and @C@ ('inetIContract', 'inetBContract', 'inetCContract',
-    'bciRedexISound').
+    'compileBCIGoIAgree') and @CON-CON@ contraction of @I@, @B@, and @C@
+    gadgets under stated wiring premises ('inetIContract', 'inetBContract',
+    'inetCContract', 'bciRedexISound').
 
-See Note [Lafont Interaction Combinators and lock-free parallel confluence].
+See Note [Interaction net wiring and snapshot planning].
 -}
 module Data.Algebra.Combinatory.GoI.INet.Dependent (
     -- * Re-exported syntax, rewriting engine, and BCI compiler
@@ -104,11 +106,12 @@ module Data.Algebra.Combinatory.GoI.INet.Dependent (
     disjointOpsPreservesReady,
     applyWireOpsCommute,
 
-    -- * Lafont net validity, Disjoint Active-Pair Diamond, and lock-free parallelism
+    -- * Net invariants, disjoint active pairs, and snapshot planning
     PrefixFree (..),
     ValidNet (..),
     IsActivePair (..),
     DisjointPairs (..),
+    disjointDistinctActivePairs,
     disjointPairsSym,
     planRedexOpsReady,
     stepPairPreservesValid,
@@ -123,7 +126,7 @@ module Data.Algebra.Combinatory.GoI.INet.Dependent (
     inetStepsTrans,
     inetStepsCong,
 
-    -- * Pure CON-only linear nets, BCI compilation, and universal beta-contraction
+    -- * Pure CON-only linear nets, BCI compilation, and gadget contraction
     IsConOnly (..),
     stepPairPreservesConOnly,
     compileBCIIsConOnly,
@@ -150,16 +153,19 @@ import Data.Type.Equality.Dependent (sym, trans, (:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
 
-{- Note [Lafont Interaction Combinators and lock-free parallel confluence]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Following Yves Lafont, "Interaction Nets" (POPL 1990) and "Interaction
-Combinators" (Information and Computation 137(1), 1997), an interaction net
-consists of three combinator agents ('CKCon', 'CKDup' @l@, 'CKEra') connected
-by undirected wires ('ValidWiring': symmetric, irreflexive partial involution
-on ports). Every active pair connects two principal ports ('SPrin').
+{- Note [Interaction net wiring and snapshot planning]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Following Lafont's interaction net model, cells connect through undirected
+wires ('ValidWiring'). Every active pair connects two principal ports ('SPrin').
+With one 'CKDup' label, the numbered rules are those of the symmetric
+interaction combinators (Mazza 2007, Sections 2.2 and 5). Both equal binary
+kinds join matching auxiliary slots. Lafont's 1997 constructor rule joins
+opposite slots. With multiple labels, distinct 'CKDup' labels commute.
+The wire store represents endpoint partners. Splicing away the last
+endpoints of a cycle removes that cycle from the representation.
 
-Two design choices make parallel confluence and lock-free execution exact
-without alpha-renaming or a global allocator:
+The representation gives deterministic fresh cells and lets us compare
+the results of two reduction orders by their lookups:
 
   1. Prefix-free binary-trie cell identifiers ('CellId'): when active pair
      @(u, v)@ spawns fresh cells (two 'CKEra' cells during erasure, or four
@@ -169,7 +175,7 @@ without alpha-renaming or a global allocator:
      wired strict descendant) is preserved by every interaction step and forces
      fresh cells of disjoint active pairs to be strictly disjoint.
   2. Elementary 'WireOp' decomposition with closed-form pointwise lookup specs:
-     every Lafont rule decomposes into 'WODisconnect', 'WOConnectFresh',
+     every rule decomposes into 'WODisconnect', 'WOConnectFresh',
      'WORedirect', and 'WOSplice'. On any 'ValidWiring', each op has a
      4-branch pointwise specification ('lookupRedirectSpec', 'lookupSpliceSpec'),
      so any two 'DisjointOp' operations preserve each other's readiness and
@@ -177,12 +183,15 @@ without alpha-renaming or a global allocator:
      aux-to-aux chains and 4-cycles.
 
 Consequently:
+  * 'disjointDistinctActivePairs' derives disjointness for two active pairs
+    that differ even after reversing one pair. This needs symmetric wiring.
   * 'stepPairCommutes' proves the 1-step Disjoint Active-Pair Diamond Property
     (Lafont 1997 strong confluence) up to pointwise 'NetEqv'.
   * 'planRedex' reads only the cell kinds of @(u, v)@ from the frozen initial
-    snapshot; 'stepParallelLockFreeEqSeq' proves that two-phase lock-free
-    batch reduction produces the exact same 'INet' as sequential reduction,
-    and 'stepParallelSwap' proves order independence under transposition.
+    snapshot. 'stepParallelLockFreeEqSeq' proves that applying those plans
+    left to right gives the same 'INet' as planning and applying each step
+    in turn. 'stepParallelSwap' proves extensional equality when the first two
+    pairs are exchanged.
   * Closed @BCI@ 'HTerm' terms compile ('compileBCIToINet') into pure
     @CON@-only valid nets ('compileBCIIsConOnly', 'compileBCIValidNet') where
     every step is pure @CON-CON@ annihilation ('stepPairPreservesConOnly'),
@@ -2701,7 +2710,7 @@ applyWireOpsPreservesPair (op : rest) ws c d vw (OpsRCons r1 rRest) (EDOCons nc1
         (applyWireOpPreservesPair op ws c d vw r1 nc1 nc2 nd1 nd2 eqCD)
 
 -- ---------------------------------------------------------------------------
--- Lafont net validity, Disjoint Active-Pair Diamond, and lock-free parallelism
+-- Net invariants, disjoint active pairs, and snapshot planning
 -- ---------------------------------------------------------------------------
 
 -- | Prefix-free invariant: no live cell has any live or wired strict descendant.
@@ -2722,7 +2731,7 @@ data PrefixFree cs ws where
         } ->
         PrefixFree cs ws
 
--- | Well-formed Interaction Combinator net: valid symmetric wiring and prefix-free cell addresses.
+-- | Symmetric irreflexive wiring and prefix-free cell addresses for reduction.
 type ValidNet :: INet -> Type
 data ValidNet net where
     MkValidNet ::
@@ -2755,6 +2764,26 @@ data DisjointPairs p1 p2 where
         (v1 :~: u2 -> Void) ->
         (v1 :~: v2 -> Void) ->
         DisjointPairs (MkActivePair u1 v1) (MkActivePair u2 v2)
+
+-- | Distinct active pairs cannot share a cell. Both orientations of one pair
+-- must be excluded. Each principal port has at most one partner.
+disjointDistinctActivePairs ::
+    forall {net :: INet}.
+    foreach (u1 :: CellId) (v1 :: CellId) (u2 :: CellId) (v2 :: CellId) ->
+    ValidWiring (netWires net) ->
+    IsActivePair net u1 v1 ->
+    IsActivePair net u2 v2 ->
+    (u1 :~: u2 -> v1 :~: v2 -> Void) ->
+    (u1 :~: v2 -> v1 :~: u2 -> Void) ->
+    DisjointPairs (MkActivePair u1 v1) (MkActivePair u2 v2)
+disjointDistinctActivePairs u1 v1 u2 v2 wiring (MkIsActivePair _ _ _ _ _ forward1) (MkIsActivePair _ _ _ _ _ forward2) distinct reversed =
+    let backward1 = vwSym wiring (EPort u1 SPrin) (EPort v1 SPrin) forward1
+        backward2 = vwSym wiring (EPort u2 SPrin) (EPort v2 SPrin) forward2
+     in MkDisjointPairs
+            (\Refl -> case trans (sym forward1) forward2 of Refl -> distinct Refl Refl)
+            (\Refl -> case trans (sym forward1) backward2 of Refl -> reversed Refl Refl)
+            (\Refl -> case trans (sym backward1) forward2 of Refl -> reversed Refl Refl)
+            (\Refl -> case trans (sym backward1) backward2 of Refl -> distinct Refl Refl)
 
 -- | Symmetry of 'DisjointPairs'.
 disjointPairsSym :: forall {p1 :: ActivePair} {p2 :: ActivePair}. DisjointPairs p1 p2 -> DisjointPairs p2 p1
@@ -3976,9 +4005,8 @@ disjointBatchAfterStep net u v (MkActivePair u2 v2 : rest) vn ap (DFBCons dHead 
                             Refl -> Refl
                     )
 
-{- | Lock-free parallel batch execution soundness: decoding every active pair
-in a disjoint batch purely against the frozen initial snapshot produces the
-exact same 'INet' as sequential reduction ('stepSeq').
+{- | Apply plans from the frozen initial snapshot in batch order. The result
+equals sequential reduction ('stepSeq') in that order.
 -}
 stepParallelLockFreeEqSeq ::
     foreach (ps :: List ActivePair) (net :: INet) ->
@@ -3993,7 +4021,7 @@ stepParallelLockFreeEqSeq (MkActivePair u v : rest) net vn (DABCons ap dRest dab
                 Refl ->
                     stepParallelLockFreeEqSeq rest (stepPair (MkActivePair u v) net) (stepPairPreservesValid net u v vn ap) dabRest'
 
--- | Lock-free parallel batch execution preserves 'ValidNet'.
+-- | Snapshot planning and batch reduction preserve 'ValidNet'.
 stepParallelPreservesValid ::
     foreach (ps :: List ActivePair) (net :: INet) ->
     ValidNet net ->
@@ -4016,7 +4044,8 @@ stepSeqCong [] _ _ eqv = eqv
 stepSeqCong (p : rest) n1 n2 eqv =
     stepSeqCong rest (stepPair p n1) (stepPair p n2) (stepPairCong p n1 n2 eqv)
 
--- | Transposing any two adjacent pairs in a disjoint parallel batch yields an extensionally identical net.
+-- | Exchanging the first two pairs of a disjoint batch preserves the net
+-- up to extensional equality.
 stepParallelSwap ::
     foreach (u1 :: CellId) (v1 :: CellId) (u2 :: CellId) (v2 :: CellId) (rest :: List ActivePair) (net :: INet) ->
     ValidNet net ->
@@ -4074,7 +4103,7 @@ inetStepsCong n1 n1' eqv@(MkNetEqv (MkCellEqv fc) (MkWireEqv fw)) (INStep u v (M
                  in INStep u v ap1 (inetStepsCong (stepPair (MkActivePair u v) n1) (stepPair (MkActivePair u v) n1') (stepPairCong (MkActivePair u v) n1 n1' eqv) rest)
 
 -- ---------------------------------------------------------------------------
--- Pure CON-only linear nets, BCI compilation, and universal beta-contraction
+-- Pure CON-only linear nets, BCI compilation, and gadget contraction
 -- ---------------------------------------------------------------------------
 
 -- | Predicate that every live cell in @net@ is a 'CKCon' cell (no 'CKDup', no 'CKEra').
@@ -5406,8 +5435,9 @@ data FourWireRes net a1 b1 a2 b2 a3 b3 a4 b4 where
         lookupWire (netWires net) a4 :~: Just b4 ->
         FourWireRes net a1 b1 a2 b2 a3 b3 a4 b4
 
-{- | Universal @I@ combinator contraction (@I x -> x@):
-in any valid net, reducing a @CON@ identity cell @lamI@ (@aux1 <-> aux2@)
+{- | Contraction of an @I@ gadget (@I x -> x@).
+Given the stated cell, wire, and port premises, reducing a @CON@ identity
+cell @lamI@ (@aux1 <-> aux2@)
 against an application @CON@ cell @app@ (@aux1 <-> arg@, @aux2 <-> res@) in one
 pure @CON-CON@ step removes @lamI@ and @app@ and wires @arg <-> res@.
 -}
@@ -5531,8 +5561,9 @@ conStepKeepWire net@(MkINet _ ws) u v a b vn@(MkValidNet vw _) neq eqU eqV eqUV 
                         (EDOCons b1 b2 (EDOCons b3 b4 (EDOCons b5 b6 EDONil)))
                         eqAB
 
-{- | Universal @B@ combinator contraction (@B f g x -> f (g x)@):
-in any valid net, reducing a 5-cell @CON@ composition gadget applied via three
+{- | Contraction of a @B@ gadget (@B f g x -> f (g x)@).
+Given the stated cell, wire, and port premises, reducing the 5-cell @CON@
+composition gadget applied via three
 @CON@ application cells in three sequential @CON-CON@ steps wires @appF@ and
 @appG@ directly to @fP@, @gP@, @xP@, and @outP@ as @f (g x)@.
 -}
@@ -5689,8 +5720,9 @@ inetBContract net lamF lamG lamX appF appG ext1 ext2 ext3 fP gP xP outP vn cLF c
             wAFOut3 = conAnnihilateStepWires2 net2 lamX ext3 (EPort appF SAux2) outP vn2 nLX3 cLX2 cE3_2 wLX3_2 wLXA2_2 wE3A2_2 (neqCellEndpoint nAF_LX) (neqCellEndpoint nAF_E3) (neqCellEndpoint nAF_LX) (neqCellEndpoint nAF_E3) (neqCellEndpoint nAF_LX) (neqCellEndpoint nAF_E3) (oOut lamX SPrin (Right (Right (Right (Right (Left Refl)))))) (oOut ext3 SPrin (Right (Right (Right (Right (Right Refl)))))) (oOut lamX SAux1 (Right (Right (Right (Right (Left Refl)))))) (oOut ext3 SAux1 (Right (Right (Right (Right (Right Refl)))))) (oOut lamX SAux2 (Right (Right (Right (Right (Left Refl)))))) (oOut ext3 SAux2 (Right (Right (Right (Right (Right Refl))))))
          in MkFourWireRes wAF3 wAG3 wAGX3 wAFOut3
 
-{- | Universal @C@ combinator contraction (@C f x y -> (f y) x@):
-in any valid net, reducing a 5-cell @CON@ exchange gadget applied via three
+{- | Contraction of a @C@ gadget (@C f x y -> (f y) x@).
+Given the stated cell, wire, and port premises, reducing the 5-cell @CON@
+exchange gadget applied via three
 @CON@ application cells in three sequential @CON-CON@ steps wires @app1@ and
 @app2@ directly to @fP@, @yP@, @xP@, and @outP@ as @(f y) x@.
 -}
