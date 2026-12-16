@@ -100,12 +100,14 @@ import Prelude (Bool (..), Eq, Show)
 
 {- Note [Total Binary Trie for Flat SoA Buffers]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-To keep this module 100% total (`Totality: total`) with zero dependencies
-beyond `base` and `dependent-base`, flat 32-bit arrays are indexed during
-CPU reduction and normal-form readout via a fixed-depth binary trie (`Trie`)
-over 22-bit cell/port keys (up to 4,194,304 entries) using unboxed `Word#`
-primops. Every operation recurses structurally on `Nat` or `List`, avoiding
-partial list indexing (`!!`) and unchecked typeclass dictionaries.
+CPU reduction and readout index flat buffers with all 32 key bits. Each
+branch consumes one low bit. A leaf stores the remaining key and a lookup
+compares that key before it reads the value. Only a collision between
+distinct keys splits a leaf. This limits the depth of small tables.
+
+The full key width applies to the trie. 'packEp' still uses 30 bits for
+the cell and two for the slot. 'epNone' and 'epExt' remain reserved words.
+'packRefPayload' uses a separate 20-bit template base.
 -}
 
 --------------------------------------------------------------------------------
@@ -380,49 +382,38 @@ epSlot :: Word32 -> Word32
 epSlot (W32# ep) = W32# (wordToWord32# (and# (word32ToWord# ep) 3##))
 
 --------------------------------------------------------------------------------
--- Total Fixed-Depth Binary Trie (Depth 22 -> up to 4,194,304 Port Entries)
+-- Binary Trie for Word32 Keys
 --------------------------------------------------------------------------------
 
 data Trie a
     = TEmpty
-    | TLeaf a
+    | TLeaf Word32 a
     | TNode (Trie a) (Trie a)
 
+-- | Insertion has one level available for each bit of a 'Word32' key.
 trieDepth :: Nat
 trieDepth =
-    Succ
-        ( Succ
-            ( Succ
-                ( Succ
-                    ( Succ
-                        ( Succ
-                            ( Succ
-                                ( Succ
-                                    ( Succ
-                                        ( Succ
-                                            ( Succ
-                                                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
+    let four = Succ (Succ (Succ (Succ Zero)))
+        eight = addNat four four
+        sixteen = addNat eight eight
+     in addNat sixteen sixteen
 
 trieInsert :: forall a. Nat -> Word32 -> a -> Trie a -> Trie a
-trieInsert Zero _ v _ = TLeaf v
-trieInsert (Succ d) k v TEmpty =
-    case lsbW32 k of
-        False -> TNode (trieInsert d (shr1W32 k) v TEmpty) TEmpty
-        True -> TNode TEmpty (trieInsert d (shr1W32 k) v TEmpty)
-trieInsert (Succ d) k v (TLeaf _) =
-    case lsbW32 k of
-        False -> TNode (trieInsert d (shr1W32 k) v TEmpty) TEmpty
-        True -> TNode TEmpty (trieInsert d (shr1W32 k) v TEmpty)
+trieInsert Zero k v _ = TLeaf k v
+trieInsert _ k v TEmpty = TLeaf k v
+trieInsert (Succ d) k v (TLeaf oldKey oldValue) =
+    case eqW32 k oldKey of
+        True -> TLeaf k v
+        False ->
+            let old = TLeaf (shr1W32 oldKey) oldValue
+                key = shr1W32 k
+             in case lsbW32 oldKey of
+                    False -> case lsbW32 k of
+                        False -> TNode (trieInsert d key v old) TEmpty
+                        True -> TNode old (TLeaf key v)
+                    True -> case lsbW32 k of
+                        False -> TNode (TLeaf key v) old
+                        True -> TNode TEmpty (trieInsert d key v old)
 trieInsert (Succ d) k v (TNode l r) =
     case lsbW32 k of
         False -> TNode (trieInsert d (shr1W32 k) v l) r
@@ -430,7 +421,10 @@ trieInsert (Succ d) k v (TNode l r) =
 
 trieLookup :: forall a. Nat -> Word32 -> a -> Trie a -> a
 trieLookup _ _ def TEmpty = def
-trieLookup _ _ _ (TLeaf v) = v
+trieLookup _ k def (TLeaf key v) =
+    case eqW32 k key of
+        False -> def
+        True -> v
 trieLookup Zero _ def (TNode _ _) = def
 trieLookup (Succ d) k def (TNode l r) =
     case lsbW32 k of
