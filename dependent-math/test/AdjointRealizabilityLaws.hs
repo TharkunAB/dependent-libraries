@@ -78,31 +78,89 @@ checkAdjointLogic =
 -- | A computation that returns a proof with a Boolean witness.
 type ZetaResult = DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop)
 
+-- | Return a proof with the supplied Boolean witness.
+returnWitness ::
+    foreach (b :: Bool) ->
+    DepLNL.HasTypeC g d (DepLNL.CReturn (DepLNL.UPPair (DepLNL.UBool b) DepLNL.UPUnit)) ZetaResult
+returnWitness b =
+    DepLNL.HTCReturn
+        (DepLNL.UFSigma DepLNL.UFTop)
+        (DepLNL.UPPair (DepLNL.UBool b) DepLNL.UPUnit)
+        (DepLNL.HTUPair DepLNL.UFTop (DepLNL.UBool b) DepLNL.UPUnit DepLNL.HTUUnit)
+
+-- | Bind a returned witness in another computation of the same result type.
+bindWitness ::
+    DepLNL.HasTypeC g d c ZetaResult ->
+    DepLNL.HasTypeC (DepLNL.UFSigma DepLNL.UFTop : DepLNL.shiftPrfCtxU Zero g) (DepLNL.shiftPrfCtxC Zero d) b ZetaResult ->
+    DepLNL.HasTypeC g d (DepLNL.CLet c b) ZetaResult
+bindWitness = DepLNL.HTCLet (DepLNL.UFSigma DepLNL.UFTop) (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
+
+-- | Both Boolean witnesses survive return, bind, and substitution.
+checkReturnBindBeta :: Bool
+checkReturnBindBeta =
+    let check ::
+            DepLNL.StepC c c' ->
+            DepLNL.HasTypeC '[] '[] c ZetaResult ->
+            DepLNL.HasTypeC '[] '[] c' ZetaResult ->
+            Bool ->
+            Bool
+        check step before after witness =
+            step `seq`
+                ( checkWith (const False)
+                    && checkWith (const True)
+                    && checkWith (either (const False) (const True))
+                    && checkWith (either (const True) (const False))
+                )
+          where
+            checkWith k = run before k == k expected && run after k == k expected
+            expected = if witness then Right () else Left ()
+            run :: DepLNL.HasTypeC '[] '[] t ZetaResult -> (Either () () -> Bool) -> Bool
+            run t = DepLNL.soundC @Bool [] [] t (Herb.EnvInit Zero) DepLNL.ValEnvNil DepLNL.VESNil DepLNL.KESNil
+        body = DepLNL.HTCReturn (DepLNL.UFSigma DepLNL.UFTop) (DepLNL.UPVar Zero) (DepLNL.HTUVar DepLNL.ULZero)
+     in check DepLNL.SCBetaF (bindWitness (returnWitness False) body) (returnWitness False) False
+            && check DepLNL.SCBetaF (bindWitness (returnWitness True) body) (returnWitness True) True
+
+-- | Throw selects the saved continuation and discards the let body.
+checkZetaThrow :: Bool
+checkZetaThrow =
+    let check ::
+            DepLNL.StepC c c' ->
+            DepLNL.HasTypeC '[] '[ZetaResult] c ZetaResult ->
+            DepLNL.HasTypeC '[] '[ZetaResult] c' ZetaResult ->
+            (Either () () -> Bool) ->
+            Bool
+        check step before after current =
+            step `seq` (run before current && run after current)
+          where
+            run :: DepLNL.HasTypeC '[] '[ZetaResult] t ZetaResult -> (Either () () -> Bool) -> Bool
+            run t =
+                DepLNL.soundC
+                    @Bool
+                    []
+                    [DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop)]
+                    t
+                    (Herb.EnvInit Zero)
+                    DepLNL.ValEnvNil
+                    DepLNL.VESNil
+                    (DepLNL.KESCons (either (const False) (const True)) DepLNL.KESNil)
+        thrown = DepLNL.HTCThrow DepLNL.KLZero (returnWitness True)
+        unused :: DepLNL.HasTypeC '[DepLNL.UFSigma DepLNL.UFTop] '[ZetaResult] (DepLNL.CReturn (DepLNL.UPPair (DepLNL.UBool False) DepLNL.UPUnit)) ZetaResult
+        unused = error "throw evaluated the discarded let body"
+     in check DepLNL.SCZetaThrow (bindWitness thrown (returnWitness False)) thrown (const False)
+            && check DepLNL.SCZetaThrow (bindWitness thrown unused) thrown (error "throw invoked the current continuation")
+
 -- | Evaluate a zeta step whose captured refutation must run the let body.
 checkZetaRefutation :: Bool
 checkZetaRefutation =
-    let ret ::
-            foreach (b :: Bool) ->
-            DepLNL.HasTypeC g d (DepLNL.CReturn (DepLNL.UPPair (DepLNL.UBool b) DepLNL.UPUnit)) ZetaResult
-        ret b =
-            DepLNL.HTCReturn
-                (DepLNL.UFSigma DepLNL.UFTop)
-                (DepLNL.UPPair (DepLNL.UBool b) DepLNL.UPUnit)
-                (DepLNL.HTUPair DepLNL.UFTop (DepLNL.UBool b) DepLNL.UPUnit DepLNL.HTUUnit)
-        letPair ::
-            DepLNL.HasTypeC g d c ZetaResult ->
-            DepLNL.HasTypeC (DepLNL.UFSigma DepLNL.UFTop : DepLNL.shiftPrfCtxU Zero g) (DepLNL.shiftPrfCtxC Zero d) b ZetaResult ->
-            DepLNL.HasTypeC g d (DepLNL.CLet c b) ZetaResult
-        letPair = DepLNL.HTCLet (DepLNL.UFSigma DepLNL.UFTop) (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
-        callPair :: DepLNL.HasTypeC g (ZetaResult : d) c ZetaResult -> DepLNL.HasTypeC g d (DepLNL.CCallCC c) ZetaResult
+    let callPair :: DepLNL.HasTypeC g (ZetaResult : d) c ZetaResult -> DepLNL.HasTypeC g d (DepLNL.CCallCC c) ZetaResult
         callPair = DepLNL.HTCCallCC (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
-        send = DepLNL.HTCApplyNeg (DepLNL.HTCRefute DepLNL.KLZero) (ret False)
+        send = DepLNL.HTCApplyNeg (DepLNL.HTCRefute DepLNL.KLZero) (returnWitness False)
         reified =
             DepLNL.HTCCallCC
                 (DepLNL.CFNeg (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop)))
                 ( DepLNL.HTCThrow
                     (DepLNL.KLSucc DepLNL.KLZero)
-                    (letPair (callPair (DepLNL.HTCThrow (DepLNL.KLSucc DepLNL.KLZero) (DepLNL.HTCRefute DepLNL.KLZero))) (ret True))
+                    (bindWitness (callPair (DepLNL.HTCThrow (DepLNL.KLSucc DepLNL.KLZero) (DepLNL.HTCRefute DepLNL.KLZero))) (returnWitness True))
                 )
         observe :: DepLNL.HasTypeC '[] '[] c ZetaResult -> Bool
         observe t = DepLNL.soundC @Bool [] [] t (Herb.EnvInit Zero) DepLNL.ValEnvNil DepLNL.VESNil DepLNL.KESNil (either (const False) (const True))
@@ -114,9 +172,9 @@ checkZetaRefutation =
         preservesTrue step before after = step `seq` (observe before && observe after)
      in preservesTrue
             DepLNL.SCZetaLet
-            (letPair (callPair send) (ret True))
-            (callPair (letPair (DepLNL.HTCApplyNeg reified (ret False)) (ret True)))
-            && not (observe (callPair (letPair send (ret True))))
+            (bindWitness (callPair send) (returnWitness True))
+            (callPair (bindWitness (DepLNL.HTCApplyNeg reified (returnWitness False)) (returnWitness True)))
+            && not (observe (callPair (bindWitness send (returnWitness True))))
 
 -- | Check continuation targets and proof-variable binding in a moved let body.
 checkZetaLet :: Bool
@@ -520,4 +578,10 @@ checkRealizability =
 
 checkAdjointRealizabilityLaws :: Bool
 checkAdjointRealizabilityLaws =
-    checkAdjointLogic && checkZetaLet && checkZetaRefutation && checkSliceAndTripos && checkRealizability
+    checkAdjointLogic
+        && checkReturnBindBeta
+        && checkZetaThrow
+        && checkZetaLet
+        && checkZetaRefutation
+        && checkSliceAndTripos
+        && checkRealizability

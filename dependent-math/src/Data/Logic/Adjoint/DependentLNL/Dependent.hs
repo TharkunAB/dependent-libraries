@@ -27,9 +27,10 @@ Main mechanized results:
     conversion via 'SUPCongThunk'.
   * Constructive two-mode semantic model: two-element domain @D = Bool@ and
     strict value hierarchy 'SemValU' for mode @U@, paired with polymorphic
-    continuation-passing semantics ('InSemU', 'SemPackU', 'KType') for mode @C@
-    ('evalStepUTerm', 'evalStepUPrf', 'stepCConversionSound', 'soundU',
-    'soundC').
+    continuation-passing semantics ('InSemU', 'SemPackU', 'KType') for mode @C@.
+    'soundU' and 'soundC' interpret typing derivations. 'evalStepUTerm',
+    'evalStepUPrf', and 'stepCConversionSound' preserve mode-@U@ denotations.
+    Equality of CPS observations under a continuation is a separate property.
   * Core theorem ('modeSeparatedNonDegenerate'): even with full @cc_k@,
     @th k@, @zeta_let@, and @eta_cc@ active in mode @C@ and in conversion (and
     classical principles such as double negation elimination boxed into mode
@@ -223,8 +224,9 @@ Why mode separation blocks Herbelin's collapse even with full @eta_cc@:
      equality) contains ONLY pure mode-@U@ constructs and 'UPThunk' evaluates
      opaquely to 'SVThunk' in 'evalUPrf', mode @U@ interprets into @D = Bool@
      while mode @C@ interprets into polymorphic continuation-passing semantics
-     ('KType'). Thus @eta_cc@ and @zeta_let@ are validated without collapsing
-     mode @U@ ('modeSeparatedNonDegenerate').
+     ('KType'). Mode-@U@ conversion under @UPThunk@ preserves its opaque
+     denotation for @eta_cc@ and @zeta_let@. This suffices for the
+     mode-@U@ non-degeneracy result ('modeSeparatedNonDegenerate').
 -}
 
 -- ---------------------------------------------------------------------------
@@ -2102,7 +2104,7 @@ kEnvSatShiftPrf rho gamma w (x : xs) (KESCons k rest) =
     KESCons (kTypeShiftPrf @r rho gamma Zero w x k) (kEnvSatShiftPrf @r rho gamma w xs rest)
 
 -- ---------------------------------------------------------------------------
--- 7. Soundness (soundU, soundC) and CPS soundness of mode C reductions
+-- 7. Interpretation of typing derivations and opaque thunk conversion
 -- ---------------------------------------------------------------------------
 
 {- | Semantic soundness of pure mode-@U@ derivations in the @D = Bool@ /
@@ -2371,7 +2373,11 @@ letContC g d a y hc2 rho gamma gEnv kEnv k pk =
                 (kEnvSatShiftPrf @r rho gamma v d kEnv)
                 (kTypeShiftPrf @r rho gamma Zero v y k)
 
--- | Any mode-@C@ reduction (including @beta_G@, @beta_F@, @zeta_throw@, @zeta_let@, and @eta_cc@) preserves mode-@U@ thunk denotation.
+{- | A mode-@C@ step inside @UPThunk@ preserves the mode-@U@ denotation.
+Both thunks evaluate to 'SVThunk'. A CPS observation applies
+'soundC' to a typing derivation and a continuation. Equality of those
+observations requires a separate argument for the reduction rule.
+-}
 stepCConversionSound ::
     forall {c1 :: CComp} {c2 :: CComp}.
     foreach (rho :: Env) (gamma :: ValEnv) ->
