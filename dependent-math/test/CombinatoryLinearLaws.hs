@@ -30,9 +30,6 @@ import Data.Nat.Dependent (LE (..), Nat (..), mul (..), plus (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import Data.Vec.Dependent (Vec (..))
 
-reveal :: forall {a}. foreach (x :: a) -> Inspect x
-reveal x = Reveal x Refl
-
 checkLambdaScott :: Bool
 checkLambdaScott =
     let n0 = Zero
@@ -194,29 +191,100 @@ checkGoIAndINet =
                 && GoI.evalNet n20 (GoI.compileGoI (GoI.GApp GoI.goiI sw)) (GoI.Base n0) == Just (GoI.Base n1)
                 && ( case GoI.compileBCINet (HApp (HApp HB HI) HI) of
                         Nothing -> False
-                        Just net ->
-                            GoI.runToken n20 net (GoI.MkGoIToken (GoI.netRoot net) GoI.DirDown (GoI.TagR (GoI.Base n0)))
+                        Just bciNet ->
+                            GoI.runToken n20 bciNet (GoI.MkGoIToken (GoI.netRoot bciNet) GoI.DirDown (GoI.TagR (GoI.Base n0)))
                                 == GoI.StepExit (GoI.TagL (GoI.Base n0))
                    )
                 && GoI.compileBCI HK == Nothing
-        inetOk =
-            ( case reveal (INet.compileBCIToINet (HApp HB HI)) of
-                Reveal (Just net) eq ->
-                    (case INet.compileBCIIsConOnly (HApp HB HI) net eq of _ -> True)
-                        && (case INet.compileBCIValidNet (HApp HB HI) net eq of _ -> True)
-                Reveal Nothing _ -> False
-            )
-                && const True INet.stepPairCommutes
-                && const True INet.stepParallelLockFreeEqSeq
+        inetTerm = HApp HB HI
+        inetOk = case (GoI.compileBCI inetTerm, INet.compileBCIToINet inetTerm) of
+            (Just circuit, Just compiled) -> INet.compileGoIToINet circuit == Just compiled
+            _ -> False
+        u = INet.RootCell n0
+        v = INet.RootCell n1
+        w = INet.RootCell (Succ n1)
+        z = INet.RootCell (Succ (Succ n1))
+        input = INet.EFree n0
+        output = INet.EFree n1
+        cells = map (\c -> INet.MkCellEntry c (Just INet.CKCon)) [u, v, w, z]
+        wires =
+            INet.applyWireOps
+                [ INet.WOConnectFresh (INet.EPort u INet.SPrin) (INet.EPort v INet.SPrin)
+                , INet.WOConnectFresh (INet.EPort w INet.SPrin) (INet.EPort z INet.SPrin)
+                , INet.WOConnectFresh input (INet.EPort u INet.SAux1)
+                , INet.WOConnectFresh (INet.EPort v INet.SAux1) (INet.EPort w INet.SAux1)
+                , INet.WOConnectFresh (INet.EPort z INet.SAux1) output
+                ]
+                []
+        net = INet.MkINet cells wires
+        pairs = [INet.MkActivePair u v, INet.MkActivePair w z]
+        batch = INet.stepParallelLockFree pairs net
+        checkBoundary result =
+            INet.lookupWire (INet.netWires result) input == Just output
+                && INet.lookupWire (INet.netWires result) output == Just input
+        batchOk =
+            all (INet.isActivePairBool net) pairs
+                && batch == INet.stepSeq pairs net
+                && checkBoundary batch
+                && checkBoundary (INet.stepParallelLockFree (reverse pairs) net)
         expOk =
             (case GoIExp.goiExpIsExpLinearCA of LinCA.MkIsExpLinearCA{} -> True)
                 && (case GoIExp.goiExpKleisliCA of CA.MkIsCombinatoryAlgebra{} -> True)
-                && const True GoIExp.skiReducesSound
-                && ( case GoIExp.compileSKINet (HApp (HApp HK HI) HK) of
-                        Just _ -> True
-                        Nothing -> False
+                && ( case (GoIExp.compileSKINet (HApp (HApp HK HI) HK), GoIExp.compileSKINet HI) of
+                        (Just before, Just after) ->
+                            let fuel = foldr (const Succ) Zero [1 .. (512 :: Int)]
+                                src = GoIExp.ETagR (GoIExp.EBase n0)
+                                -- In S K K, K uses the first copy and ignores the second.
+                                dst = Just (GoIExp.ETagL (GoIExp.EPair (GoIExp.CTL GoIExp.CTUnit) (GoIExp.EBase n0)))
+                                direct = Just (GoIExp.ETagL (GoIExp.EPair GoIExp.CTUnit (GoIExp.EBase n0)))
+                                actual = GoIExp.evalExpNet fuel after src
+                             in GoIExp.evalExpNet fuel before src == dst
+                                    && actual == dst
+                                    && GoIExp.evalED src == direct
+                                    && actual /= direct
+                                    && GoIExp.evalExpNet Zero after src == Nothing
+                        _ -> False
                    )
-     in bciOk && inetOk && expOk
+     in bciOk && inetOk && batchOk && expOk
+
+-- These aliases check the proof signatures during compilation.
+_compileBCIIsConOnly ::
+    foreach (t :: HTerm) (net :: INet.INet) ->
+    INet.compileBCIToINet t :~: Just net ->
+    INet.IsConOnly net
+_compileBCIIsConOnly = INet.compileBCIIsConOnly
+
+_compileBCIValidNet ::
+    foreach (t :: HTerm) (net :: INet.INet) ->
+    INet.compileBCIToINet t :~: Just net ->
+    INet.ValidNet net
+_compileBCIValidNet = INet.compileBCIValidNet
+
+_stepPairCommutes ::
+    foreach (net :: INet.INet) (u1 :: INet.CellId) (v1 :: INet.CellId) (u2 :: INet.CellId) (v2 :: INet.CellId) ->
+    INet.ValidNet net ->
+    INet.IsActivePair net u1 v1 ->
+    INet.IsActivePair net u2 v2 ->
+    INet.DisjointPairs (INet.MkActivePair u1 v1) (INet.MkActivePair u2 v2) ->
+    INet.NetEqv
+        (INet.stepPair (INet.MkActivePair u2 v2) (INet.stepPair (INet.MkActivePair u1 v1) net))
+        (INet.stepPair (INet.MkActivePair u1 v1) (INet.stepPair (INet.MkActivePair u2 v2) net))
+_stepPairCommutes = INet.stepPairCommutes
+
+_stepParallelLockFreeEqSeq ::
+    foreach (ps :: [INet.ActivePair]) (net :: INet.INet) ->
+    INet.ValidNet net ->
+    INet.DisjointActiveBatch net ps ->
+    INet.stepParallelLockFree ps net :~: INet.stepSeq ps net
+_stepParallelLockFreeEqSeq = INet.stepParallelLockFreeEqSeq
+
+_skiReducesSound ::
+    forall {t1 :: HTerm} {t2 :: HTerm} {g1 :: GoIExp.GoIExp} {g2 :: GoIExp.GoIExp}.
+    GoIExp.SKIReduces t1 t2 ->
+    GoIExp.CompiledSKI t1 g1 ->
+    GoIExp.CompiledSKI t2 g2 ->
+    GoIExp.GoIExpEqv g1 g2
+_skiReducesSound = GoIExp.skiReducesSound
 
 checkCombinatoryLinearLaws :: Bool
 checkCombinatoryLinearLaws =
