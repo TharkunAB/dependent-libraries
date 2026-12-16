@@ -73,10 +73,9 @@ pre-evaluating linear/affine computation on the CPU:
      unbound variables and unknown definitions before alpha-renaming. Keep
      exhausted references as opaque, closed terms during elimination.
   2. Substitute applied non-linear binders (`countVarUses x body >= 2`).
-     Discard an argument containing an unresolved reference only if its
-     binder has no uses. Alpha-renaming keeps the substitutions capture-free.
-     Keep the other linear and affine redexes in the net. Refuse to emit a
-     graph if any unresolved reference remains.
+     Alpha-renaming keeps the substitutions capture-free. Keep the linear
+     and affine redexes in the net. See Note [Checking Dead GoI Cutoffs] for
+     the check that permits filling a cutoff in the original term.
   3. `fexprToUnreducedFlatINet` emits the exact unreduced `FlatINet` directly
      without compile-time beta-contraction, so the exact same unreduced graph
      can be executed on BOTH `DeltaLoopedTP` (via `flatINetToGoIGraph`) and
@@ -277,8 +276,9 @@ findName onFreeVar onRef = go []
 firstRef :: FExpr -> Maybe String
 firstRef = findName (const Nothing) Just
 
-{- | Eliminate applied non-linear binders and unused arguments with unresolved
-references. See Note [Unreduced Affine/Linear Lowering for Static GoI Execution].
+{- | Eliminate ONLY non-linear binders (@usage >= 2@) in applied lambda spines
+and @let@ bindings by duplicating their argument, leaving every linear or
+affine beta redex (@usage <= 1@) unreduced.
 -}
 elimDupStep :: FExpr -> Fresh -> (FExpr, Bool, Fresh)
 elimDupStep (FLam x b) st0 =
@@ -314,26 +314,70 @@ elimDupStep e@(FApp _ _) st0 =
     matchPairs [] as body st = ([], as, body, False, st)
     matchPairs xs [] body st = (xs, [], body, False, st)
     matchPairs (x : xs) (a : as) body st =
-        case countVarUses x body of
-            0
-                | Just _ <- firstRef a ->
-                    let (xs', as', body', _, st1) = matchPairs xs as body st
-                     in (xs', as', body', True, st1)
-            uses
-                | uses >= 2 ->
-                    let (body', st1) = substFresh x a body st
-                        (xs', as', body'', _, st2) = matchPairs xs as body' st1
-                     in (xs', as', body'', True, st2)
-            _ ->
+        if countVarUses x body >= 2
+            then
+                let (body', st1) = substFresh x a body st
+                    (xs', as', body'', _, st2) = matchPairs xs as body' st1
+                 in (xs', as', body'', True, st2)
+            else
                 let (xs', as', body', ch, st1) = matchPairs xs as body st
                  in (x : xs', a : as', body', ch, st1)
 elimDupStep other st = (other, False, st)
 
-elimDupFix :: Int -> FExpr -> Fresh -> FExpr
-elimDupFix 0 e _ = e
+elimDupFix :: Int -> FExpr -> Fresh -> (FExpr, Fresh)
+elimDupFix 0 e st = (e, st)
 elimDupFix !fuel e st0 =
     let (e', changed, st1) = elimDupStep e st0
-     in if changed then elimDupFix (fuel - 1) e' st1 else e'
+     in if changed then elimDupFix (fuel - 1) e' st1 else (e', st1)
+
+{- Note [Checking Dead GoI Cutoffs]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Treat every surviving reference as an opaque closed leaf. On a separate copy,
+apply capture-free beta steps until all those leaves disappear. A step does
+not inspect a reference, so substitution of any closed pure term for the
+leaves preserves the same beta sequence. The residual expression contains
+no reference to the substituted terms.
+
+Use only affine steps, with zero or one occurrence of the argument. Each
+step reduces the expression size. The fixed fuel bounds the number of steps.
+Reject the graph if the check cannot remove every leaf. This checks the
+pure source expression. GoI and interaction-net execution still rely on
+the translation and the specified observation.
+-}
+
+-- | Check that affine beta steps can remove every opaque unrolling cutoff.
+deadCutoffs :: Int -> FExpr -> Fresh -> Bool
+deadCutoffs fuel e st =
+    case firstRef e of
+        Nothing -> True
+        Just _
+            | fuel > 0
+            , Just (e', st') <- affineStep e st ->
+                deadCutoffs (fuel - 1) e' st'
+        Just _ -> False
+
+-- | Take the leftmost outermost available affine beta step.
+affineStep :: FExpr -> Fresh -> Maybe (FExpr, Fresh)
+affineStep (FApp (FLam x b) a) st
+    | countVarUses x b <= 1 = Just (substFresh x a b st)
+affineStep (FLet x a b) st
+    | countVarUses x b <= 1 = Just (substFresh x a b st)
+affineStep (FApp f a) st = stepChildren FApp f a st
+affineStep (FPair a b) st = stepChildren FPair a b st
+affineStep (FLet x a b) st = stepChildren (FLet x) a b st
+affineStep (FLam x b) st = do
+    (b', st') <- affineStep b st
+    pure (FLam x b', st')
+affineStep _ _ = Nothing
+
+-- | Search the left child before the right child.
+stepChildren :: (FExpr -> FExpr -> FExpr) -> FExpr -> FExpr -> Fresh -> Maybe (FExpr, Fresh)
+stepChildren con a b st =
+    case affineStep a st of
+        Just (a', st') -> Just (con a' b, st')
+        Nothing -> do
+            (b', st') <- affineStep b st
+            pure (con a b', st')
 
 --------------------------------------------------------------------------------
 -- Direct Unreduced Pure FExpr -> FlatINet Emitter (Zero Beta-Contraction)
@@ -485,7 +529,7 @@ bciTermToGoIGraph :: BCITerm -> Either String GoIGraphFlat
 bciTermToGoIGraph term = flatINetToGoIGraph (compileBCIToFlat term)
 
 {- | Unroll closed 'FRef's up to @maxUnroll@ and emit an unreduced pure 'FlatINet'.
-Return an error if any reference remains after binder elimination.
+Return an error if the bounded check cannot remove every unrolling cutoff.
 -}
 fprogToUnreducedFlatINet :: Int -> FProg -> Either String FlatINet
 fprogToUnreducedFlatINet maxUnroll (FProg defs mainExpr) = do
@@ -493,12 +537,19 @@ fprogToUnreducedFlatINet maxUnroll (FProg defs mainExpr) = do
     mapM_ (checkNames . snd) defs
     let (mainA, st1) = alphaExpr [] mainExpr (Fresh 0)
         (unrolled, st2) = unrollRefs maxUnroll defs mainA st1
-        linearized = elimDupFix 64 unrolled st2
+        (linearized, st3) = elimDupFix 64 unrolled st2
     case firstRef linearized of
         Nothing -> fexprToUnreducedFlatINet linearized
-        Just name -> Left (prefix ++ "unroll limit " ++ show maxUnroll ++ " reached for " ++ show name)
+        Just name
+            | deadCutoffs 64 linearized st3 ->
+                let (filled, _) = unrollRefs 1 replacements linearized st3
+                 in fexprToUnreducedFlatINet filled
+            | otherwise -> Left (prefix ++ "unroll limit " ++ show maxUnroll ++ " reached for " ++ show name)
   where
     prefix = "Data.GPU.DeltaVM.Comb: "
+
+    -- Use the smallest closed term at each cutoff that passed the check.
+    replacements = [(name, FLam "x" (FVar "x")) | (name, _) <- defs]
 
     checkNames e = case findName freeVar unknownRef e of
         Nothing -> Right ()
