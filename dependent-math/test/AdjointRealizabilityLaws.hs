@@ -26,7 +26,7 @@ import Data.Logic.Hilbert.OnePoint.Dependent qualified as OnePt
 import Data.Logic.SystemT.Dependent qualified as SysT
 import Data.Nat.Dependent (Nat (..))
 import Data.Realizability.Assembly.Dependent (selfAssembly)
-import Data.Realizability.Assembly.LCCC.Dependent (assemblyToAsmSet)
+import Data.Realizability.Assembly.LCCC.Dependent qualified as Asm
 import Data.Realizability.Assembly.Tripos.Dependent qualified as AsmTri
 import Data.Realizability.SystemT.Dependent qualified as RealSysT
 import Data.Realizability.Topos.Embed.Dependent (asmToRTObj)
@@ -271,6 +271,98 @@ checkRTEquivalence =
                 && checkEquivAt right == (False, False, True)
         _ -> False
 
+-- | The Set graph of the transposition, with its endpoint witness retained.
+data AsmProbeSwap (p :: ProbePoint) (q :: ProbePoint) where
+    MkAsmProbeSwap :: ProbeSwap p q (CComb CK) -> AsmProbeSwap p q
+
+-- | The transposition as a function between restricted Set carriers.
+probeSwapFunction :: Tri.SetFun ProbePoint ProbePoint ProbeSupport ProbeSupport AsmProbeSwap
+probeSwapFunction =
+    Tri.MkSetFun
+        (\point -> case point of
+            SupportLeft -> Tri.MkSomeRelOut SupportRight (MkAsmProbeSwap LeftToRight)
+            SupportRight -> Tri.MkSomeRelOut SupportLeft (MkAsmProbeSwap RightToLeft)
+        )
+        (\_ first second -> case (first, second) of
+            (MkAsmProbeSwap LeftToRight, MkAsmProbeSwap LeftToRight) -> Refl
+            (MkAsmProbeSwap RightToLeft, MkAsmProbeSwap RightToLeft) -> Refl
+        )
+        (\_ edge -> case edge of
+            MkAsmProbeSwap LeftToRight -> SupportRight
+            MkAsmProbeSwap RightToLeft -> SupportLeft
+        )
+
+-- | The chosen assembly has the same support as the PER probe.
+type ProbeAsmReal = AsmTri.CodiscOkReal CombTerm ProbePoint ProbeSupport
+
+-- | Realizability on the pullback of identity along transposition.
+type ProbePullbackReal =
+    Asm.AsmPbReal CombTerm CApp (CComb CK) (CComb CS)
+        ProbePoint ProbeAsmReal ProbePoint ProbeAsmReal ProbePoint
+        (Tri.IdRel ProbePoint) AsmProbeSwap
+
+-- | Realizability on the iterated pullback in the domain of the Σ comparison.
+type ProbeSigmaLeft =
+    Asm.AsmPbReal CombTerm CApp (CComb CK) (CComb CS)
+        ProbePoint ProbeAsmReal (RT.RTPair ProbePoint ProbePoint) ProbePullbackReal ProbePoint
+        AsmProbeSwap (Asm.AsmPbFstGr ProbePoint ProbePoint (:~:))
+
+-- | Realizability on the pullback in the codomain of the Σ comparison.
+type ProbeSigmaRight =
+    Asm.AsmPbReal CombTerm CApp (CComb CK) (CComb CS)
+        ProbePoint ProbeAsmReal ProbePoint ProbeAsmReal ProbePoint
+        (Asm.AsmCompGr ProbePoint ProbePoint ProbePoint AsmProbeSwap (Tri.IdRel ProbePoint)) AsmProbeSwap
+
+-- | Apply the two Σ comparison arrows at a point in the changed fiber.
+-- Check the forward projection and the recovered intermediate point.
+checkSigmaAt ::
+    forall {p :: ProbePoint} {q :: ProbePoint}.
+    ProbeSupport p -> ProbeSupport q -> ProbeSwap p q (CComb CK) -> (Bool, Bool)
+checkSigmaAt point image edge =
+    let k = CComb CK
+        s = CComb CS
+        ca = combTermIsCombinatoryAlgebra
+        identity = AsmTri.codiscOkAsmMor k s ca Tri.idSetFun
+        swap = AsmTri.codiscOkAsmMor k s ca probeSwapFunction
+        lhs :: ProbeSigmaLeft (RT.MkRTPair p (RT.MkRTPair q p)) (CComb CK)
+        lhs =
+            Asm.MkAsmPbReal
+                (AsmTri.MkCodiscOkReal point)
+                (Asm.MkAsmPbReal (AsmTri.MkCodiscOkReal image) (AsmTri.MkCodiscOkReal point)
+                    Tri.MkIdRel (MkAsmProbeSwap edge))
+                (MkAsmProbeSwap edge)
+                (Asm.MkAsmPbFstGr Refl)
+        rhs :: ProbeSigmaRight (RT.MkRTPair p p) (CComb CK)
+        rhs =
+            Asm.MkAsmPbReal (AsmTri.MkCodiscOkReal point) (AsmTri.MkCodiscOkReal point)
+                (Asm.MkAsmCompGr (MkAsmProbeSwap edge) Tri.MkIdRel) (MkAsmProbeSwap edge)
+        middle ::
+            Asm.AsmPbSndGr ProbePoint (RT.RTPair ProbePoint ProbePoint)
+                (Asm.AsmPbEq ProbePoint ProbePoint (:~:) (:~:))
+                (RT.MkRTPair p (RT.MkRTPair q p)) (RT.MkRTPair q p)
+        middle = Asm.MkAsmPbSndGr (Asm.MkAsmPbEq Refl Refl)
+     in case Asm.asmBeckChevalleySigma k s ca identity swap (Asm.MkAsmSliceObj swap) of
+            Asm.MkAsmSliceIso
+                (Asm.MkAsmSliceMor _ _ (Asm.MkAsmSetMor _ _ fTotal _ _ _ fTrack) (Asm.MkAsmSetMorEq fLeg))
+                (Asm.MkAsmSliceMor _ _ (Asm.MkAsmSetMor _ _ bTotal _ _ _ _) _)
+                _
+                _ ->
+                    case (fTotal k lhs, bTotal k rhs) of
+                        (Asm.MkSomeAsmVal fwd, Asm.MkSomeAsmVal (Asm.MkBCSigmaBwdGr _ (MkAsmProbeSwap backEdge) _)) ->
+                            case fLeg k lhs
+                                (Asm.MkAsmCompGr fwd (Asm.MkAsmPbSndGr Refl))
+                                (Asm.MkAsmCompGr middle (Asm.MkAsmPbSndGr Refl)) of
+                                Refl ->
+                                    case fTrack k lhs fwd of
+                                        Asm.MkAsmPbReal _ _ (Asm.MkAsmCompGr (MkAsmProbeSwap frontEdge) Tri.MkIdRel) _ ->
+                                            (targetIsRight frontEdge, targetIsRight backEdge)
+
+-- | In each fiber the intermediate point is its opposite.
+checkAssemblySigma :: Bool
+checkAssemblySigma =
+    checkSigmaAt SupportLeft SupportRight LeftToRight == (True, True)
+        && checkSigmaAt SupportRight SupportLeft RightToLeft == (False, False)
+
 checkRealizability :: Bool
 checkRealizability =
     let kTerm = CComb CK
@@ -293,7 +385,7 @@ checkRealizability =
                         (CComb CK)
                         (CComb CS)
                         combTermIsCombinatoryAlgebra
-                        (assemblyToAsmSet (selfAssembly combTermIsCombinatoryAlgebra)) of
+                        (Asm.assemblyToAsmSet (selfAssembly combTermIsCombinatoryAlgebra)) of
                         _ -> True
                    )
                 && (case RealTri.combTermTripos of Tri.MkTripos{} -> True)
@@ -303,7 +395,7 @@ checkRealizability =
                 && (case AsmTri.skAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.iotaAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.skLoweringTriposGeomBridge of MkExists _ _ -> True)
-     in sysTOk && realOk && checkRTEquivalence
+     in sysTOk && realOk && checkRTEquivalence && checkAssemblySigma
 
 checkAdjointRealizabilityLaws :: Bool
 checkAdjointRealizabilityLaws =
