@@ -16,6 +16,7 @@ import Control.Concurrent.STM.Dependent (
     DTBQueue,
     DTMVar,
     InvTVar,
+    STM,
     atomically,
     capacityDTBQueue,
     flushDTBQueue,
@@ -49,7 +50,7 @@ import Data.Nat.Dependent (LE (..), LTNat, Nat (..), plus (..))
 import Data.Nat.Order.Dependent (decLE, ltZeroSucc)
 import Data.Sigma.Dependent (Sigma (..))
 import Data.Type.Equality.Dependent (U)
-import Prelude (Bool (..), IO, Int, Maybe (..), String, error, otherwise, pure, putStrLn, (-), (<>), (==), (>>=))
+import Prelude (Bool (..), IO, Int, Maybe (..), String, error, otherwise, pure, putStrLn, (-), (<$>), (<>), (==), (>>=))
 
 assertBool :: String -> Bool -> IO ()
 assertBool _ True = pure ()
@@ -63,17 +64,15 @@ type WithinCap limit = \n -> LE n limit
 type PositiveNat :: Nat %U -> Type
 type PositiveNat = \n -> LTNat Zero n
 
--- | Wait for an invariant-checked account to hold at least @Succ Zero@ above @Zero@, then withdraw one.
-withdrawOneKeepingPositive :: InvTVar Nat PositiveNat -> IO Nat
+-- | Wait until the balance is at least two, then withdraw one.
+withdrawOneKeepingPositive :: InvTVar Nat PositiveNat -> STM Nat
 withdrawOneKeepingPositive acc =
-    atomically
-        ( waitUpdateInvTVar
-            acc
-            ( \bal _ -> case bal of
-                Zero -> Nothing
-                Succ Zero -> Nothing
-                Succ (Succ rest) -> Just (Succ rest, Pair (Succ rest) ltZeroSucc)
-            )
+    waitUpdateInvTVar
+        acc
+        ( \bal _ -> case bal of
+            Zero -> Nothing
+            Succ Zero -> Nothing
+            Succ (Succ rest) -> Just (Succ rest, Pair (Succ rest) ltZeroSucc)
         )
 
 -- | Deposit one unit into a strictly positive account, preserving positivity.
@@ -125,15 +124,30 @@ main = do
     Pair afterInc _ <- atomically (readInvTVar capVar)
     assertBool "InvTVar balance after increment" (afterInc == two)
 
-    -- 2. Concurrent InvTVar test: withdrawal blocks via retry until another thread deposits
+    -- 2. Check retry before the deposit and success after it.
+    retryAcc <- newInvTVarIO @PositiveNat one ltZeroSucc
+    let tryWithdraw = (Just <$> withdrawOneKeepingPositive retryAcc) `orElse` pure Nothing
+    disabled <- atomically tryWithdraw
+    assertBool "InvTVar disabled withdrawal retries" (disabled == Nothing)
+    Pair afterRetry _ <- readInvTVarIO retryAcc
+    assertBool "InvTVar retry leaves balance unchanged" (afterRetry == one)
+    depositOnePositive retryAcc
+    enabled <- atomically tryWithdraw
+    assertBool "InvTVar enabled withdrawal returns balance" (enabled == Just one)
+    Pair afterWithdrawal positive <- readInvTVarIO retryAcc
+    assertBool "InvTVar balance after withdrawal" (afterWithdrawal == one)
+    case positive of
+        LESucc LEZero -> pure ()
+
+    -- Run the same withdrawal and deposit in separate threads.
     posAcc <- newInvTVarIO @PositiveNat one ltZeroSucc
     resultVar <- newEmptyDTMVarIO
-    _ <- forkIO (withdrawOneKeepingPositive posAcc >>= \remBal -> atomically (putDTMVar resultVar remBal))
+    _ <- forkIO (atomically (withdrawOneKeepingPositive posAcc) >>= \remBal -> atomically (putDTMVar resultVar remBal))
     depositOnePositive posAcc
     remBal <- atomically (takeDTMVar resultVar)
-    assertBool "InvTVar concurrent retry wakeup" (remBal == one)
+    assertBool "InvTVar concurrent withdrawal result" (remBal == one)
     Pair finalPos _ <- readInvTVarIO posAcc
-    assertBool "InvTVar positivity preserved" (finalPos == one)
+    assertBool "InvTVar concurrent final balance" (finalPos == one)
 
     -- 3. DTMVar single-thread, swap, and orElse fallback
     mv1 <- newEmptyDTMVarIO @Int
