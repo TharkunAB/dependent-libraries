@@ -104,9 +104,12 @@ import Control.Monad.Trans.State.Dependent (
     runStateT,
  )
 import Control.Monad.Trans.Writer.Dependent (
+    MappendOp,
+    PassAccPair,
     PassOp,
     TellOp,
     TellSeq,
+    UnWriterTSpec,
     WriterT (..),
     WriterTEq (..),
     WriterTSpec,
@@ -179,15 +182,12 @@ type EmitSpec a w x =
         (TellOp @[Bool] @Identity w)
         (TellSeq @[Bool] @Identity @a (PureOp (WriterT [Bool] Identity) a x))
 
--- | Applying pass changes the local log and preserves the incoming prefix.
+-- | Transform the local log and keep the prefix in the result of the pass step.
 passLocalLog ::
-    WriterTEq
-        [Bool]
-        Identity
-        Bool
-        (PassOp @[Bool] @Identity @Bool (EmitSpec (Bool, [Bool] %U -> [Bool]) '[True] '(True, ReplacePassLog)))
-        (EmitSpec Bool '[False] True)
-passLocalLog = MkWriterTEq (\_ -> Refl)
+    foreach (acc :: [Bool]) ->
+    PureOp Identity (Bool, [Bool]) (PassAccPair [Bool] Bool acc '( '(True, ReplacePassLog), '[True]))
+        :~: PureOp Identity (Bool, [Bool]) '(True, MappendOp [Bool] acc '[False])
+passLocalLog _ = Refl
 
 main :: IO ()
 main = do
@@ -433,8 +433,17 @@ main = do
         "WriterT pass"
         (runIdentity (runWriterT (pass (mSeq (tell l1) (mPure (two, id))))) == (two, [one]))
 
-    case passLocalLog of
-        MkWriterTEq eq -> case eq [True, False] of Refl -> pure ()
+    case
+        ( passLocalLog ::
+            foreach (acc :: [Bool]) ->
+            UnWriterTSpec
+                (PassOp @[Bool] @Identity @Bool (EmitSpec (Bool, [Bool] %U -> [Bool]) '[True] '(True, ReplacePassLog)))
+                acc
+                :~: UnWriterTSpec (EmitSpec Bool '[False] True) acc
+        )
+            [True, False]
+      of
+        Refl -> pure ()
     let localAction = mSeq (tell [True]) (mPure (True, \_ -> [False]))
     assertBool
         "WriterT pass changes only the local log"
