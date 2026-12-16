@@ -1,10 +1,10 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 
-module PiTransposeLaws (checkPiTransposeRepresentative) where
+module PiTransposeLaws (checkPiForwardRepresentative, checkPiTransposeRepresentative) where
 
 import Data.Category.Tripos.Dependent
-import Data.Category.Tripos.LCCC.Dependent (AWCRel (..), triPullPiBwdCong)
+import Data.Category.Tripos.LCCC.Dependent (ACWRel (..), AWCRel (..), triPullPiBwdCong, triPullPiFwdCong)
 import Data.Category.Tripos.Topos.Dependent
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 
@@ -164,3 +164,148 @@ checkPiTransposeRepresentative :: Bool
 checkPiTransposeRepresentative =
     readBoth TrueValue FalseValue == (True, False)
         && readBoth FalseValue TrueValue == (False, True)
+
+-- Two presentations of a graph on the pullback of Bool -> 1.
+data Forward tag (f :: Bool) (t :: Bool) (p :: Output) (u :: Bool) where
+    OnFalse :: tag -> Forward tag f t (MkTriPair (MkTriPair MkTriUnit False) f) u
+    OnTrue :: tag -> Forward tag f t (MkTriPair (MkTriPair MkTriUnit True) t) u
+
+data Terminal (p :: TriPair Bool TriUnit) (u :: Bool) where
+    Terminal :: Terminal (MkTriPair w MkTriUnit) u
+
+data Selected (s :: Section) (u :: Bool) where
+    Selected :: Selected (SectionAt v) u
+
+type Imp i phi psi = LocImp Bool (:~:) i phi psi
+type Pairing = TriPair Bool Product
+type Swapped rel = R FiberInput Output (ACWRel TriUnit Bool Bool) rel
+type AtInput rel = R Evaluate FiberInput (Proj12Rel Fiber Bool Section) (Swapped rel)
+type BothWays rel = M Evaluate (Imp Evaluate (AtInput rel) EvaluateAt) (Imp Evaluate EvaluateAt (AtInput rel))
+type AtAll rel = LocForall Bool (:~:) Evaluate WSection Evaluating (Proj23Rel Fiber Bool Section) (BothWays rel)
+type Diagonal = R WSection (TriPair Bool Bool) (DiagFstRel Bool Section) Same
+type Admissible = R WSection Section (SndRel Bool Section) Selected
+type Supported = M WSection Diagonal Admissible
+type SectionGraph rel = M WSection Supported (AtAll rel)
+type BaseLeg = R Pairing (TriPair Bool TriUnit) (PairFRel Bool TriUnit Section) Terminal
+type SectionLeg rel = R Pairing WSection (PairGRel Bool TriUnit Section) (SectionGraph rel)
+type ForwardGraph rel = M Pairing BaseLeg (SectionLeg rel)
+
+forwardLamSpec ::
+    forall rel.
+    TriLamSpec
+        (LocProp Bool)
+        (LocMeetGraph Bool (:~:))
+        (LocImpGraph Bool (:~:))
+        (LocReidxGraph Bool (:~:))
+        (LocForallGraph Bool (:~:))
+        Fiber
+        Bool
+        (PairSupport TriUnit Bool)
+        (AllOk Bool)
+        Same
+        Selected
+        EvalAt
+        (Swapped rel)
+        Diagonal
+        Admissible
+        Supported
+        (AtInput rel)
+        EvaluateAt
+        (Imp Evaluate (AtInput rel) EvaluateAt)
+        (Imp Evaluate EvaluateAt (AtInput rel))
+        (BothWays rel)
+        (AtAll rel)
+        (SectionGraph rel)
+forwardLamSpec =
+    MkTriLamSpec
+        MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph MkLocReidxGraph MkLocReidxGraph
+        (MkTriIffSpec MkLocImpGraph MkLocImpGraph MkLocMeetGraph)
+        MkLocForallGraph MkLocMeetGraph
+
+forwardPairSpec ::
+    TriPairMorSpec
+        (LocProp Bool)
+        (LocMeetGraph Bool (:~:))
+        (LocReidxGraph Bool (:~:))
+        Bool TriUnit Section
+        (AllOk Bool) (AllOk TriUnit) (AllOk Section)
+        Terminal (SectionGraph rel) BaseLeg (SectionLeg rel) (ForwardGraph rel)
+forwardPairSpec = MkTriPairMorSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph
+
+forwardRepresentatives ::
+    TriMorEq
+        (LocProp Bool) (LocEnt Bool (:~:))
+        (TriPair TriUnit Bool) (PairSupport TriUnit Bool) Bool (AllOk Bool)
+        (Forward Direct f t) (Forward Routed f t)
+forwardRepresentatives =
+    MkPreEquiv
+        (MkLocEnt (\_ (MkSatDown Refl edge) -> case edge of
+            OnFalse Direct -> MkSatDown Refl (OnFalse Routed)
+            OnTrue Direct -> MkSatDown Refl (OnTrue Routed)))
+        (MkLocEnt (\_ (MkSatDown Refl edge) -> case edge of
+            OnFalse Routed -> MkSatDown Refl (OnFalse Direct)
+            OnTrue Routed -> MkSatDown Refl (OnTrue Direct)))
+
+-- Construct the section graph independently of the congruence proof.
+makeForward ::
+    forall rel w v.
+    (forall a y. rel (MkTriPair (MkTriPair a w) y) True -> (a :~: MkTriUnit, y :~: v)) ->
+    rel (MkTriPair (MkTriPair MkTriUnit w) v) True ->
+    Value v ->
+    Holds (ForwardGraph rel (MkTriPair w (MkTriPair MkTriUnit (SectionAt v))))
+makeForward picks edge value =
+    let base = MkSatDown Refl (MkLocReidx MkPairFRel (MkSatDown Refl Terminal))
+        diag = MkSatDown Refl (MkLocReidx MkDiagFstRel (MkSatDown Refl Same))
+        available = MkSatDown Refl (MkLocReidx MkSndRel (MkSatDown Refl Selected))
+        supported = MkSatDown Refl (MkLocMeet diag available)
+        sections :: Holds (AtAll rel (MkTriPair w (SectionAt v)))
+        sections =
+            MkSatDown Refl (MkLocForall (\Refl (MkTripleOk (MkPairOk _ _) _ _) MkProj23Rel ->
+                let into = MkLocImp (\Refl (MkSatDown Refl (MkLocReidx MkProj12Rel (MkSatDown Refl (MkLocReidx MkACWRel (MkSatDown Refl h))))) ->
+                        case picks h of
+                            (Refl, Refl) -> MkSatDown Refl (MkLocReidx MkProj13Rel (MkSatDown Refl (MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr (SectionMember value)))))))
+                    out = MkLocImp (\Refl (MkSatDown Refl (MkLocReidx MkProj13Rel (MkSatDown Refl (MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr (SectionMember _))))))) ->
+                        MkSatDown Refl (MkLocReidx MkProj12Rel (MkSatDown Refl (MkLocReidx MkACWRel (MkSatDown Refl edge)))))
+                 in MkSatDown Refl (MkLocMeet (MkSatDown Refl into) (MkSatDown Refl out))))
+        selected = MkSatDown Refl (MkLocReidx MkPairGRel (MkSatDown Refl (MkLocMeet supported sections)))
+     in MkSatDown Refl (MkLocMeet base selected)
+
+-- Read the new graph by applying its forward implication to a fresh edge.
+readForward ::
+    forall rel w v.
+    rel (MkTriPair (MkTriPair MkTriUnit w) v) True ->
+    Holds (ForwardGraph rel (MkTriPair w (MkTriPair MkTriUnit (SectionAt v)))) ->
+    Bool
+readForward edge (MkSatDown Refl (MkLocMeet _ (MkSatDown Refl (MkLocReidx MkPairGRel (MkSatDown Refl (MkLocMeet _ (MkSatDown Refl (MkLocForall section)))))))) =
+    let point = MkTripleOk (MkPairOk MkAllOk MkAllOk) MkAllOk MkAllOk
+        input :: Holds (AtInput rel (MkTriTriple (MkTriPair MkTriUnit v) w (SectionAt v)))
+        input = MkSatDown Refl (MkLocReidx MkProj12Rel (MkSatDown Refl (MkLocReidx MkACWRel (MkSatDown Refl edge))))
+     in case section Refl point MkProj23Rel of
+            MkSatDown Refl (MkLocMeet (MkSatDown Refl (MkLocImp into)) _) ->
+                case into Refl input of
+                    MkSatDown Refl (MkLocReidx MkProj13Rel (MkSatDown Refl (MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr (SectionMember v)))))) ->
+                        case v of
+                            FalseValue -> False
+                            TrueValue -> True
+
+readForwardBoth :: forall f t. Value f -> Value t -> (Bool, Bool)
+readForwardBoth first second =
+    let proof =
+            triPullPiFwdCong boolTripos MkLocReidxGraph MkLocReidxGraph
+                (forwardLamSpec @(Forward Direct f t))
+                (forwardLamSpec @(Forward Routed f t))
+                forwardPairSpec forwardPairSpec forwardRepresentatives
+        point = MkPairOk MkAllOk (MkPairOk MkAllOk MkAllOk)
+        sourceFalse = makeForward (\(OnFalse Direct) -> (Refl, Refl)) (OnFalse Direct) first
+        sourceTrue = makeForward (\(OnTrue Routed) -> (Refl, Refl)) (OnTrue Routed) second
+     in case proof of
+            MkPreEquiv (MkLocEnt fwd) (MkLocEnt bwd) ->
+                ( readForward (OnFalse Routed) (fwd point sourceFalse)
+                , readForward (OnTrue Direct) (bwd point sourceTrue)
+                )
+
+-- | Force both graph entailments on the switch and on the identity.
+checkPiForwardRepresentative :: Bool
+checkPiForwardRepresentative =
+    readForwardBoth TrueValue FalseValue == (True, False)
+        && readForwardBoth FalseValue TrueValue == (False, True)

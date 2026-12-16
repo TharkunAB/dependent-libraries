@@ -12,6 +12,7 @@ module Data.Category.Tripos.LCCC.Product.Transpose.Dependent (
     triPiSliceFstEq,
     triPullPiLamMor,
     triPullPiFwd,
+    triPullPiFwdCong,
     triPiKToQ,
     triPiK2ToQSec,
     triPiK2EvToFib,
@@ -1036,6 +1037,105 @@ triPullPiFwd tp pc morF morP morQ prodAW fstAW sndAW spFFst spQSnd eqSp spP1 pro
                                     (triAssoc tp morHat inclM fstM spIH spProj spProjHat spFstIH)
                                     (triMorEqTrans tp (triCompCong tp spFstIH spFstPair (triIdLeft tp morHat spIH) (triMorEqRefl tp)) (triProdBeta1 tp morQ morLam prodBP fstSp pairSp spFstPair))
             }
+
+-- | Equivalent input graphs give equivalent forward transposes for fixed
+-- pullback, power object and dependent product choices. The two pairing specs
+-- index the actual output graphs of 'triPullPiFwd'. Restriction to the
+-- subobject of sections preserves each graph.
+triPullPiFwdCong ::
+    forall
+        {prop :: Type}
+        {ent :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> Type}
+        {meetR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {impR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {reidxR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop j -> TPred prop i -> Type}
+        {exR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {allR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {tr :: TPred prop prop}
+        {a :: Type}
+        {c :: Type}
+        {w :: Type}
+        {b :: Type}
+        {okA :: a -> Type}
+        {okC :: c -> Type}
+        {okW :: w -> Type}
+        {okB :: b -> Type}
+        {eqW :: TPred prop (TriPair w w)}
+        {domP :: TPred prop (TPred prop (TriPair a c))}
+        {evTr :: TPred prop (TriPair (TriPair a c) (TPred prop (TriPair a c)))}
+        {relQ :: TPred prop (TriPair w b)}
+        {h :: TPred prop (TriPair (TriPair a w) c)}
+        {h' :: TPred prop (TriPair (TriPair a w) c)}
+        {hs :: TPred prop (TriPair (TriPair a c) w)}
+        {hs' :: TPred prop (TriPair (TriPair a c) w)}
+        {w0} {d0} {wd} {r12} {ev13} {im1} {im2} {iff} {aLam} {lam}
+        {w0'} {d0'} {wd'} {r12'} {ev13'} {im1'} {im2'} {iff'} {aLam'} {lam'}
+        {qLeg} {sLeg} {paired} {qLeg'} {sLeg'} {paired'}.
+    Tripos prop ent meetR impR reidxR exR allR tr ->
+    reidxR (TriPair (TriPair a c) w) (TriPair (TriPair a w) c) (PairOk (TriPair a c) w (PairOk a c okA okC) okW) (PairOk (TriPair a w) c (PairOk a w okA okW) okC) (ACWRel a c w) h hs ->
+    reidxR (TriPair (TriPair a c) w) (TriPair (TriPair a w) c) (PairOk (TriPair a c) w (PairOk a c okA okC) okW) (PairOk (TriPair a w) c (PairOk a w okA okW) okC) (ACWRel a c w) h' hs' ->
+    TriLamSpec prop meetR impR reidxR allR (TriPair a c) w (PairOk a c okA okC) okW eqW domP evTr hs w0 d0 wd r12 ev13 im1 im2 iff aLam lam ->
+    TriLamSpec prop meetR impR reidxR allR (TriPair a c) w (PairOk a c okA okC) okW eqW domP evTr hs' w0' d0' wd' r12' ev13' im1' im2' iff' aLam' lam' ->
+    TriPairMorSpec prop meetR reidxR w b (TPred prop (TriPair a c)) okW okB (AllOk (TPred prop (TriPair a c))) relQ lam qLeg sLeg paired ->
+    TriPairMorSpec prop meetR reidxR w b (TPred prop (TriPair a c)) okW okB (AllOk (TPred prop (TriPair a c))) relQ lam' qLeg' sLeg' paired' ->
+    TriMorEq prop ent (TriPair a w) (PairOk a w okA okW) c okC h h' ->
+    TriMorEq prop ent w okW (TriPair b (TPred prop (TriPair a c))) (PairOk b (TPred prop (TriPair a c)) okB (AllOk (TPred prop (TriPair a c)))) paired paired'
+triPullPiFwdCong tp rH rH' (MkTriLamSpec rW rD wd rR rEv iff allL lam) (MkTriLamSpec rW' rD' wd' rR' rEv' iff' allL' lam') pair pair' eqH =
+    let acw = acwSetFun @a @c @w @okA @okC @okW
+        p12 = proj12SetFun @(TriPair a c) @w @(TPred prop (TriPair a c)) @(PairOk a c okA okC) @okW @(AllOk (TPred prop (TriPair a c)))
+        p13 = proj13SetFun @(TriPair a c) @w @(TPred prop (TriPair a c)) @(PairOk a c okA okC) @okW @(AllOk (TPred prop (TriPair a c)))
+        p23 = proj23SetFun @(TriPair a c) @w @(TPred prop (TriPair a c)) @(PairOk a c okA okC) @okW @(AllOk (TPred prop (TriPair a c)))
+        diagW = diagFstSetFun @w @(TPred prop (TriPair a c)) @okW @(AllOk (TPred prop (TriPair a c)))
+        sndS = sndSetFun @w @(TPred prop (TriPair a c)) @okW @(AllOk (TPred prop (TriPair a c)))
+        reflW = hpRefl (trFiber tp @(TriPair w w) @(PairOk w w okW okW)) (allOk @eqW)
+        reflEv = hpRefl (trFiber tp @(TriPair (TriPair a c) (TPred prop (TriPair a c))) @(PairOk (TriPair a c) (TPred prop (TriPair a c)) (PairOk a c okA okC) (AllOk (TPred prop (TriPair a c))))) (allOk @evTr)
+        reflD = hpRefl (trFiber tp @(TPred prop (TriPair a c)) @(AllOk (TPred prop (TriPair a c)))) (allOk @domP)
+        rToR' = trReidxMono tp p12 rR rR' (trReidxMono tp acw rH rH' (preFwd eqH))
+        r'ToR = trReidxMono tp p12 rR' rR (trReidxMono tp acw rH' rH (preBwd eqH))
+        evToEv' = trReidxMono tp p13 rEv rEv' reflEv
+        ev'ToEv = trReidxMono tp p13 rEv' rEv reflEv
+        wdToWd' = triMeetCong tp wd wd' (trReidxMono tp diagW rW rW' reflW) (trReidxMono tp sndS rD rD' reflD)
+        wd'ToWd = triMeetCong tp wd' wd (trReidxMono tp diagW rW' rW reflW) (trReidxMono tp sndS rD' rD reflD)
+        allToAll' = triposForallMono tp p23 allL allL' (transportIff tp iff iff' rToR' r'ToR evToEv' ev'ToEv)
+        all'ToAll = triposForallMono tp p23 allL' allL (transportIff tp iff' iff r'ToR rToR' ev'ToEv evToEv')
+     in triSigmaPullFwdCong tp pair pair'
+            (MkPreEquiv (triMeetCong tp lam lam' wdToWd' allToAll') (triMeetCong tp lam' lam wd'ToWd all'ToAll))
+
+-- | Transport both implications along changes to their two predicates.
+transportIff ::
+    forall
+        {prop :: Type}
+        {ent :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> Type}
+        {meetR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {impR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {reidxR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop j -> TPred prop i -> Type}
+        {exR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {allR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {tr :: TPred prop prop}
+        {i :: Type}
+        {okI :: i -> Type}
+        {p} {q} {p'} {q'} {pq} {qp} {pq'} {qp'} {iff} {iff'}.
+    Tripos prop ent meetR impR reidxR exR allR tr ->
+    TriIffSpec prop meetR impR i okI p q pq qp iff ->
+    TriIffSpec prop meetR impR i okI p' q' pq' qp' iff' ->
+    ent i okI p p' ->
+    ent i okI p' p ->
+    ent i okI q q' ->
+    ent i okI q' q ->
+    ent i okI iff iff'
+transportIff tp from to pp' p'p qq' q'q =
+    let hp = trFiber tp @i @okI
+     in case (hpMeet hp (allOk @iff) (allOk @p'), hpMeet hp (allOk @iff) (allOk @q')) of
+            (MkSomeMeet _ mp _, MkSomeMeet _ mq _) ->
+                let p = hpTrans hp (triMeetR tp mp) p'p
+                    q = hpTrans hp (triMeetR tp mq) q'q
+                 in triIffIntro
+                        tp
+                        to
+                        mp
+                        (hpTrans hp (triIffElimL tp from (triMeetL tp mp) p) qq')
+                        mq
+                        (hpTrans hp (triIffElimR tp from (triMeetL tp mq) q) pp')
 
 -- Auxiliary projections for triPullPiBwd (plain Type parameters for strict positivity).
 data PiKToQSecRel (w :: Type) (b :: Type) (s :: Type) (p :: TriPair w (TriPair b s)) (t :: TriTriple w (TriPair b s) b) where

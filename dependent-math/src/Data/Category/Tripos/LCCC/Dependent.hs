@@ -23,8 +23,7 @@ over a 'Tripos' with 'HasPowerCarrier':
 
 The two sum naturality laws use the given pullback specifications.
 Comparing different choices of pullback requires comparison maps.
-The backward product transpose preserves equivalent arrow graphs for the
-same projection and evaluation predicate. Product naturality and comparisons
+Both product transposes preserve equivalent arrow graphs at fixed choices. Product naturality and comparisons
 of different pullback choices require further laws.
 
 See Note [Locally cartesian closed structure on Set[P]] and
@@ -95,6 +94,7 @@ module Data.Category.Tripos.LCCC.Dependent (
     triPiSliceFstEq,
     triPullPiLamMor,
     triPullPiFwd,
+    triPullPiFwdCong,
     triPiKToQ,
     triPiK2ToQSec,
     triPiK2EvToFib,
