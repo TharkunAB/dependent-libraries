@@ -151,6 +151,12 @@ library
     Data.Retained.Dependent
     Data.Syntax.DeBruijn.Dependent
 
+  other-modules:
+    Data.Category.Tripos.LCCC.Product.Dependent
+    Data.Category.Tripos.LCCC.Product.Transpose.Dependent
+    Data.Category.Tripos.LCCC.Slice.Dependent
+    Data.Category.Tripos.LCCC.Subobject.Dependent
+
   hs-source-dirs: src
   default-language: GHC2024
   ghc-options:
