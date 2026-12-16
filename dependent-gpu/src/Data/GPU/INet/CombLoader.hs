@@ -39,16 +39,15 @@ import Data.Word (Word32)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Bracket-abstracted combinator graphs use chains of `S`, `B`, `C`, `S'`, `B'`,
 `C'`, `C'B`, `Z`, `P`, `R`, `O`, `U`, `A`, `J`, `K2`, `K3`, `K4`, `K`, and `I`
-to route bound variables. A finite non-recursive combinator skeleton without
-`Y` or `FRef` is strongly normalizing under beta-reduction.
+to route bound variables. Simply typed combinator terms without recursion
+are strongly normalizing under beta-reduction. The loader does not check
+simple types. A finite untyped term without `Y` can still diverge, for
+example when `S I I` is applied to itself.
 
-`combModuleToFProg` evaluates each definition's non-recursive combinator
-skeleton via higher-order abstract syntax (`HOAS`) directly into crisp `FExpr`
-lambdas before handing the resulting `FProg` to `Data.GPU.INet.Compile`.
-Top-level `Y F` definitions become recursive `FRef` definitions whose inner
-recursive lambdas are automatically wrapped in lazy `CLO` closures by
-`Data.GPU.INet.Compile`, ensuring call-by-need termination on Scott-encoded
-ADTs (`Bool`, `Nat`, `Vec`, `List`, `Maybe`, `Either`).
+`combModuleToFProg` uses higher-order abstract syntax (`HOAS`) to simplify
+each definition's local applications to `FExpr` lambdas. Top-level `Y F`
+definitions become recursive `FRef` definitions. `Data.GPU.INet.Compile`
+wraps their inner recursive lambdas in lazy `CLO` closures.
 -}
 
 --------------------------------------------------------------------------------
@@ -408,7 +407,6 @@ hComb op = case op of
 
 hPrim :: String -> HVal
 hPrim p = case p of
-    "seq" -> HLam (\_ -> HLam (\y -> y))
     "==" ->
         HLam $ \x ->
             HLam $ \y ->
@@ -544,8 +542,7 @@ reifyNeu st0 (HNFix hvF) =
 
 supportedHardwarePrims :: [String]
 supportedHardwarePrims =
-    [ "seq"
-    , "=="
+    [ "=="
     , "/="
     , "<"
     , "<="
@@ -589,11 +586,12 @@ validateExprForMode mode = go
         PureCombinators ->
             Left ("PureCombinators mode forbids hardware character literal " ++ show c ++ " (pass HardwarePrimops / --primops)")
         HardwarePrimops -> Right ()
+    -- FExpr has no operation to demand an arbitrary operand to WHNF.
+    go (LCPrim "seq") =
+        Left "Data.GPU.INet.CombLoader: seq requires evaluation to WHNF, which interaction-net lowering does not support"
     go (LCPrim p) = case mode of
-        PureCombinators
-            | p == "seq" -> Right ()
-            | otherwise ->
-                Left ("PureCombinators mode forbids hardware primitive " ++ show p ++ " (pass HardwarePrimops / --primops)")
+        PureCombinators ->
+            Left ("PureCombinators mode forbids hardware primitive " ++ show p ++ " (pass HardwarePrimops / --primops)")
         HardwarePrimops
             | p `elem` supportedHardwarePrims -> Right ()
             | otherwise -> Left ("Data.GPU.INet.CombLoader: unsupported primitive " ++ show p)
