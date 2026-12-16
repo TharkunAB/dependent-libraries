@@ -6,6 +6,7 @@ module PiTransposeLaws (checkPiAction, checkPiForwardRepresentative, checkPiTran
 import Data.Category.Tripos.Dependent
 import Data.Category.Tripos.LCCC.Dependent
 import Data.Category.Tripos.Topos.Dependent
+import Data.Kind (Type)
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 import qualified SigmaNaturalityLaws as Sigma
 
@@ -332,6 +333,136 @@ readPiTransport input source (MkLocEnt transport) inspectTarget point =
                                     case transport inputOutput before of
                                         MkSatDown Refl after -> after `seq` inspectTarget after `seq` Sigma.pointValue result
 
+-- The localic constructors determine the result predicates of these
+-- composition and pullback specifications.
+type LocalComp x y z okX okY okZ f g =
+    E (TriTriple x y z) (TriPair x z) (TripleOk x y z okX okY okZ) (Proj13Rel x y z)
+        (M (TriTriple x y z)
+            (R (TriTriple x y z) (TriPair x y) (Proj12Rel x y z) f)
+            (R (TriTriple x y z) (TriPair y z) (Proj23Rel x y z) g))
+
+type LocalProdEq a w ea ew =
+    M (TriPair (TriPair a w) (TriPair a w))
+        (R (TriPair (TriPair a w) (TriPair a w)) (TriPair a a) (PPFstRel a w) ea)
+        (R (TriPair (TriPair a w) (TriPair a w)) (TriPair w w) (PPSndRel a w) ew)
+
+type LocalPbEq a w ea ew domain =
+    M (TriPair (TriPair a w) (TriPair a w)) (LocalProdEq a w ea ew) domain
+
+type LocalFst a w ea ew =
+    M (TriPair (TriPair a w) a)
+        (R (TriPair (TriPair a w) a) (TriPair a a) (PFstXRel a w) ea)
+        (R (TriPair (TriPair a w) a) (TriPair w w) (PFstYRel a w) ew)
+
+type LocalSnd a w ea ew =
+    M (TriPair (TriPair a w) w)
+        (R (TriPair (TriPair a w) w) (TriPair a a) (PSndXRel a w) ea)
+        (R (TriPair (TriPair a w) w) (TriPair w w) (PSndYRel a w) ew)
+
+type LocalP1 a w okA okW ea ew domain =
+    LocalComp (TriPair a w) (TriPair a w) a (PairOk a w okA okW) (PairOk a w okA okW) okA
+        (LocalPbEq a w ea ew domain) (LocalFst a w ea ew)
+
+type LocalP2 a w okA okW ea ew domain =
+    LocalComp (TriPair a w) (TriPair a w) w (PairOk a w okA okW) (PairOk a w okA okW) okW
+        (LocalPbEq a w ea ew domain) (LocalSnd a w ea ew)
+
+type LocalPair x a v f g =
+    M (TriPair x (TriPair a v))
+        (R (TriPair x (TriPair a v)) (TriPair x a) (PairFRel x a v) f)
+        (R (TriPair x (TriPair a v)) (TriPair x v) (PairGRel x a v) g)
+
+type LocalPull a w v okA okW okV ea ew domain u =
+    LocalPair (TriPair a w) a v
+        (LocalP1 a w okA okW ea ew domain)
+        (LocalComp (TriPair a w) w v (PairOk a w okA okW) okW okV
+            (LocalP2 a w okA okW ea ew domain) u)
+
+type LocalBwd a c w s okA okC okW select ev =
+    R (TriPair (TriPair a w) c) (TriPair (TriPair a c) w) (AWCRel a w c)
+        (E (TriTriple (TriPair a c) w s) (TriPair (TriPair a c) w)
+            (TripleOk (TriPair a c) w s (PairOk a c okA okC) okW (AllOk s))
+            (Proj12Rel (TriPair a c) w s)
+            (M (TriTriple (TriPair a c) w s)
+                (R (TriTriple (TriPair a c) w s) (TriPair w s) (Proj23Rel (TriPair a c) w s) select)
+                (R (TriTriple (TriPair a c) w s) (TriPair (TriPair a c) s) (Proj13Rel (TriPair a c) w s) ev)))
+
+-- | Introduce evidence at the current world of the discrete localic tripos.
+here :: p u -> SatDown Bool (:~:) p u
+here = MkSatDown Refl
+
+-- | Eliminate a downward witness over discrete worlds.
+unHere :: SatDown Bool (:~:) p u -> p u
+unHere (MkSatDown Refl edge) = edge
+
+-- | Introduce an edge of the actual localic composition predicate.
+localCompEdge ::
+    TripleOk x y z okX okY okZ (MkTriTriple x0 y0 z0) ->
+    SatDown Bool (:~:) (f (MkTriPair x0 y0)) world ->
+    SatDown Bool (:~:) (g (MkTriPair y0 z0)) world ->
+    SatDown Bool (:~:) (LocalComp x y z okX okY okZ f g (MkTriPair x0 z0)) world
+localCompEdge points f g =
+    here (MkLocExists points MkProj13Rel
+        (here (MkLocMeet (here (MkLocReidx MkProj12Rel f)) (here (MkLocReidx MkProj23Rel g)))))
+
+-- | With the selected localic predicates, the backward transpose of an
+-- arbitrary slice arrow agrees with the counit after its pullback.
+localPiCounit ::
+    forall {a} {c} {w} {v} {s} {okA :: a -> Type} {okC :: c -> Type} {okW :: w -> Type} {okV :: v -> Type}
+        {ea} {ew} {ev} {ec} {domain} {u} {sndV} {membership}.
+    Sigma.Morphism w okW ew v okV ev u ->
+    Sigma.Morphism (TriPair a w) (PairOk a w okA okW) (LocalPbEq a w ea ew domain) c okC ec
+        (LocalBwd a c w s okA okC okW (LocalComp w v s okW okV (AllOk s) u sndV) membership) ->
+    Sigma.Morphism (TriPair a w) (PairOk a w okA okW) (LocalPbEq a w ea ew domain) c okC ec
+        (LocalComp (TriPair a w) (TriPair a v) c (PairOk a w okA okW) (PairOk a v okA okV) okC
+            (LocalPull a w v okA okW okV ea ew domain u)
+            (LocalBwd a c v s okA okC okV (LocalComp v v s okV okV (AllOk s) ev sndV) membership)) ->
+    TriMorEq (LocProp Bool) (LocEnt Bool (:~:)) (TriPair a w) (PairOk a w okA okW) c okC
+        (LocalBwd a c w s okA okC okW (LocalComp w v s okW okV (AllOk s) u sndV) membership)
+        (LocalComp (TriPair a w) (TriPair a v) c (PairOk a w okA okW) (PairOk a v okA okV) okC
+            (LocalPull a w v okA okW okV ea ew domain u)
+            (LocalBwd a c v s okA okC okV (LocalComp v v s okV okV (AllOk s) ev sndV) membership))
+localPiCounit u source target =
+    case (tmStrictL source MkLocReidxGraph, tmStrictR u MkLocReidxGraph) of
+        (MkLocEnt sourceSupport, MkLocEnt sectionSupport) ->
+            triMorEqFromLeft boolTripos source target $
+                MkLocEnt $ \points@(MkPairOk input@(MkPairOk aPoint wPoint) cPoint) edge ->
+                    case (unHere (sourceSupport points edge), unHere edge) of
+                        (MkLocReidx MkDiagFstRel diagonal, MkLocReidx MkAWCRel selected) ->
+                            case unHere diagonal of
+                                MkLocMeet (MkSatDown Refl (MkLocMeet
+                                    (MkSatDown Refl (MkLocReidx MkPPFstRel aSelf))
+                                    (MkSatDown Refl (MkLocReidx MkPPSndRel wSelf)))) _ ->
+                                    case unHere selected of
+                                        MkLocExists (MkTripleOk _ _ sPoint) MkProj12Rel
+                                            (MkSatDown Refl (MkLocMeet
+                                                (MkSatDown Refl (MkLocReidx MkProj23Rel k2))
+                                                (MkSatDown Refl (MkLocReidx MkProj13Rel member)))) ->
+                                                case unHere k2 of
+                                                    MkLocExists (MkTripleOk _ vPoint _) MkProj13Rel
+                                                        (MkSatDown Refl (MkLocMeet
+                                                            (MkSatDown Refl (MkLocReidx MkProj12Rel uEdge))
+                                                            (MkSatDown Refl (MkLocReidx MkProj23Rel sndEdge)))) ->
+                                                            case unHere (sectionSupport (MkPairOk wPoint vPoint) uEdge) of
+                                                                MkLocReidx MkDiagSndRel vSelf ->
+                                                                    let p1 = localCompEdge (MkTripleOk input input aPoint) diagonal
+                                                                            (here (MkLocMeet (here (MkLocReidx MkPFstXRel aSelf))
+                                                                                (here (MkLocReidx MkPFstYRel wSelf))))
+                                                                        p2 = localCompEdge (MkTripleOk input input wPoint) diagonal
+                                                                            (here (MkLocMeet (here (MkLocReidx MkPSndXRel aSelf))
+                                                                                (here (MkLocReidx MkPSndYRel wSelf))))
+                                                                        pulled = localCompEdge (MkTripleOk input wPoint vPoint) p2 uEdge
+                                                                        pullGraph = here (MkLocMeet
+                                                                            (here (MkLocReidx MkPairFRel p1))
+                                                                            (here (MkLocReidx MkPairGRel pulled)))
+                                                                        selectAtV = localCompEdge (MkTripleOk vPoint vPoint sPoint) vSelf sndEdge
+                                                                        atV = here (MkLocExists
+                                                                            (MkTripleOk (MkPairOk aPoint cPoint) vPoint sPoint) MkProj12Rel
+                                                                            (here (MkLocMeet (here (MkLocReidx MkProj23Rel selectAtV))
+                                                                                (here (MkLocReidx MkProj13Rel member)))))
+                                                                     in localCompEdge (MkTripleOk input (MkPairOk aPoint vPoint) cPoint)
+                                                                            pullGraph (here (MkLocReidx MkAWCRel atV))
+
 -- | Real sections over the terminal base, on both Boolean inputs.
 checkPiAction :: Bool
 checkPiAction =
@@ -355,7 +486,13 @@ checkPiAction =
                             sub = MkTriSubObjSpec MkLocReidxGraph MkLocMeetGraph
                             q = triPiProjMor boolTripos f p prodAC pow prodBP fstBP sec sub Sigma.locComp
                          in withTriPb boolTripos f p $ \prodW fstW sndW spFW spPW eqW p1W p2W ->
-                                withTriPb boolTripos f q $ \prodQ fstQ sndQ spFQ spQQ eqQ p1Q _ ->
+                                withTriPb boolTripos f q $
+                                \ prodQ@(MkTriProdEqSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph)
+                                   fstQ@(MkTriFstSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph)
+                                   sndQ@(MkTriSndSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph)
+                                   spFQ spQQ eqQ@(MkTriEqObjSpec _ _ _ MkLocMeetGraph)
+                                   p1Q@(MkTriCompSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph)
+                                   p2Q@(MkTriCompSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph) ->
                                     withTriLam boolTripos $ \lamInput ->
                                         let lamSpec =
                                                 MkTriLamSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph
@@ -430,6 +567,17 @@ checkPiAction =
                                                 (triSliceId boolTripos p) Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
                                                 Sigma.locComp MkLocReidxGraph
                                                 MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            pullAction = triPullMor boolTripos f q q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q p2Q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                action Sigma.locComp Sigma.locPair
+                                            rhs = triSliceComp boolTripos p evaluation pullAction Sigma.locComp
+                                            counitLaw = localPiCounit (tsmMor action) (tsmMor back) (tsmMor rhs)
+                                            pullIdentity = triPullMor boolTripos f q q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q p2Q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                identityAction Sigma.locComp Sigma.locPair
+                                            rhsIdentity = triSliceComp boolTripos p evaluation pullIdentity Sigma.locComp
                                             identityLaw = triPiMorId boolTripos pc f p
                                                 prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
                                                 prodQ fstQ sndQ spFQ spQQ eqQ p1Q
@@ -468,4 +616,38 @@ checkPiAction =
                                                                          member `seq` ()
                                                      )
                                                      Sigma.PointTrue
+                                                 ) == (False, True)
+                                              && ( readPiTransport intoQ (tsmMor back) (preFwd counitLaw)
+                                                    (\(MkLocExists (MkTripleOk _ (MkPairOk _ _) _) MkProj13Rel
+                                                        (MkSatDown Refl (MkLocMeet
+                                                            (MkSatDown Refl (MkLocReidx MkProj12Rel pullEdge))
+                                                            (MkSatDown Refl (MkLocReidx MkProj23Rel evalEdge))))) ->
+                                                            case (unHere pullEdge, unHere evalEdge) of
+                                                                ( MkLocMeet (MkSatDown Refl (MkLocReidx MkPairFRel first))
+                                                                    (MkSatDown Refl (MkLocReidx MkPairGRel second))
+                                                                    , MkLocReidx MkAWCRel (MkSatDown Refl (MkLocExists _ MkProj12Rel
+                                                                        (MkSatDown Refl (MkLocMeet _
+                                                                            (MkSatDown Refl (MkLocReidx MkProj13Rel evaluated)))))) ) ->
+                                                                                case (unHere first, unHere second, unHere evaluated) of
+                                                                                    ( MkLocExists _ MkProj13Rel _
+                                                                                        , MkLocExists _ MkProj13Rel
+                                                                                            (MkSatDown Refl (MkLocMeet
+                                                                                                (MkSatDown Refl (MkLocReidx MkProj12Rel secondProjection))
+                                                                                                (MkSatDown Refl (MkLocReidx MkProj23Rel chosenArrow))))
+                                                                                        , MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr member)) ) ->
+                                                                                            case unHere secondProjection of
+                                                                                                MkLocExists _ MkProj13Rel _ ->
+                                                                                                    unHere chosenArrow `seq` member `seq` ())
+                                                    Sigma.PointFalse
+                                                 , readPiTransport intoQ (tsmMor rhs) (preBwd counitLaw)
+                                                    (\(MkLocReidx MkAWCRel (MkSatDown Refl (MkLocExists _ MkProj12Rel
+                                                        (MkSatDown Refl (MkLocMeet _ evaluated))))) ->
+                                                            case evaluated of
+                                                                MkSatDown Refl (MkLocReidx MkProj13Rel (MkSatDown Refl
+                                                                    (MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr member))))) ->
+                                                                        member `seq` ())
+                                                    Sigma.PointTrue
+                                                 ) == (True, False)
+                                              && ( readPiTransport intoQ (tsmMor rhsIdentity) (preFwd (triMorEqRefl boolTripos)) (const ()) Sigma.PointFalse
+                                                 , readPiTransport intoQ (tsmMor rhsIdentity) (preFwd (triMorEqRefl boolTripos)) (const ()) Sigma.PointTrue
                                                  ) == (False, True)
