@@ -179,6 +179,7 @@ test-suite dependent-math-laws
     LatticeFixtures
     LinSubstitutionProperties
     LogicLaws
+    SigmaNaturalityLaws
     ToposLaws
 
   hs-source-dirs: test

@@ -15,15 +15,15 @@ over a 'Tripos' with 'HasPowerCarrier':
   * Slice categories @Set[P] / B@ ('TriSliceMor', 'triSliceId',
     'triSliceComp', and slice category laws).
   * Dependent sum @Sigma_f@ and base change @f*@, with forward and
-    backward transposes, both round trips, and forward graph congruence
-    for a fixed pullback ('triSigmaPullFwdCong').
+    backward transposes and both round trips. The forward transpose respects
+    equivalent graphs and pre- and postcomposition at the chosen pullbacks.
   * Dependent product @Pi_f@ as a sub-PER of @B x P(A x C)@, with
     transposes and round trips for fixed slice objects. This construction
     also supplies currying and uncurrying for @Y^X = Pi_{!_X}(X* Y)@.
 
-For a natural hom-set correspondence, the transposes must also commute
-with precomposition in the source and postcomposition in the target.
-Coherence under a change of chosen pullbacks is a separate condition.
+The two sum naturality laws use the given pullback specifications.
+Comparing different choices of pullback requires comparison maps.
+The analogous product naturality laws are separate from its round trips.
 
 See Note [Locally cartesian closed structure on Set[P]] and
 Note [Comparison with SliceLCCC].
@@ -56,6 +56,8 @@ module Data.Category.Tripos.LCCC.Dependent (
     triPullMor,
     triSigmaPullFwd,
     triSigmaPullFwdCong,
+    triSigmaPullFwdPrecompose,
+    triSigmaPullFwdPostcompose,
     triSigmaPullBwd,
     triSigmaPullRoundTripL,
     triSigmaPullRoundTripR,
@@ -148,7 +150,9 @@ cannot be retained in 'Inspect' without inspecting types. Accordingly,
 object actions of @Sigma_f@, @f*@, and @Pi_f@. The transpose functions and
 their round trips are separate proofs for the chosen constructions. A
 natural hom-set correspondence also requires compatibility with pre- and
-postcomposition. "Data.Category.Tripos.FromLCCC.Dependent" connects
+postcomposition. 'triSigmaPullFwdPrecompose' and
+'triSigmaPullFwdPostcompose' prove these equations for the sum transpose.
+"Data.Category.Tripos.FromLCCC.Dependent" connects
 'SliceLCCC' (including 'natLCCC') back to 'Hyperdoctrine'.
 -}
 

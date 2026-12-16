@@ -40,6 +40,7 @@ import Data.Realizability.Tripos.Topos.Dependent qualified as RealTriTopos
 import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality.Dependent ((:~:) (Refl))
 import Data.Void (Void)
+import SigmaNaturalityLaws (checkSigmaNaturality)
 
 checkAdjointLogic :: Bool
 checkAdjointLogic =
@@ -307,7 +308,7 @@ checkSliceAndTripos =
                 && (case AsmTri.iotaAsmSubTriposLCCC of TriLCCC.MkTriposLCCC{} -> True)
                 && (case FromLCCC.natLCCCHyperdoctrine of Tri.MkHyperdoctrine{} -> True)
                 && const True FromLCCC.toposSubTripos
-     in sliceOk && triposOk && checkSigmaRepresentative
+     in sliceOk && triposOk && checkSigmaRepresentative && checkSigmaNaturality
 
 -- | The unchanged first leg of the cone.
 data DiagonalEdge (p :: Tri.TriPair Bool Bool) (at :: Bool) where
