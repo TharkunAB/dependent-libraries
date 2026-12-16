@@ -119,6 +119,8 @@ module Data.Algebra.Combinatory.GoI.INet.Dependent (
     stepPairCommutes,
     DisjointFromBatch (..),
     DisjointActiveBatch (..),
+    findDisjointBatchActive,
+    stepAllDisjointEqSeq,
     stepParallelLockFreeEqSeq,
     stepParallelPreservesValid,
     stepParallelSwap,
@@ -149,6 +151,7 @@ import Data.Logic.Hilbert.Dependent (HTerm (..))
 import Data.Nat.Dependent (LE (..), Nat (..), eqNat (..))
 import Data.Nat.Dependent.Properties (eqNatRefl, eqNatSound)
 import Data.Nat.Order.Dependent (invLESucc, leRefl, leSuccR)
+import Data.Tuple (Tuple2)
 import Data.Type.Equality.Dependent (sym, trans, (:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -3974,6 +3977,169 @@ data DisjointActiveBatch net ps where
         DisjointFromBatch (MkActivePair u v) rest ->
         DisjointActiveBatch net rest ->
         DisjointActiveBatch net (MkActivePair u v : rest)
+
+-- | Cells already claimed by the accumulator, in accumulator order.
+claimedCells :: List ActivePair -> List CellId
+claimedCells [] = []
+claimedCells (MkActivePair u v : rest) = u : v : claimedCells rest
+
+-- | An absent cell differs from the list head.
+notAtHead ::
+    foreach (c :: CellId) (d :: CellId) (rest :: List CellId) ->
+    cellInList c (d : rest) :~: False ->
+    c :~: d ->
+    Void
+notAtHead _ d _ absent Refl = case eqCellIdRefl d of
+    Refl -> case absent of {}
+
+-- | An absent cell is also absent from the tail.
+notInTail ::
+    foreach (c :: CellId) (d :: CellId) (rest :: List CellId) ->
+    cellInList c (d : rest) :~: False ->
+    cellInList c rest :~: False
+notInTail c d _ absent = case decBool (eqCellId c d) of
+    DBTrue Refl -> case absent of {}
+    DBFalse Refl -> absent
+
+-- | An unused pair is disjoint from the entire batch.
+disjointFromUnused ::
+    foreach (u :: CellId) (v :: CellId) (ps :: List ActivePair) ->
+    cellInList u (claimedCells ps) :~: False ->
+    cellInList v (claimedCells ps) :~: False ->
+    DisjointFromBatch (MkActivePair u v) ps
+disjointFromUnused _ _ [] _ _ = DFBNil
+disjointFromUnused u v (MkActivePair x y : rest) freshU freshV =
+    let afterXU = notInTail u x (y : claimedCells rest) freshU
+        afterXV = notInTail v x (y : claimedCells rest) freshV
+     in DFBCons
+            ( MkDisjointPairs
+                (notAtHead u x (y : claimedCells rest) freshU)
+                (notAtHead u y (claimedCells rest) afterXU)
+                (notAtHead v x (y : claimedCells rest) freshV)
+                (notAtHead v y (claimedCells rest) afterXV)
+            )
+            ( disjointFromUnused
+                u
+                v
+                rest
+                (notInTail u y (claimedCells rest) afterXU)
+                (notInTail v y (claimedCells rest) afterXV)
+            )
+
+-- | Both operands of a true conjunction are true.
+andTrue ::
+    foreach (a :: Bool) (b :: Bool) ->
+    andBool a b :~: True ->
+    Tuple2 (a :~: True) (b :~: True)
+andTrue True _ eq = (Refl, eq)
+andTrue False _ eq = case eq of {}
+
+-- | A true negation has a false operand.
+negatedTrue :: foreach (b :: Bool) -> notBool b :~: True -> b :~: False
+negatedTrue True eq = case eq of {}
+negatedTrue False _ = Refl
+
+-- | Recover the cells and directed principal wire tested by 'isActivePairBool'.
+activePairSound ::
+    foreach (net :: INet) (u :: CellId) (v :: CellId) ->
+    isActivePairBool net (MkActivePair u v) :~: True ->
+    IsActivePair net u v
+activePairSound (MkINet cs ws) u v yes =
+    hit (lookupCell cs u) (lookupCell cs v) (lookupWire ws (EPort u SPrin)) Refl Refl Refl yes
+  where
+    hit ::
+        foreach (mu :: Maybe CellKind) (mv :: Maybe CellKind) (edge :: Maybe Endpoint) ->
+        lookupCell cs u :~: mu ->
+        lookupCell cs v :~: mv ->
+        lookupWire ws (EPort u SPrin) :~: edge ->
+        isActivePairHit u v mu mv edge :~: True ->
+        IsActivePair (MkINet cs ws) u v
+    hit Nothing _ _ _ _ _ eq = case eq of {}
+    hit (Just _) Nothing _ _ _ _ eq = case eq of {}
+    hit (Just _) (Just _) Nothing _ _ _ eq = case eq of {}
+    hit (Just _) (Just _) (Just (EFree _)) _ _ _ eq = case eq of {}
+    hit (Just _) (Just _) (Just (EPort _ SAux1)) _ _ _ eq = case eq of {}
+    hit (Just _) (Just _) (Just (EPort _ SAux2)) _ _ _ eq = case eq of {}
+    hit (Just ku) (Just kv) (Just (EPort w SPrin)) eu ev ew eq =
+        case andTrue (notBool (eqCellId u v)) (eqCellId w v) eq of
+            (distinct, follows) -> case eqCellIdSound w v follows of
+                Refl ->
+                    MkIsActivePair
+                        (MkIsCellKind ku)
+                        (MkIsCellKind kv)
+                        (\Refl -> case trans (sym (negatedTrue (eqCellId u v) distinct)) (eqCellIdRefl u) of {})
+                        eu
+                        ev
+                        ew
+
+{- Note [Disjointness of the abstract scan]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The accumulator contains the pairs already selected. Its claimed cells
+are exactly the two endpoints of each pair. The scan extends this
+accumulator only when both new endpoints are absent. A repeated candidate
+or the reverse of a selected pair cannot add that pair a second time.
+The scan can select a directed edge without its reverse. 'ValidWiring'
+supplies the reverse when the batch is used in the snapshot theorem.
+-}
+
+{- | Maintain the batch certificate while scanning the candidate list.
+See Note [Disjointness of the abstract scan].
+-}
+findDisjointBatchGoActive ::
+    foreach (net :: INet) (cs :: List CellId) (acc :: List ActivePair) ->
+    DisjointActiveBatch net acc ->
+    DisjointActiveBatch net (findDisjointBatchGo net (claimedCells acc) cs acc)
+findDisjointBatchGoActive _ [] _ batch = batch
+findDisjointBatchGoActive net (u : rest) acc batch =
+    case decBool (cellInList u (claimedCells acc)) of
+        DBTrue Refl -> skip
+        DBFalse freshU -> case freshU of
+            Refl -> partner (lookupWire (netWires net) (EPort u SPrin)) freshU
+  where
+    skip :: DisjointActiveBatch net (findDisjointBatchGo net (claimedCells acc) rest acc)
+    skip = findDisjointBatchGoActive net rest acc batch
+
+    partner ::
+        foreach (edge :: Maybe Endpoint) ->
+        cellInList u (claimedCells acc) :~: False ->
+        DisjointActiveBatch net (pairMatchesPartner net u edge (claimedCells acc) rest acc)
+    partner Nothing _ = skip
+    partner (Just (EFree _)) _ = skip
+    partner (Just (EPort _ SAux1)) _ = skip
+    partner (Just (EPort _ SAux2)) _ = skip
+    partner (Just (EPort v SPrin)) freshU =
+        case decBool (andBool (notBool (eqCellId u v)) (andBool (notBool (cellInList v (claimedCells acc))) (isActivePairBool net (MkActivePair u v)))) of
+            DBFalse Refl -> skip
+            DBTrue selected -> case selected of
+                Refl ->
+                    case andTrue (notBool (eqCellId u v)) (andBool (notBool (cellInList v (claimedCells acc))) (isActivePairBool net (MkActivePair u v))) selected of
+                        (_, accepted) ->
+                            case andTrue (notBool (cellInList v (claimedCells acc))) (isActivePairBool net (MkActivePair u v)) accepted of
+                                (unusedV, active) ->
+                                    findDisjointBatchGoActive
+                                        net
+                                        rest
+                                        (MkActivePair u v : acc)
+                                        ( DABCons
+                                            (activePairSound net u v active)
+                                            (disjointFromUnused u v acc freshU (negatedTrue (cellInList v (claimedCells acc)) unusedV))
+                                            batch
+                                        )
+
+-- | The abstract scan returns distinct active pairs with no shared cell.
+findDisjointBatchActive ::
+    foreach (net :: INet) ->
+    DisjointActiveBatch net (findDisjointBatch net)
+findDisjointBatchActive net =
+    findDisjointBatchGoActive net (collectLiveCells (netCells net) (netCells net) []) [] DABNil
+
+-- | One discovered batch on a valid net equals sequential replay in returned batch order.
+stepAllDisjointEqSeq ::
+    foreach (net :: INet) ->
+    ValidNet net ->
+    stepAllDisjoint net :~: stepSeq (findDisjointBatch net) net
+stepAllDisjointEqSeq net valid =
+    stepParallelLockFreeEqSeq (findDisjointBatch net) net valid (findDisjointBatchActive net)
 
 -- | Named result bundle for 'disjointBatchAfterStep'.
 type BatchStepRes :: INet -> CellId -> CellId -> List ActivePair -> Type
