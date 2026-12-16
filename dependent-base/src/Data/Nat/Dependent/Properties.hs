@@ -68,6 +68,8 @@ eqNatRefl (Succ n) = eqNatRefl n
 -- | Soundness of Boolean natural-number equality.
 eqNatSound :: foreach (m :: Nat) -> foreach (n :: Nat) -> eqNat m n :~: True -> m :~: n
 eqNatSound Zero Zero Refl = Refl
+eqNatSound Zero (Succ _) eq = case eq of {}
+eqNatSound (Succ _) Zero eq = case eq of {}
 eqNatSound (Succ m) (Succ n) eq = case eqNatSound m n eq of Refl -> Refl
 
 -- | Completeness of Boolean natural-number equality.
