@@ -53,6 +53,7 @@ import LogicLaws (checkLogicLaws)
 import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
 import Test.Tasty.QuickCheck (QuickCheckTests (..), ioProperty, once, testProperty)
 import ToposLaws (checkToposTheory)
+import ZetaObservationProperties (zetaObservationProperties)
 import Prelude hiding (fst, snd, (||))
 
 checkIso :: Bool
@@ -1321,7 +1322,7 @@ checkPrefixBit =
 main :: IO ()
 main =
     defaultMain $
-        testGroup "dependent-math" [deterministicLaws, linSubstitutionProperties]
+        testGroup "dependent-math" [deterministicLaws, linSubstitutionProperties, zetaObservationProperties]
 
 -- | Run each deterministic law group once, regardless of the random sample count.
 deterministicLaws :: TestTree

@@ -182,6 +182,7 @@ test-suite dependent-math-laws
     PiTransposeLaws
     SigmaNaturalityLaws
     ToposLaws
+    ZetaObservationProperties
 
   hs-source-dirs: test
   default-language: GHC2024
