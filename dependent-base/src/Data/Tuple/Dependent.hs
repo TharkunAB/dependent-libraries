@@ -91,8 +91,13 @@ distribEitherPairFrom :: forall a b c. Either (a, c) (b, c) -> (Either a b, c)
 distribEitherPairFrom (Left (x, z)) = (Left x, z)
 distribEitherPairFrom (Right (y, z)) = (Right y, z)
 
-{- | A certified bijection between types @a@ and @b@ with round-trip proofs on
-both sides.
+{- | A map in each direction between @a@ and @b@, with pointwise round-trip
+equality proofs. The proof fields are ordinary Haskell functions and can
+be partial.
+
+The product proofs demand the constructors in their input patterns.
+For example, the pair-side proof of 'prodUnitLIso' matches the pair and
+unit constructors and can return 'Refl' without evaluating the payload.
 -}
 data Iso a b where
     MkIso ::
@@ -166,7 +171,10 @@ unitPairLFromTo ((), _) = Refl
 unitPairLToFrom :: forall a. foreach (x :: a) -> unitPairLTo (unitPairLFrom x) :~: x
 unitPairLToFrom _ = Refl
 
--- | Left unit of product types: @((), a)@ is isomorphic to @a@.
+-- | Left unit of product types @((), a)@ and @a@.
+-- The forward map matches the unit constructor. The pair-side round trip
+-- returns an outer pair constructor without evaluating the input. Reading
+-- the rebuilt second field demands the original unit field.
 prodUnitLIso :: forall a. Iso ((), a) a
 prodUnitLIso = MkIso unitPairLTo unitPairLFrom unitPairLFromTo unitPairLToFrom
 

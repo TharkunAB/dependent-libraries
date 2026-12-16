@@ -1,6 +1,6 @@
 module Main (main) where
 
-import DependentClient (checkDependentSuite)
+import DependentClient (checkDependentSuite, checkProdUnitLDefinedness)
 import OrderLawsClient (checkOrderLaws)
 import OrdinaryInteropClient (checkOrdinaryInterop)
 
@@ -11,3 +11,7 @@ main = do
     if interopOk && orderLawsOk && checkDependentSuite
         then pure ()
         else fail "dependent-base test suite failed"
+    prodUnitLOk <- checkProdUnitLDefinedness
+    if prodUnitLOk
+        then pure ()
+        else fail "prodUnitLIso definedness check failed"

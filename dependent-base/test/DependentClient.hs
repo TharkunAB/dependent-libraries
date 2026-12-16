@@ -9,8 +9,9 @@
 {- | Dependent Haskell test client exercising every module of @dependent-base@
 and all dependent '(.)' ergonomics cases.
 -}
-module DependentClient (checkDependentSuite, SizedVec (..)) where
+module DependentClient (checkDependentSuite, checkProdUnitLDefinedness, SizedVec (..)) where
 
+import Control.Exception (ErrorCall (..), evaluate, try)
 import Data.Bool.Dependent qualified as B
 import Data.Char (toLower (..), toTitle (..), toUpper (..))
 import Data.Decision qualified as D
@@ -187,6 +188,25 @@ labelOneOpen = #1
 
 finToNatStepProof :: foreach (i :: Fin 3) -> F.finToNat ('FS i) :~: Succ (F.finToNat i)
 finToNatStepProof _ = Refl
+
+-- | Check which observations of the left-unit round trip demand its unit field.
+checkProdUnitLDefinedness :: P.IO Bool
+checkProdUnitLDefinedness = case T.prodUnitLIso @Bool of
+    MkIso to from _ _ -> do
+        let unitError = "prodUnitLIso: unit"
+            partial = (P.errorWithoutStackTrace unitError, True)
+        direct <- evaluate (T.snd partial)
+        rebuilt <- evaluate (from (to partial))
+        projected <- try (evaluate (T.snd rebuilt))
+        let sawUnitError = case projected of
+                Left (ErrorCall message) -> message == unitError
+                Right _ -> False
+        P.pure
+            ( direct
+                && sawUnitError
+                && from (to ((), True)) == ((), True)
+                && to (from False) == False
+            )
 
 -- 3. Runtime verification of all dependent-base modules
 checkDependentSuite :: Bool
