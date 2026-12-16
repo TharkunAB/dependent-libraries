@@ -102,6 +102,7 @@ module Data.Logic.Adjoint.DependentLNL.Dependent (
     wrapLetRefuteHasType,
     replaceKThrowHasType,
     replaceKRefuteHasType,
+    openSubstZetaLet,
 
     -- * Two-mode semantic model (D = Bool for U, polymorphic CPS for C)
     SemValU (..),
@@ -1436,6 +1437,198 @@ replaceKRefuteHasType a x y old new cv lk body =
     case replaceKLookup old new lk of
         KLReplaced changed -> wrapLetMatchedRefuteHasType a x y cv changed body
         KLUnchanged same -> HTCRefute same
+
+{- Note [Typing a moved equality substitution]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The moved body uses its own let proof at slot zero. It also uses an
+equality from the ambient proof context. The OpenZetaBody witness records
+that lookup and the terms in the two equality formulas.
+
+Proof and domain binders transport this witness by shifting its terms and
+mapping its lookup. A proof binder advances the ambient lookup by one.
+A continuation binder leaves the witness unchanged except for its context.
+Rebuild the nonidentity conversion from its Boolean-iota rule at each
+frame. This avoids weakening an arbitrary conversion derivation.
+-}
+
+type ZetaTruth (s :: UTerm) = UFEq s (UBool True)
+
+type ZetaCapture (s :: UTerm) (t :: UTerm) (other :: UTerm) =
+    CFF (UFEq (UIf (UBool False) s other) t)
+
+type ZetaSubstBody (i :: Nat) = CReturn (UPSubst (UPVar Zero) (UPVar (Succ i)))
+
+-- | Evidence for reconstructing the moved body at the current scope.
+type OpenZetaBody :: [UForm] -> [CForm] -> CForm -> UForm -> CForm -> CComp -> Type
+data OpenZetaBody g d x a y u where
+    OpenZetaSubst ::
+        foreach (s :: UTerm) (t :: UTerm) (other :: UTerm) (i :: Nat) ->
+        ULookup g i (ZetaTruth s) ->
+        OpenZetaBody g d (ZetaCapture s t other) (UFEq s t) (CFF (ZetaTruth t)) (ZetaSubstBody i)
+
+-- | Shift the formulas in a proof lookup under a domain binder.
+shiftDomULookup :: ULookup g i a -> ULookup (shiftDomCtxU Zero g) i (shiftDomUForm Zero a)
+shiftDomULookup ULZero = ULZero
+shiftDomULookup (ULSucc p) = ULSucc (shiftDomULookup p)
+
+-- | Shift the formulas in a proof lookup before adding a proof binder.
+shiftPrfULookup :: ULookup g i a -> ULookup (shiftPrfCtxU Zero g) i (shiftPrfUForm Zero a)
+shiftPrfULookup ULZero = ULZero
+shiftPrfULookup (ULSucc p) = ULSucc (shiftPrfULookup p)
+
+-- | Move the body under another domain binder.
+shiftDomOpenZetaBody ::
+    OpenZetaBody g d x a y u ->
+    OpenZetaBody
+        (shiftDomCtxU Zero g)
+        (shiftDomCtxC Zero d)
+        (shiftDomCForm Zero x)
+        (shiftDomUForm Zero a)
+        (shiftDomCForm Zero y)
+        (shiftDomCComp Zero u)
+shiftDomOpenZetaBody (OpenZetaSubst s t other i p) =
+    OpenZetaSubst
+        (shiftDomUTerm Zero s)
+        (shiftDomUTerm Zero t)
+        (shiftDomUTerm Zero other)
+        i
+        (shiftDomULookup p)
+
+-- | Move the body under another proof binder, preserving its own slot zero.
+shiftPrfOpenZetaBody ::
+    foreach (b :: UForm) ->
+    OpenZetaBody g d x a y u ->
+    OpenZetaBody
+        (shiftPrfUForm Zero b : shiftPrfCtxU Zero g)
+        (shiftPrfCtxC Zero d)
+        (shiftPrfCForm Zero x)
+        (shiftPrfUForm Zero a)
+        (shiftPrfCForm Zero y)
+        (shiftPrfCComp (Succ Zero) u)
+shiftPrfOpenZetaBody _ (OpenZetaSubst s t other i p) =
+    OpenZetaSubst
+        (shiftPrfUTerm Zero s)
+        (shiftPrfUTerm Zero t)
+        (shiftPrfUTerm Zero other)
+        (Succ i)
+        (ULSucc (shiftPrfULookup p))
+
+-- | Make room for a continuation without changing the open substitution.
+shiftKOpenZetaBody :: OpenZetaBody g d x a y u -> OpenZetaBody g (z : d) x a y (shiftKCComp Zero u)
+shiftKOpenZetaBody (OpenZetaSubst s t other i p) = OpenZetaSubst s t other i p
+
+-- | The body derivation and capture conversion used by the matched branches.
+type OpenZetaTyping :: [UForm] -> [CForm] -> CForm -> UForm -> CForm -> CComp -> Type
+data OpenZetaTyping g d x a y u where
+    OpenZetaTyping ::
+        foreach (x :: CForm) (a :: UForm) (y :: CForm) ->
+        ConvCForm x (CFF a) ->
+        HasTypeC (shiftPrfUForm Zero a : shiftPrfCtxU Zero g) (shiftPrfCtxC Zero d) u (shiftPrfCForm Zero y) ->
+        OpenZetaTyping g d x a y u
+
+-- | Type the substitution using the let-bound equality and the ambient proof.
+typeOpenZetaBody :: OpenZetaBody g d x a y u -> OpenZetaTyping g d x a y u
+typeOpenZetaBody (OpenZetaSubst s t other i p) =
+    OpenZetaTyping
+        (CFF (UFEq (UIf (UBool False) s other) t))
+        (UFEq s t)
+        (CFF (UFEq t (UBool True)))
+        (ConvCStep (SCFF (SUFEqL SUTIfFalse)))
+        ( HTCReturn
+            (UFEq (shiftPrfUTerm Zero t) (UBool True))
+            (UPSubst (UPVar Zero) (UPVar (Succ i)))
+            ( HTUSubst
+                (UFEq (UVar Zero) (UBool True))
+                (shiftPrfUTerm Zero s)
+                (shiftPrfUTerm Zero t)
+                (UPVar Zero)
+                (UPVar (Succ i))
+                (HTUVar ULZero)
+                (HTUVar (ULSucc (shiftPrfULookup p)))
+            )
+        )
+
+-- | Replace one continuation in an arbitrary captured derivation.
+-- See Note [Typing a moved equality substitution].
+wrapOpenZetaBody ::
+    OpenZetaBody g d' x a y u ->
+    KInsert target x rest d ->
+    KInsert target y rest d' ->
+    HasTypeC g d c result ->
+    HasTypeC g d' (wrapLetC target u c) result
+wrapOpenZetaBody _ _ _ (HTCReturn a p hp) = HTCReturn a p hp
+wrapOpenZetaBody body old new (HTCLet a y h1 h2) =
+    HTCLet
+        a
+        y
+        (wrapOpenZetaBody body old new h1)
+        (wrapOpenZetaBody (shiftPrfOpenZetaBody a body) (shiftPrfKInsert old) (shiftPrfKInsert new) h2)
+wrapOpenZetaBody _ _ _ (HTCRetDom t) = HTCRetDom t
+wrapOpenZetaBody body old new (HTCLetDom y h1 h2) =
+    HTCLetDom
+        y
+        (wrapOpenZetaBody body old new h1)
+        (wrapOpenZetaBody (shiftDomOpenZetaBody body) (shiftDomKInsert old) (shiftDomKInsert new) h2)
+wrapOpenZetaBody _ _ _ (HTCForce p hp) = HTCForce p hp
+wrapOpenZetaBody body old new (HTCLamD h) =
+    HTCLamD (wrapOpenZetaBody (shiftDomOpenZetaBody body) (shiftDomKInsert old) (shiftDomKInsert new) h)
+wrapOpenZetaBody body old new (HTCAppD x t h) = HTCAppD x t (wrapOpenZetaBody body old new h)
+wrapOpenZetaBody body old new (HTCLam a x h) =
+    HTCLam a x (wrapOpenZetaBody (shiftPrfOpenZetaBody a body) (shiftPrfKInsert old) (shiftPrfKInsert new) h)
+wrapOpenZetaBody body old new (HTCApp a p h hp) = HTCApp a p (wrapOpenZetaBody body old new h) hp
+wrapOpenZetaBody body old new (HTCCallCC z h) =
+    HTCCallCC z (wrapOpenZetaBody (shiftKOpenZetaBody body) (KIThere old) (KIThere new) h)
+wrapOpenZetaBody body old new (HTCThrow lk h) =
+    case replaceKLookup old new lk of
+        KLReplaced changed ->
+            case typeOpenZetaBody body of
+                OpenZetaTyping _ a y cv moved ->
+                    HTCThrow changed (HTCLet a y (HTCConv cv (wrapOpenZetaBody body old new h)) moved)
+        KLUnchanged same -> HTCThrow same (wrapOpenZetaBody body old new h)
+wrapOpenZetaBody body old new (HTCRefute lk) =
+    case replaceKLookup old new lk of
+        KLReplaced changed ->
+            case typeOpenZetaBody body of
+                OpenZetaTyping x a y cv moved -> wrapLetMatchedRefuteHasType a x y cv changed moved
+        KLUnchanged same -> HTCRefute same
+wrapOpenZetaBody body old new (HTCApplyNeg f h) =
+    HTCApplyNeg (wrapOpenZetaBody body old new f) (wrapOpenZetaBody body old new h)
+wrapOpenZetaBody body old new (HTCDNI h) = HTCDNI (wrapOpenZetaBody body old new h)
+wrapOpenZetaBody body old new (HTCConv cv h) = HTCConv cv (wrapOpenZetaBody body old new h)
+
+type ZetaSubstSource (c :: CComp) (i :: Nat) = CLet (CCallCC c) (ZetaSubstBody i)
+
+type ZetaSubstReduct (c :: CComp) (i :: Nat) =
+    CCallCC (CLet (wrapLetC Zero (ZetaSubstBody i) c) (ZetaSubstBody i))
+
+-- | Type both ends of a zeta step that moves an open equality substitution.
+-- The captured derivation can use any typing constructor.
+openSubstZetaLet ::
+    forall {g :: [UForm]} {d :: [CForm]} {c :: CComp}.
+    foreach (s :: UTerm) (t :: UTerm) (other :: UTerm) (i :: Nat) ->
+    ULookup g i (ZetaTruth s) ->
+    HasTypeC g (ZetaCapture s t other : d) c (ZetaCapture s t other) ->
+    ( HasTypeC g d (ZetaSubstSource c i) (CFF (ZetaTruth t))
+    , StepC (ZetaSubstSource c i) (ZetaSubstReduct c i)
+    , HasTypeC g d (ZetaSubstReduct c i) (CFF (ZetaTruth t))
+    )
+openSubstZetaLet s t other i p captured =
+    case typeOpenZetaBody witness of
+        OpenZetaTyping x a y cv body ->
+            ( HTCLet a y (HTCConv cv (HTCCallCC x captured)) body
+            , SCZetaLet
+            , HTCCallCC
+                y
+                ( HTCLet
+                    a
+                    y
+                    (HTCConv cv (wrapOpenZetaBody (OpenZetaSubst s t other i p) KIHere KIHere captured))
+                    (shiftKHasTypeC KIHere body)
+                )
+            )
+  where
+    witness :: OpenZetaBody g d (ZetaCapture s t other) (UFEq s t) (CFF (ZetaTruth t)) (ZetaSubstBody i)
+    witness = OpenZetaSubst s t other i p
 
 -- ---------------------------------------------------------------------------
 -- 5. Two-mode semantic model (D = Bool for U, polymorphic CPS for C)
