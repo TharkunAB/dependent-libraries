@@ -79,6 +79,8 @@ module Data.Logic.Adjoint.DependentLNL.Dependent (
     substPrfCComp (..),
     shiftKCComp (..),
     wrapLetC (..),
+    shiftDomWrapLetC,
+    shiftPrfWrapLetC,
 
     -- * Reductions in mode U and mode C (including zeta_let and eta_cc) and type conversion
     StepC (..),
@@ -164,9 +166,9 @@ import Data.Logic.Adjoint.Herbelin.Dependent (
     lookupEnv (..),
     shiftVar (..),
  )
-import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
+import Data.Nat.Dependent (LE (..), Nat (..), eqNat (..), plus (..))
 import Data.Nat.Dependent.Properties (eqNatRefl)
-import Data.Type.Equality.Dependent (Inspect (..), cong, sym, trans, (:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (..), cong, cong2, sym, trans, (:~:) (Refl))
 import Data.Void (Void, absurd)
 import Prelude (Bool (..), Either (..), Eq, Show)
 
@@ -637,6 +639,415 @@ wrapLetC target u (CRefute k) =
                 )
 wrapLetC target u (CApplyNeg c1 c2) = CApplyNeg (wrapLetC target u c1) (wrapLetC target u c2)
 wrapLetC target u (CDNI c) = CDNI (wrapLetC target u c)
+
+{- Note [Renaming a moved let body]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The body of the moved let binds proof slot zero. Domain shifts act at
+the same depth on the computation and the body. Proof shifts act one
+slot deeper on the body. Continuation shifts leave U proofs unchanged.
+
+The two wrapLetC lemmas use the shift composition laws below at
+binders. They prove equality of raw syntax.
+-}
+
+-- | Compose two insertions in the index space used by this module.
+shiftVarTwice ::
+    forall {a :: Nat} {b :: Nat}.
+    LE a b ->
+    foreach (i :: Nat) ->
+    shiftVar (Succ b) (shiftVar a i) :~: shiftVar a (shiftVar b i)
+shiftVarTwice LEZero _ = Refl
+shiftVarTwice (LESucc _) Zero = Refl
+shiftVarTwice (LESucc le) (Succ i) = cong Succ (shiftVarTwice le i)
+
+-- | Compose two domain insertions in a term.
+shiftDomTwiceUTerm ::
+    forall {a :: Nat} {b :: Nat}.
+    LE a b ->
+    foreach (t :: UTerm) ->
+    shiftDomUTerm (Succ b) (shiftDomUTerm a t) :~: shiftDomUTerm a (shiftDomUTerm b t)
+shiftDomTwiceUTerm le (UVar n) = cong UVar (shiftVarTwice le n)
+shiftDomTwiceUTerm _ (UBool _) = Refl
+shiftDomTwiceUTerm le (UWit p) = cong UWit (shiftDomTwiceUPrf le p)
+shiftDomTwiceUTerm le (UIf t tF tT) =
+    case shiftDomTwiceUTerm le t of
+        Refl ->
+            case shiftDomTwiceUTerm le tF of
+                Refl ->
+                    case shiftDomTwiceUTerm le tT of
+                        Refl -> Refl
+
+-- | Compose two domain insertions in a proof.
+shiftDomTwiceUPrf ::
+    forall {a :: Nat} {b :: Nat}.
+    LE a b ->
+    foreach (t :: UPrf) ->
+    shiftDomUPrf (Succ b) (shiftDomUPrf a t) :~: shiftDomUPrf a (shiftDomUPrf b t)
+shiftDomTwiceUPrf _ (UPVar _) = Refl
+shiftDomTwiceUPrf le (UPPair t p) =
+    cong2 UPPair (shiftDomTwiceUTerm le t) (shiftDomTwiceUPrf le p)
+shiftDomTwiceUPrf le (UPPrf p) = cong UPPrf (shiftDomTwiceUPrf le p)
+shiftDomTwiceUPrf le (UPRefl t) = cong UPRefl (shiftDomTwiceUTerm le t)
+shiftDomTwiceUPrf le (UPSubst p q) =
+    cong2 UPSubst (shiftDomTwiceUPrf le p) (shiftDomTwiceUPrf le q)
+shiftDomTwiceUPrf le (UPLamD p) = cong UPLamD (shiftDomTwiceUPrf (LESucc le) p)
+shiftDomTwiceUPrf le (UPAppD p t) =
+    cong2 UPAppD (shiftDomTwiceUPrf le p) (shiftDomTwiceUTerm le t)
+shiftDomTwiceUPrf le (UPBoolElim t pF pT) =
+    case shiftDomTwiceUTerm le t of
+        Refl ->
+            case shiftDomTwiceUPrf le pF of
+                Refl ->
+                    case shiftDomTwiceUPrf le pT of
+                        Refl -> Refl
+shiftDomTwiceUPrf _ UPUnit = Refl
+shiftDomTwiceUPrf le (UPAbort p) = cong UPAbort (shiftDomTwiceUPrf le p)
+shiftDomTwiceUPrf le (UPThunk c) = cong UPThunk (shiftDomTwiceCComp le c)
+
+-- | Compose two domain insertions in a computation.
+shiftDomTwiceCComp ::
+    forall {a :: Nat} {b :: Nat}.
+    LE a b ->
+    foreach (t :: CComp) ->
+    shiftDomCComp (Succ b) (shiftDomCComp a t) :~: shiftDomCComp a (shiftDomCComp b t)
+shiftDomTwiceCComp le (CReturn p) = cong CReturn (shiftDomTwiceUPrf le p)
+shiftDomTwiceCComp le (CLet c body) =
+    cong2 CLet (shiftDomTwiceCComp le c) (shiftDomTwiceCComp le body)
+shiftDomTwiceCComp le (CRetDom t) = cong CRetDom (shiftDomTwiceUTerm le t)
+shiftDomTwiceCComp le (CLetDom c body) =
+    cong2 CLetDom (shiftDomTwiceCComp le c) (shiftDomTwiceCComp (LESucc le) body)
+shiftDomTwiceCComp le (CForce p) = cong CForce (shiftDomTwiceUPrf le p)
+shiftDomTwiceCComp le (CLamD c) = cong CLamD (shiftDomTwiceCComp (LESucc le) c)
+shiftDomTwiceCComp le (CAppD c t) =
+    cong2 CAppD (shiftDomTwiceCComp le c) (shiftDomTwiceUTerm le t)
+shiftDomTwiceCComp le (CLam c) = cong CLam (shiftDomTwiceCComp le c)
+shiftDomTwiceCComp le (CApp c p) =
+    cong2 CApp (shiftDomTwiceCComp le c) (shiftDomTwiceUPrf le p)
+shiftDomTwiceCComp le (CCallCC c) = cong CCallCC (shiftDomTwiceCComp le c)
+shiftDomTwiceCComp le (CThrow _ c) =
+    case shiftDomTwiceCComp le c of
+        Refl -> Refl
+shiftDomTwiceCComp _ (CRefute _) = Refl
+shiftDomTwiceCComp le (CApplyNeg c e) =
+    cong2 CApplyNeg (shiftDomTwiceCComp le c) (shiftDomTwiceCComp le e)
+shiftDomTwiceCComp le (CDNI c) = cong CDNI (shiftDomTwiceCComp le c)
+
+-- | Compose two proof insertions in a term.
+shiftPrfTwiceUTerm ::
+    forall {a :: Nat} {b :: Nat}.
+    LE a b ->
+    foreach (t :: UTerm) ->
+    shiftPrfUTerm (Succ b) (shiftPrfUTerm a t) :~: shiftPrfUTerm a (shiftPrfUTerm b t)
+shiftPrfTwiceUTerm _ (UVar _) = Refl
+shiftPrfTwiceUTerm _ (UBool _) = Refl
+shiftPrfTwiceUTerm le (UWit p) = cong UWit (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceUTerm le (UIf t tF tT) =
+    case shiftPrfTwiceUTerm le t of
+        Refl ->
+            case shiftPrfTwiceUTerm le tF of
+                Refl ->
+                    case shiftPrfTwiceUTerm le tT of
+                        Refl -> Refl
+
+-- | Compose two proof insertions in a proof.
+shiftPrfTwiceUPrf ::
+    forall {a :: Nat} {b :: Nat}.
+    LE a b ->
+    foreach (t :: UPrf) ->
+    shiftPrfUPrf (Succ b) (shiftPrfUPrf a t) :~: shiftPrfUPrf a (shiftPrfUPrf b t)
+shiftPrfTwiceUPrf le (UPVar i) = cong UPVar (shiftVarTwice le i)
+shiftPrfTwiceUPrf le (UPPair t p) =
+    cong2 UPPair (shiftPrfTwiceUTerm le t) (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceUPrf le (UPPrf p) = cong UPPrf (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceUPrf le (UPRefl t) = cong UPRefl (shiftPrfTwiceUTerm le t)
+shiftPrfTwiceUPrf le (UPSubst p q) =
+    cong2 UPSubst (shiftPrfTwiceUPrf le p) (shiftPrfTwiceUPrf le q)
+shiftPrfTwiceUPrf le (UPLamD p) = cong UPLamD (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceUPrf le (UPAppD p t) =
+    cong2 UPAppD (shiftPrfTwiceUPrf le p) (shiftPrfTwiceUTerm le t)
+shiftPrfTwiceUPrf le (UPBoolElim t pF pT) =
+    case shiftPrfTwiceUTerm le t of
+        Refl ->
+            case shiftPrfTwiceUPrf le pF of
+                Refl ->
+                    case shiftPrfTwiceUPrf le pT of
+                        Refl -> Refl
+shiftPrfTwiceUPrf _ UPUnit = Refl
+shiftPrfTwiceUPrf le (UPAbort p) = cong UPAbort (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceUPrf le (UPThunk c) = cong UPThunk (shiftPrfTwiceCComp le c)
+
+-- | Compose two proof insertions in a computation.
+shiftPrfTwiceCComp ::
+    forall {a :: Nat} {b :: Nat}.
+    LE a b ->
+    foreach (t :: CComp) ->
+    shiftPrfCComp (Succ b) (shiftPrfCComp a t) :~: shiftPrfCComp a (shiftPrfCComp b t)
+shiftPrfTwiceCComp le (CReturn p) = cong CReturn (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceCComp le (CLet c body) =
+    cong2 CLet (shiftPrfTwiceCComp le c) (shiftPrfTwiceCComp (LESucc le) body)
+shiftPrfTwiceCComp le (CRetDom t) = cong CRetDom (shiftPrfTwiceUTerm le t)
+shiftPrfTwiceCComp le (CLetDom c body) =
+    cong2 CLetDom (shiftPrfTwiceCComp le c) (shiftPrfTwiceCComp le body)
+shiftPrfTwiceCComp le (CForce p) = cong CForce (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceCComp le (CLamD c) = cong CLamD (shiftPrfTwiceCComp le c)
+shiftPrfTwiceCComp le (CAppD c t) =
+    cong2 CAppD (shiftPrfTwiceCComp le c) (shiftPrfTwiceUTerm le t)
+shiftPrfTwiceCComp le (CLam c) = cong CLam (shiftPrfTwiceCComp (LESucc le) c)
+shiftPrfTwiceCComp le (CApp c p) =
+    cong2 CApp (shiftPrfTwiceCComp le c) (shiftPrfTwiceUPrf le p)
+shiftPrfTwiceCComp le (CCallCC c) = cong CCallCC (shiftPrfTwiceCComp le c)
+shiftPrfTwiceCComp le (CThrow _ c) =
+    case shiftPrfTwiceCComp le c of
+        Refl -> Refl
+shiftPrfTwiceCComp _ (CRefute _) = Refl
+shiftPrfTwiceCComp le (CApplyNeg c e) =
+    cong2 CApplyNeg (shiftPrfTwiceCComp le c) (shiftPrfTwiceCComp le e)
+shiftPrfTwiceCComp le (CDNI c) = cong CDNI (shiftPrfTwiceCComp le c)
+
+-- | Commute domain and proof shifts in a term.
+shiftDomPrfUTerm ::
+    foreach (d :: Nat) (h :: Nat) (t :: UTerm) ->
+    shiftDomUTerm d (shiftPrfUTerm h t) :~: shiftPrfUTerm h (shiftDomUTerm d t)
+shiftDomPrfUTerm _ _ (UVar _) = Refl
+shiftDomPrfUTerm _ _ (UBool _) = Refl
+shiftDomPrfUTerm d h (UWit p) = cong UWit (shiftDomPrfUPrf d h p)
+shiftDomPrfUTerm d h (UIf t tF tT) =
+    case shiftDomPrfUTerm d h t of
+        Refl ->
+            case shiftDomPrfUTerm d h tF of
+                Refl ->
+                    case shiftDomPrfUTerm d h tT of
+                        Refl -> Refl
+
+-- | Commute domain and proof shifts in a proof.
+shiftDomPrfUPrf ::
+    foreach (d :: Nat) (h :: Nat) (t :: UPrf) ->
+    shiftDomUPrf d (shiftPrfUPrf h t) :~: shiftPrfUPrf h (shiftDomUPrf d t)
+shiftDomPrfUPrf _ _ (UPVar _) = Refl
+shiftDomPrfUPrf d h (UPPair t p) =
+    cong2 UPPair (shiftDomPrfUTerm d h t) (shiftDomPrfUPrf d h p)
+shiftDomPrfUPrf d h (UPPrf p) = cong UPPrf (shiftDomPrfUPrf d h p)
+shiftDomPrfUPrf d h (UPRefl t) = cong UPRefl (shiftDomPrfUTerm d h t)
+shiftDomPrfUPrf d h (UPSubst p q) =
+    cong2 UPSubst (shiftDomPrfUPrf d h p) (shiftDomPrfUPrf d h q)
+shiftDomPrfUPrf d h (UPLamD p) = cong UPLamD (shiftDomPrfUPrf (Succ d) h p)
+shiftDomPrfUPrf d h (UPAppD p t) =
+    cong2 UPAppD (shiftDomPrfUPrf d h p) (shiftDomPrfUTerm d h t)
+shiftDomPrfUPrf d h (UPBoolElim t pF pT) =
+    case shiftDomPrfUTerm d h t of
+        Refl ->
+            case shiftDomPrfUPrf d h pF of
+                Refl ->
+                    case shiftDomPrfUPrf d h pT of
+                        Refl -> Refl
+shiftDomPrfUPrf _ _ UPUnit = Refl
+shiftDomPrfUPrf d h (UPAbort p) = cong UPAbort (shiftDomPrfUPrf d h p)
+shiftDomPrfUPrf d h (UPThunk c) = cong UPThunk (shiftDomPrfCComp d h c)
+
+-- | Commute domain and proof shifts in a computation.
+shiftDomPrfCComp ::
+    foreach (d :: Nat) (h :: Nat) (t :: CComp) ->
+    shiftDomCComp d (shiftPrfCComp h t) :~: shiftPrfCComp h (shiftDomCComp d t)
+shiftDomPrfCComp d h (CReturn p) = cong CReturn (shiftDomPrfUPrf d h p)
+shiftDomPrfCComp d h (CLet c body) =
+    cong2 CLet (shiftDomPrfCComp d h c) (shiftDomPrfCComp d (Succ h) body)
+shiftDomPrfCComp d h (CRetDom t) = cong CRetDom (shiftDomPrfUTerm d h t)
+shiftDomPrfCComp d h (CLetDom c body) =
+    cong2 CLetDom (shiftDomPrfCComp d h c) (shiftDomPrfCComp (Succ d) h body)
+shiftDomPrfCComp d h (CForce p) = cong CForce (shiftDomPrfUPrf d h p)
+shiftDomPrfCComp d h (CLamD c) = cong CLamD (shiftDomPrfCComp (Succ d) h c)
+shiftDomPrfCComp d h (CAppD c t) =
+    cong2 CAppD (shiftDomPrfCComp d h c) (shiftDomPrfUTerm d h t)
+shiftDomPrfCComp d h (CLam c) = cong CLam (shiftDomPrfCComp d (Succ h) c)
+shiftDomPrfCComp d h (CApp c p) =
+    cong2 CApp (shiftDomPrfCComp d h c) (shiftDomPrfUPrf d h p)
+shiftDomPrfCComp d h (CCallCC c) = cong CCallCC (shiftDomPrfCComp d h c)
+shiftDomPrfCComp d h (CThrow _ c) =
+    case shiftDomPrfCComp d h c of
+        Refl -> Refl
+shiftDomPrfCComp _ _ (CRefute _) = Refl
+shiftDomPrfCComp d h (CApplyNeg c e) =
+    cong2 CApplyNeg (shiftDomPrfCComp d h c) (shiftDomPrfCComp d h e)
+shiftDomPrfCComp d h (CDNI c) = cong CDNI (shiftDomPrfCComp d h c)
+
+-- | Commute domain and continuation shifts in a computation.
+shiftDomKCComp ::
+    foreach (d :: Nat) (k :: Nat) (c :: CComp) ->
+    shiftDomCComp d (shiftKCComp k c) :~: shiftKCComp k (shiftDomCComp d c)
+shiftDomKCComp _ _ (CReturn _) = Refl
+shiftDomKCComp d k (CLet c body) =
+    cong2 CLet (shiftDomKCComp d k c) (shiftDomKCComp d k body)
+shiftDomKCComp _ _ (CRetDom _) = Refl
+shiftDomKCComp d k (CLetDom c body) =
+    cong2 CLetDom (shiftDomKCComp d k c) (shiftDomKCComp (Succ d) k body)
+shiftDomKCComp _ _ (CForce _) = Refl
+shiftDomKCComp d k (CLamD c) = cong CLamD (shiftDomKCComp (Succ d) k c)
+shiftDomKCComp d k (CAppD c _) =
+    case shiftDomKCComp d k c of
+        Refl -> Refl
+shiftDomKCComp d k (CLam c) = cong CLam (shiftDomKCComp d k c)
+shiftDomKCComp d k (CApp c _) =
+    case shiftDomKCComp d k c of
+        Refl -> Refl
+shiftDomKCComp d k (CCallCC c) = cong CCallCC (shiftDomKCComp d (Succ k) c)
+shiftDomKCComp d k (CThrow _ c) =
+    case shiftDomKCComp d k c of
+        Refl -> Refl
+shiftDomKCComp _ _ (CRefute _) = Refl
+shiftDomKCComp d k (CApplyNeg c e) =
+    cong2 CApplyNeg (shiftDomKCComp d k c) (shiftDomKCComp d k e)
+shiftDomKCComp d k (CDNI c) = cong CDNI (shiftDomKCComp d k c)
+
+-- | Commute proof and continuation shifts in a computation.
+shiftPrfKCComp ::
+    foreach (d :: Nat) (k :: Nat) (c :: CComp) ->
+    shiftPrfCComp d (shiftKCComp k c) :~: shiftKCComp k (shiftPrfCComp d c)
+shiftPrfKCComp _ _ (CReturn _) = Refl
+shiftPrfKCComp d k (CLet c body) =
+    cong2 CLet (shiftPrfKCComp d k c) (shiftPrfKCComp (Succ d) k body)
+shiftPrfKCComp _ _ (CRetDom _) = Refl
+shiftPrfKCComp d k (CLetDom c body) =
+    cong2 CLetDom (shiftPrfKCComp d k c) (shiftPrfKCComp d k body)
+shiftPrfKCComp _ _ (CForce _) = Refl
+shiftPrfKCComp d k (CLamD c) = cong CLamD (shiftPrfKCComp d k c)
+shiftPrfKCComp d k (CAppD c _) =
+    case shiftPrfKCComp d k c of
+        Refl -> Refl
+shiftPrfKCComp d k (CLam c) = cong CLam (shiftPrfKCComp (Succ d) k c)
+shiftPrfKCComp d k (CApp c _) =
+    case shiftPrfKCComp d k c of
+        Refl -> Refl
+shiftPrfKCComp d k (CCallCC c) = cong CCallCC (shiftPrfKCComp d (Succ k) c)
+shiftPrfKCComp d k (CThrow _ c) =
+    case shiftPrfKCComp d k c of
+        Refl -> Refl
+shiftPrfKCComp _ _ (CRefute _) = Refl
+shiftPrfKCComp d k (CApplyNeg c e) =
+    cong2 CApplyNeg (shiftPrfKCComp d k c) (shiftPrfKCComp d k e)
+shiftPrfKCComp d k (CDNI c) = cong CDNI (shiftPrfKCComp d k c)
+
+-- | Shift domain variables through continuation replacement.
+shiftDomWrapLetC ::
+    foreach (d :: Nat) (target :: Nat) (u :: CComp) (c :: CComp) ->
+    shiftDomCComp d (wrapLetC target u c)
+        :~: wrapLetC target (shiftDomCComp d u) (shiftDomCComp d c)
+shiftDomWrapLetC _ _ _ (CReturn _) = Refl
+shiftDomWrapLetC d target u (CLet c body) =
+    case shiftDomWrapLetC d target u c of
+        Refl ->
+            case shiftDomPrfCComp d (Succ Zero) u of
+                Refl ->
+                    case shiftDomWrapLetC d target (shiftPrfCComp (Succ Zero) u) body of
+                        Refl -> Refl
+shiftDomWrapLetC _ _ _ (CRetDom _) = Refl
+shiftDomWrapLetC d target u (CLetDom c body) =
+    case shiftDomWrapLetC d target u c of
+        Refl ->
+            case shiftDomTwiceCComp (LEZero :: LE Zero d) u of
+                Refl ->
+                    case shiftDomWrapLetC (Succ d) target (shiftDomCComp Zero u) body of
+                        Refl -> Refl
+shiftDomWrapLetC _ _ _ (CForce _) = Refl
+shiftDomWrapLetC d target u (CLamD body) =
+    case shiftDomTwiceCComp (LEZero :: LE Zero d) u of
+        Refl ->
+            case shiftDomWrapLetC (Succ d) target (shiftDomCComp Zero u) body of
+                Refl -> Refl
+shiftDomWrapLetC d target u (CAppD c _) =
+    case shiftDomWrapLetC d target u c of
+        Refl -> Refl
+shiftDomWrapLetC d target u (CLam body) =
+    case shiftDomPrfCComp d (Succ Zero) u of
+        Refl ->
+            case shiftDomWrapLetC d target (shiftPrfCComp (Succ Zero) u) body of
+                Refl -> Refl
+shiftDomWrapLetC d target u (CApp c _) =
+    case shiftDomWrapLetC d target u c of
+        Refl -> Refl
+shiftDomWrapLetC d target u (CCallCC c) =
+    case shiftDomKCComp d Zero u of
+        Refl ->
+            cong CCallCC (shiftDomWrapLetC d (Succ target) (shiftKCComp Zero u) c)
+shiftDomWrapLetC d target u (CThrow i c) =
+    case eqNat target i of
+        False ->
+            case shiftDomWrapLetC d target u c of
+                Refl -> Refl
+        True ->
+            case shiftDomWrapLetC d target u c of
+                Refl -> Refl
+shiftDomWrapLetC d target u (CRefute i) =
+    case eqNat target i of
+        False ->
+            Refl
+        True ->
+            case shiftDomKCComp d Zero u of
+                Refl -> Refl
+shiftDomWrapLetC d target u (CApplyNeg c e) =
+    cong2 CApplyNeg (shiftDomWrapLetC d target u c) (shiftDomWrapLetC d target u e)
+shiftDomWrapLetC d target u (CDNI c) = cong CDNI (shiftDomWrapLetC d target u c)
+
+-- | Shift proof variables through continuation replacement.
+-- The moved let body keeps its bound proof at slot zero.
+shiftPrfWrapLetC ::
+    foreach (p :: Nat) (target :: Nat) (u :: CComp) (c :: CComp) ->
+    shiftPrfCComp p (wrapLetC target u c)
+        :~: wrapLetC target (shiftPrfCComp (Succ p) u) (shiftPrfCComp p c)
+shiftPrfWrapLetC _ _ _ (CReturn _) = Refl
+shiftPrfWrapLetC p target u (CLet c body) =
+    case shiftPrfWrapLetC p target u c of
+        Refl ->
+            case shiftPrfTwiceCComp (LESucc LEZero :: LE (Succ Zero) (Succ p)) u of
+                Refl ->
+                    case shiftPrfWrapLetC (Succ p) target (shiftPrfCComp (Succ Zero) u) body of
+                        Refl -> Refl
+shiftPrfWrapLetC _ _ _ (CRetDom _) = Refl
+shiftPrfWrapLetC p target u (CLetDom c body) =
+    case shiftPrfWrapLetC p target u c of
+        Refl ->
+            case shiftDomPrfCComp Zero (Succ p) u of
+                Refl ->
+                    case shiftPrfWrapLetC p target (shiftDomCComp Zero u) body of
+                        Refl -> Refl
+shiftPrfWrapLetC _ _ _ (CForce _) = Refl
+shiftPrfWrapLetC p target u (CLamD body) =
+    case shiftDomPrfCComp Zero (Succ p) u of
+        Refl ->
+            case shiftPrfWrapLetC p target (shiftDomCComp Zero u) body of
+                Refl -> Refl
+shiftPrfWrapLetC p target u (CAppD c _) =
+    case shiftPrfWrapLetC p target u c of
+        Refl -> Refl
+shiftPrfWrapLetC p target u (CLam body) =
+    case shiftPrfTwiceCComp (LESucc LEZero :: LE (Succ Zero) (Succ p)) u of
+        Refl ->
+            case shiftPrfWrapLetC (Succ p) target (shiftPrfCComp (Succ Zero) u) body of
+                Refl -> Refl
+shiftPrfWrapLetC p target u (CApp c _) =
+    case shiftPrfWrapLetC p target u c of
+        Refl -> Refl
+shiftPrfWrapLetC p target u (CCallCC c) =
+    case shiftPrfKCComp (Succ p) Zero u of
+        Refl ->
+            cong CCallCC (shiftPrfWrapLetC p (Succ target) (shiftKCComp Zero u) c)
+shiftPrfWrapLetC p target u (CThrow i c) =
+    case eqNat target i of
+        False ->
+            case shiftPrfWrapLetC p target u c of
+                Refl -> Refl
+        True ->
+            case shiftPrfWrapLetC p target u c of
+                Refl -> Refl
+shiftPrfWrapLetC p target u (CRefute i) =
+    case eqNat target i of
+        False ->
+            Refl
+        True ->
+            case shiftPrfKCComp (Succ p) Zero u of
+                Refl -> Refl
+shiftPrfWrapLetC p target u (CApplyNeg c e) =
+    cong2 CApplyNeg (shiftPrfWrapLetC p target u c) (shiftPrfWrapLetC p target u e)
+shiftPrfWrapLetC p target u (CDNI c) = cong CDNI (shiftPrfWrapLetC p target u c)
 
 -- ---------------------------------------------------------------------------
 -- 3. Mode C and Mode U reductions (including zeta_let and eta_cc) and conversion
