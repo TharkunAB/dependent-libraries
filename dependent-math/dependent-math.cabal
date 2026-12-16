@@ -171,6 +171,7 @@ test-suite dependent-math-laws
     CombinatoryLinearLaws
     CombLambdaLaws
     LatticeFixtures
+    LinSubstitutionProperties
     LogicLaws
     ToposLaws
 
@@ -181,3 +182,5 @@ test-suite dependent-math-laws
     base >=4.23 && <5,
     dependent-base >=0.1.4 && <0.2,
     dependent-math,
+    tasty >=1.5 && <1.6,
+    tasty-quickcheck >=0.11 && <0.12,

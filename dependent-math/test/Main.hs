@@ -48,7 +48,10 @@ import LatticeFixtures (
     stepFlagsUp (..),
     stepTier (..),
  )
+import LinSubstitutionProperties (linSubstitutionProperties)
 import LogicLaws (checkLogicLaws)
+import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
+import Test.Tasty.QuickCheck (QuickCheckTests (..), ioProperty, once, testProperty)
 import ToposLaws (checkToposTheory)
 import Prelude hiding (fst, snd, (||))
 
@@ -1316,8 +1319,38 @@ checkPrefixBit =
      in unaryOk && binOk && natListOk && genListOk
 
 main :: IO ()
-main = do
-    strictOrdersOk <- checkIntWordOrderStrictness
-    if strictOrdersOk && checkIso && checkRelation && checkIntWordRelation && checkAlgebra && checkCategory && checkCategoryTheory && checkToposTheory && checkNatOrder && checkFixedPoint && checkRewriting && checkThinning && checkLatticeOrder && checkWellFounded && checkEnv && checkDeBruijn && checkPrefixBit && checkCombLambdaLaws && checkLogicLaws && checkCombinatoryLinearLaws && checkAdjointRealizabilityLaws && checkAdjointLayersLaws
-        then pure ()
-        else fail "dependent-math test suite failed"
+main =
+    defaultMain $
+        testGroup "dependent-math" [deterministicLaws, linSubstitutionProperties]
+
+-- | Run each deterministic law group once, regardless of the random sample count.
+deterministicLaws :: TestTree
+deterministicLaws =
+    localOption (QuickCheckTests 1) $
+        testGroup
+            "existing laws"
+            [ testProperty "Int and Word order strictness" (once (ioProperty checkIntWordOrderStrictness))
+            , law "isomorphisms" checkIso
+            , law "relations" checkRelation
+            , law "Int and Word relations" checkIntWordRelation
+            , law "algebra" checkAlgebra
+            , law "categories" checkCategory
+            , law "category theory" checkCategoryTheory
+            , law "topos theory" checkToposTheory
+            , law "Nat order" checkNatOrder
+            , law "fixed points" checkFixedPoint
+            , law "rewriting" checkRewriting
+            , law "thinning" checkThinning
+            , law "lattice order" checkLatticeOrder
+            , law "well-founded relations" checkWellFounded
+            , law "environments" checkEnv
+            , law "de Bruijn syntax" checkDeBruijn
+            , law "prefix bit codec" checkPrefixBit
+            , law "combinators and lambda terms" checkCombLambdaLaws
+            , law "logic" checkLogicLaws
+            , law "combinatory linear logic" checkCombinatoryLinearLaws
+            , law "adjoint realizability" checkAdjointRealizabilityLaws
+            , law "adjoint layers" checkAdjointLayersLaws
+            ]
+  where
+    law name = testProperty name . once
