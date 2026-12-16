@@ -529,6 +529,128 @@ inspectBackwardSection inspect (MkLocReidx MkAWCRel selected) =
                     MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr member)) ->
                         inspect (unHere selection) `seq` member `seq` ()
 
+-- | Compose the dependent-product actions using beta, the two
+-- precomposition equations, and cancellation by forward transposition.
+piCompositionFromPrecompose ::
+    forall
+        {prop :: Type}
+        {ent :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> Type}
+        {meetR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {impR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {reidxR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop j -> TPred prop i -> Type}
+        {exR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {allR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {tr}
+        {a} {b} {w} {t} {x} {y} {z}
+        {okA :: a -> Type} {okB :: b -> Type} {okW :: w -> Type}
+        {okT :: t -> Type} {okX :: x -> Type} {okY :: y -> Type} {okZ :: z -> Type}
+        {es} {et} {ex} {ey} {ez}
+        {pu} {evalX} {evalY} {g} {h} {bk} {bu} {bc} {bm}
+        {k1} {k2} {k3} {pullK}
+        {e1} {e2} {e3} {evalH}
+        {a1} {a2} {a3} {pullEvalH}
+        {u1} {u2} {u3} {pullEval}
+        {b1} {b2} {b3} {hPullEval}
+        {g1} {g2} {g3} {evalG}
+        {d1} {d2} {d3} {hEvalG}
+        {h1} {h2} {h3} {hg}
+        {m1} {m2} {m3} {evalHG}
+        {eqW} {domZ} {memberZ} {relQ} {bcSwap} {bmSwap}
+        {cw} {cd} {cwd} {cr} {cev} {ci1} {ci2} {ciff} {call} {clam}
+        {mw} {md} {mwd} {mr} {mev} {mi1} {mi2} {miff} {mall} {mlam}
+        {cq} {cs} {fc} {mq} {ms} {fm} {c} {m}.
+    Tripos prop ent meetR impR reidxR exR allR tr ->
+    TriMor prop ent meetR reidxR exR (TriPair a w) (PairOk a w okA okW) es t okT et pu ->
+    TriMor prop ent meetR reidxR exR (TriPair a w) (PairOk a w okA okW) es x okX ex evalX ->
+    TriMor prop ent meetR reidxR exR t okT et y okY ey evalY ->
+    TriMor prop ent meetR reidxR exR x okX ex y okY ey g ->
+    TriMor prop ent meetR reidxR exR y okY ey z okZ ez h ->
+    TriCompSpec prop meetR reidxR exR (TriPair a w) t z (PairOk a w okA okW) okT okZ pu bk k1 k2 k3 pullK ->
+    TriCompSpec prop meetR reidxR exR t y z okT okY okZ evalY h e1 e2 e3 evalH ->
+    TriCompSpec prop meetR reidxR exR (TriPair a w) t z (PairOk a w okA okW) okT okZ pu evalH a1 a2 a3 pullEvalH ->
+    TriCompSpec prop meetR reidxR exR (TriPair a w) t y (PairOk a w okA okW) okT okY pu evalY u1 u2 u3 pullEval ->
+    TriCompSpec prop meetR reidxR exR (TriPair a w) y z (PairOk a w okA okW) okY okZ pullEval h b1 b2 b3 hPullEval ->
+    TriCompSpec prop meetR reidxR exR (TriPair a w) x y (PairOk a w okA okW) okX okY evalX g g1 g2 g3 evalG ->
+    TriCompSpec prop meetR reidxR exR (TriPair a w) y z (PairOk a w okA okW) okY okZ evalG h d1 d2 d3 hEvalG ->
+    TriCompSpec prop meetR reidxR exR x y z okX okY okZ g h h1 h2 h3 hg ->
+    TriCompSpec prop meetR reidxR exR (TriPair a w) x z (PairOk a w okA okW) okX okZ evalX hg m1 m2 m3 evalHG ->
+    TriMorEq prop ent (TriPair a w) (PairOk a w okA okW) z okZ bc pullK ->
+    TriMorEq prop ent (TriPair a w) (PairOk a w okA okW) y okY bu pullEval ->
+    TriMorEq prop ent (TriPair a w) (PairOk a w okA okW) y okY bu evalG ->
+    TriMorEq prop ent t okT z okZ bk evalH ->
+    TriMorEq prop ent (TriPair a w) (PairOk a w okA okW) z okZ bm evalHG ->
+    reidxR (TriPair (TriPair a z) w) (TriPair (TriPair a w) z)
+        (PairOk (TriPair a z) w (PairOk a z okA okZ) okW)
+        (PairOk (TriPair a w) z (PairOk a w okA okW) okZ) (ACWRel a z w) bc bcSwap ->
+    reidxR (TriPair (TriPair a z) w) (TriPair (TriPair a w) z)
+        (PairOk (TriPair a z) w (PairOk a z okA okZ) okW)
+        (PairOk (TriPair a w) z (PairOk a w okA okW) okZ) (ACWRel a z w) bm bmSwap ->
+    TriLamSpec prop meetR impR reidxR allR (TriPair a z) w (PairOk a z okA okZ) okW
+        eqW domZ memberZ bcSwap cw cd cwd cr cev ci1 ci2 ciff call clam ->
+    TriLamSpec prop meetR impR reidxR allR (TriPair a z) w (PairOk a z okA okZ) okW
+        eqW domZ memberZ bmSwap mw md mwd mr mev mi1 mi2 miff mall mlam ->
+    TriPairMorSpec prop meetR reidxR w b (TPred prop (TriPair a z)) okW okB
+        (AllOk (TPred prop (TriPair a z))) relQ clam cq cs fc ->
+    TriPairMorSpec prop meetR reidxR w b (TPred prop (TriPair a z)) okW okB
+        (AllOk (TPred prop (TriPair a z))) relQ mlam mq ms fm ->
+    TriMorEq prop ent w okW (TriPair b (TPred prop (TriPair a z)))
+        (PairOk b (TPred prop (TriPair a z)) okB (AllOk (TPred prop (TriPair a z)))) fc c ->
+    TriMorEq prop ent w okW (TriPair b (TPred prop (TriPair a z)))
+        (PairOk b (TPred prop (TriPair a z)) okB (AllOk (TPred prop (TriPair a z)))) fm m ->
+    TriMorEq prop ent w okW (TriPair b (TPred prop (TriPair a z)))
+        (PairOk b (TPred prop (TriPair a z)) okB (AllOk (TPred prop (TriPair a z)))) c m
+piCompositionFromPrecompose tp pull evalX evalY g h spK spEvalH spPullEvalH
+        spPullEval spHPullEval spEvalG spHEvalG spHG spEvalHG
+        precompose counit betaG betaH betaHG reindexC reindexM lamC lamM pairC pairM etaC etaM =
+    let rewriteH = triCompCong tp spK spPullEvalH (triMorEqRefl tp) betaH
+        moveH = triAssoc tp pull evalY h spPullEval spEvalH spPullEvalH spHPullEval
+        rewriteG = triCompCong tp spHPullEval spHEvalG
+            (triMorEqTrans tp (triMorEqSym counit) betaG) (triMorEqRefl tp)
+        composeGH = triMorEqSym (triAssoc tp evalX g h spEvalG spHG spEvalHG spHEvalG)
+        back = triMorEqTrans tp precompose
+            (triMorEqTrans tp rewriteH
+                (triMorEqTrans tp moveH
+                    (triMorEqTrans tp rewriteG
+                        (triMorEqTrans tp composeGH (triMorEqSym betaHG)))))
+        lifted = triPullPiFwdCong tp reindexC reindexM lamC lamM pairC pairM back
+     in triMorEqTrans tp (triMorEqSym etaC) (triMorEqTrans tp lifted etaM)
+
+-- | A constant Boolean graph used to distinguish the two composition orders.
+data ConstFalse (p :: TriPair Bool Bool) (at :: Bool) where
+    ToConstantFalse :: ConstFalse (MkTriPair x False) at
+
+-- | The constant False function on the discrete Boolean object.
+boolConstFalse :: Sigma.Morphism Bool Sigma.BoolPoint Sigma.Same Bool Sigma.BoolPoint Sigma.Same ConstFalse
+boolConstFalse =
+    MkTriMor
+        { tmDom = Sigma.boolObj
+        , tmCod = Sigma.boolObj
+        , tmStrictL = \MkLocReidxGraph ->
+            MkLocEnt $ \_ (MkSatDown Refl ToConstantFalse) ->
+                here (MkLocReidx MkDiagFstRel (here Sigma.Same))
+        , tmStrictR = \MkLocReidxGraph ->
+            MkLocEnt $ \_ (MkSatDown Refl ToConstantFalse) ->
+                here (MkLocReidx MkDiagSndRel (here Sigma.Same))
+        , tmExtL = \MkLocReidxGraph MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph ->
+            MkLocEnt $ \_ (MkSatDown Refl (MkLocMeet
+                (MkSatDown Refl (MkLocReidx MkProj12Rel (MkSatDown Refl Sigma.Same)))
+                (MkSatDown Refl (MkLocReidx MkProj13Rel edge)))) ->
+                    here (MkLocReidx MkProj23Rel edge)
+        , tmExtR = \MkLocReidxGraph MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph ->
+            MkLocEnt $ \_ (MkSatDown Refl (MkLocMeet
+                (MkSatDown Refl (MkLocReidx MkProj12Rel edge))
+                (MkSatDown Refl (MkLocReidx MkProj23Rel (MkSatDown Refl Sigma.Same))))) ->
+                    here (MkLocReidx MkProj13Rel edge)
+        , tmSingleVal = \MkLocReidxGraph MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph ->
+            MkLocEnt $ \_ (MkSatDown Refl (MkLocMeet
+                (MkSatDown Refl (MkLocReidx MkProj12Rel (MkSatDown Refl ToConstantFalse)))
+                (MkSatDown Refl (MkLocReidx MkProj13Rel (MkSatDown Refl ToConstantFalse))))) ->
+                    here (MkLocReidx MkProj23Rel (here Sigma.Same))
+        , tmTotal = \MkLocReidxGraph MkLocExistsGraph ->
+            MkLocEnt $ \point (MkSatDown Refl (MkLocReidx MkDiagRel (MkSatDown Refl Sigma.Same))) ->
+                here (MkLocExists (MkPairOk point Sigma.PointFalse) MkFstRel (here ToConstantFalse))
+        }
+
 -- | Real sections over the terminal base, on both Boolean inputs.
 checkPiAction :: Bool
 checkPiAction =
@@ -647,6 +769,81 @@ checkPiAction =
                                                 MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
                                             twiceRhs = triSliceComp boolTripos p back pullAction Sigma.locComp
                                             twiceLaw = localPiPrecompose (tsmMor twiceBack) (tsmMor twiceRhs)
+                                            slConst =
+                                                mkTriSliceMor boolTripos boolConstFalse Sigma.locComp
+                                                    (triBangUnique boolTripos isTop MkLocReidxGraph (compTriMor boolTripos p boolConstFalse Sigma.locComp))
+                                            composedInput = triSliceComp boolTripos p slConst slG Sigma.locComp
+                                            reversedInput = triSliceComp boolTripos p slG slConst Sigma.locComp
+                                            (constAction, betaConst) = triPiMor boolTripos pc f p p
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                slConst Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
+                                                Sigma.locComp MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            (composedDirect, betaComposed) = triPiMor boolTripos pc f p p
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                composedInput Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
+                                                Sigma.locComp MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            (reversedAction, _) = triPiMor boolTripos pc f p p
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                reversedInput Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
+                                                Sigma.locComp MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            composedAction = triSliceComp boolTripos q constAction action Sigma.locComp
+                                            constBack = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                constAction Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            composedBack = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                composedAction Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            directBack = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                composedDirect Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            reversedBack = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                reversedAction Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            constAfterPull = triSliceComp boolTripos p constBack pullAction Sigma.locComp
+                                            precomposeConst = localPiPrecompose (tsmMor composedBack) (tsmMor constAfterPull)
+                                            etaComposed = triPullPiRoundTripR boolTripos pc f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                composedAction Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                MkLocReidxGraph lamSpec Sigma.locPair
+                                            etaDirect = triPullPiRoundTripR boolTripos pc f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                composedDirect Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                MkLocReidxGraph lamSpec Sigma.locPair
+                                            composition = piCompositionFromPrecompose boolTripos
+                                                (tsmMor pullAction) (tsmMor evaluation) (tsmMor evaluation) (tsmMor slG) (tsmMor slConst)
+                                                Sigma.locComp Sigma.locComp Sigma.locComp
+                                                Sigma.locComp Sigma.locComp Sigma.locComp
+                                                Sigma.locComp Sigma.locComp Sigma.locComp
+                                                precomposeConst counitLaw beta betaConst betaComposed
+                                                MkLocReidxGraph MkLocReidxGraph lamSpec lamSpec Sigma.locPair Sigma.locPair etaComposed etaDirect
+                                            observeComposition = triPullPiBwdCong boolTripos
+                                                Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph composition
                                             pullIdentity = triPullMor boolTripos f q q
                                                 prodQ fstQ sndQ spFQ spQQ eqQ p1Q p2Q
                                                 prodQ fstQ sndQ spFQ spQQ eqQ p1Q
@@ -750,3 +947,22 @@ checkPiAction =
                                               && ( readPiTransport intoQ (tsmMor rhs) (preFwd (triMorEqRefl boolTripos)) (const ()) Sigma.PointFalse
                                                  , readPiTransport intoQ (tsmMor rhs) (preFwd (triMorEqRefl boolTripos)) (const ()) Sigma.PointTrue
                                                  ) == (True, False)
+                                              && ( readPiTransport intoQ (tsmMor composedBack) (preFwd observeComposition)
+                                                    (inspectBackwardSection
+                                                        (\selection -> withLocalCompEdge (here selection) $ \_ lifted sndEdge ->
+                                                            case unHere lifted of
+                                                                MkLocMeet
+                                                                    (MkSatDown Refl (MkLocReidx MkPairFRel baseEdge))
+                                                                    (MkSatDown Refl (MkLocReidx MkPairGRel sectionEdge)) ->
+                                                                        unHere baseEdge `seq` unHere sectionEdge `seq` unHere sndEdge `seq` ()))
+                                                    Sigma.PointFalse
+                                                 , readPiTransport intoQ (tsmMor directBack) (preBwd observeComposition)
+                                                    (inspectBackwardSection
+                                                        (\selection -> withLocalCompEdge (here selection) $ \_ composed sndEdge ->
+                                                            withLocalCompEdge composed $ \_ gEdge hEdge ->
+                                                                unHere gEdge `seq` unHere hEdge `seq` unHere sndEdge `seq` ()))
+                                                    Sigma.PointTrue
+                                                 ) == (False, False)
+                                              && ( readPiTransport intoQ (tsmMor reversedBack) (preFwd (triMorEqRefl boolTripos)) (const ()) Sigma.PointFalse
+                                                 , readPiTransport intoQ (tsmMor reversedBack) (preFwd (triMorEqRefl boolTripos)) (const ()) Sigma.PointTrue
+                                                 ) == (True, True)
