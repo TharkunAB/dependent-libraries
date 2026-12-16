@@ -244,7 +244,7 @@ addNat :: Nat -> Nat -> Nat
 addNat Zero b = b
 addNat (Succ a) b = Succ (addNat a b)
 
--- | Total binary conversion from @Word32@ (up to @2^22 - 1@) to Peano 'Nat'.
+-- | Convert a 'Word32' to Peano 'Nat' with one step of depth per input bit.
 w32ToNat :: Nat -> Word32 -> Nat
 w32ToNat Zero _ = Zero
 w32ToNat (Succ d) n =
@@ -257,69 +257,68 @@ w32ToNat (Succ d) n =
                     True -> Succ dbl
                     False -> dbl
 
-nat22 :: Nat
-nat22 =
-    Succ
-        ( Succ
-            ( Succ
-                ( Succ
-                    ( Succ
-                        ( Succ
-                            ( Succ
-                                ( Succ
-                                    ( Succ
-                                        ( Succ
-                                            ( Succ
-                                                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
+-- | One level for each bit of a 'Word32' key.
+word32Depth :: Nat
+word32Depth =
+    let four = Succ (Succ (Succ (Succ Zero)))
+        eight = addNat four four
+        sixteen = addNat eight eight
+     in addNat sixteen sixteen
 
-nat12 :: Nat
-nat12 = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
+{- Note [Exact DeltaVM Trie Keys]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Each node consumes one low bit of the key. A leaf holds the remaining key.
+Compare the entire remainder on lookup. Split a leaf only when two distinct
+keys reach it. This keeps small tables shallow and prevents an address above
+the old depth bound from replacing an unrelated entry.
 
--- | Fixed-depth binary trie for total @O(log n)@ lookup over 32-bit keys.
+Insertion starts with all 32 key bits available. At depth zero all bits
+have been consumed, so adding a value replaces the entry for that key.
+-}
+
+-- | Sparse binary trie for full 32-bit keys.
 data DTrie a
     = DTEmpty
-    | DTLeaf a
+    | DTLeaf Word32 a
     | DTNode (DTrie a) (DTrie a)
 
 dtInsert :: forall a. Nat -> Word32 -> a -> DTrie a -> DTrie a
-dtInsert Zero _ v _ = DTLeaf v
-dtInsert (Succ d) k v DTEmpty =
-    case lsbW32 k of
-        False -> DTNode (dtInsert d (shr1W32 k) v DTEmpty) DTEmpty
-        True -> DTNode DTEmpty (dtInsert d (shr1W32 k) v DTEmpty)
-dtInsert (Succ d) k v (DTLeaf _) =
-    case lsbW32 k of
-        False -> DTNode (dtInsert d (shr1W32 k) v DTEmpty) DTEmpty
-        True -> DTNode DTEmpty (dtInsert d (shr1W32 k) v DTEmpty)
+dtInsert _ k v DTEmpty = DTLeaf k v
+dtInsert Zero k v _ = DTLeaf k v
+dtInsert (Succ d) k v (DTLeaf oldKey oldValue) =
+    case eqW32 k oldKey of
+        True -> DTLeaf k v
+        False ->
+            let old = DTLeaf (shr1W32 oldKey) oldValue
+                key = shr1W32 k
+             in case lsbW32 oldKey of
+                    False -> case lsbW32 k of
+                        False -> DTNode (dtInsert d key v old) DTEmpty
+                        True -> DTNode old (DTLeaf key v)
+                    True -> case lsbW32 k of
+                        False -> DTNode (DTLeaf key v) old
+                        True -> DTNode DTEmpty (dtInsert d key v old)
 dtInsert (Succ d) k v (DTNode l r) =
     case lsbW32 k of
         False -> DTNode (dtInsert d (shr1W32 k) v l) r
         True -> DTNode l (dtInsert d (shr1W32 k) v r)
 
-dtLookup :: forall a. Nat -> Word32 -> a -> DTrie a -> a
-dtLookup _ _ def DTEmpty = def
-dtLookup _ _ _ (DTLeaf v) = v
-dtLookup Zero _ def (DTNode _ _) = def
-dtLookup (Succ d) k def (DTNode l r) =
+dtLookup :: forall a. Word32 -> a -> DTrie a -> a
+dtLookup _ def DTEmpty = def
+dtLookup k def (DTLeaf leafKey v) =
+    case eqW32 k leafKey of
+        False -> def
+        True -> v
+dtLookup k def (DTNode l r) =
     case lsbW32 k of
-        False -> dtLookup d (shr1W32 k) def l
-        True -> dtLookup d (shr1W32 k) def r
+        False -> dtLookup (shr1W32 k) def l
+        True -> dtLookup (shr1W32 k) def r
 
 listToTrie :: forall a. Nat -> Word32 -> List a -> DTrie a -> DTrie a
 listToTrie _ _ [] tr = tr
 listToTrie d idx (x : xs) tr = listToTrie d (addW32 idx w1) xs (dtInsert d idx x tr)
 
--- | Generate @0 .. n - 1@ for @n <= 4096@ using binary recursive splitting (depth 12 -> total).
+-- | Generate a half-open range by binary splitting, with depth for its key width.
 genRange :: Nat -> Word32 -> Word32 -> List Word32
 genRange Zero lo hi =
     case ltW32 lo hi of
@@ -494,12 +493,12 @@ stepGoIVMWithTrie :: Word32 -> DTrie GoIPortFlat -> GoIVMStateFlat -> GoIVMState
 stepGoIVMWithTrie _ _ (MkGoIVMStateFlat VMExit p stk) = MkGoIVMStateFlat VMExit p stk
 stepGoIVMWithTrie _ _ (MkGoIVMStateFlat VMStuck p stk) = MkGoIVMStateFlat VMStuck p stk
 stepGoIVMWithTrie cap portTr (MkGoIVMStateFlat VMRun p stk) =
-    stepGoIRoleRef cap p (dtLookup nat12 p (MkGoIPortFlat REra w0 w0) portTr) stk
+    stepGoIRoleRef cap p (dtLookup p (MkGoIPortFlat REra w0 w0) portTr) stk
 
 -- | Execute one step of the reference GoI Interaction Combinator VM with stack capacity @cap@.
 stepGoIVMRef :: Word32 -> GoIGraphFlat -> GoIVMStateFlat -> GoIVMStateFlat
 stepGoIVMRef cap graph st =
-    stepGoIVMWithTrie cap (listToTrie nat12 w0 (ggPorts graph) DTEmpty) st
+    stepGoIVMWithTrie cap (listToTrie word32Depth w0 (ggPorts graph) DTEmpty) st
 
 runGoIVMWithTrie :: Nat -> Word32 -> DTrie GoIPortFlat -> GoIVMStateFlat -> GoIVMStateFlat
 runGoIVMWithTrie Zero _ _ st = st
@@ -509,7 +508,7 @@ runGoIVMWithTrie (Succ t) cap portTr st =
 -- | Run the reference GoI Interaction Combinator VM for exactly @t@ steps.
 runGoIVMRef :: Nat -> Word32 -> GoIGraphFlat -> GoIVMStateFlat -> GoIVMStateFlat
 runGoIVMRef ticks cap graph st =
-    runGoIVMWithTrie ticks cap (listToTrie nat12 w0 (ggPorts graph) DTEmpty) st
+    runGoIVMWithTrie ticks cap (listToTrie word32Depth w0 (ggPorts graph) DTEmpty) st
 
 --------------------------------------------------------------------------------
 -- Analytical 6-Layer LoopedTProgram Weight Compiler & DeltaNet Fast-Weight RAM
@@ -599,7 +598,7 @@ compileDeltaVMWeights g s dkIn =
     let minDk = minDeltaAlphabet g s
         dk = selW32 (ltW32 dkIn minDk) minDk dkIn
         stackMax = addW32 g s
-        idxList = genRange nat12 w0 dk
+        idxList = genRange word32Depth w0 dk
         wRole = tabulateMatW32 roleTagW32 idxList idxList
         wSp = tabulateMatW32 (spCheckW32 g stackMax) idxList idxList
         wSt = tabulateMatW32 statusActW32 idxList idxList
@@ -612,13 +611,13 @@ compileDeltaVMWeights g s dkIn =
             , dwFlatWeights = flat
             }
 
--- | Index a compiled 'DeltaVMWeights' table into a fixed-depth trie for repeated CPU evaluation.
+-- | Index a compiled 'DeltaVMWeights' table for repeated CPU evaluation.
 prepareDeltaVMWeights :: DeltaVMWeights -> CompiledDeltaWeights
 prepareDeltaVMWeights w =
     CompiledDeltaWeights
         { cdwAlphabet = dwAlphabet w
         , cdwTableStride = dwTableStride w
-        , cdwTrie = listToTrie nat22 w0 (dwFlatWeights w) DTEmpty
+        , cdwTrie = listToTrie word32Depth w0 (dwFlatWeights w) DTEmpty
         }
 
 clampFinW32 :: Word32 -> Word32 -> Word32
@@ -640,9 +639,9 @@ roleToTagW32 r =
 -- | Write one 3-word column into a 3-row matrix trie at column @col@.
 loadColTrie :: Word32 -> Word32 -> Word32 -> Word32 -> Word32 -> DTrie Word32 -> DTrie Word32
 loadColTrie dk col v0 v1 v2 tr0 =
-    let tr1 = dtInsert nat12 col v0 tr0
-        tr2 = dtInsert nat12 (addW32 dk col) v1 tr1
-     in dtInsert nat12 (addW32 (addW32 dk dk) col) v2 tr2
+    let tr1 = dtInsert word32Depth col v0 tr0
+        tr2 = dtInsert word32Depth (addW32 dk col) v1 tr1
+     in dtInsert word32Depth (addW32 (addW32 dk dk) col) v2 tr2
 
 loadGraphToTrie :: Word32 -> Word32 -> List GoIPortFlat -> DTrie Word32 -> DTrie Word32
 loadGraphToTrie _ _ [] tr = tr
@@ -662,7 +661,7 @@ loadStackToTrie dk base (tag : rest) tr =
 
 readTrieRange :: List Word32 -> DTrie Word32 -> List Word32
 readTrieRange [] _ = []
-readTrieRange (i : is) tr = dtLookup nat12 i w0 tr : readTrieRange is tr
+readTrieRange (i : is) tr = dtLookup i w0 tr : readTrieRange is tr
 
 -- | Construct the initial 'DeltaVMState' loading both a 'GoIGraphFlat' and initial stack into @DeltaNetMem@.
 loadDeltaVMState :: Word32 -> GoIGraphFlat -> GoIVMStateFlat -> DeltaVMState
@@ -675,7 +674,7 @@ loadDeltaVMState dk graph (MkGoIVMStateFlat st curPort stk) =
         trG = loadGraphToTrie dk w0 (ggPorts graph) DTEmpty
         trAll = loadStackToTrie dk g stk trG
         totalMem = mulW32 w3 dk
-        mem = readTrieRange (genRange nat12 w0 totalMem) trAll
+        mem = readTrieRange (genRange word32Depth w0 totalMem) trAll
      in DeltaVMState
             { dvsAlphabet = dk
             , dvsRegs = regs
@@ -694,7 +693,7 @@ splitTake (_ : _) [] acc = SplitRes (reverseL acc) []
 
 splitThreeRows :: Word32 -> List Word32 -> ThreeRows
 splitThreeRows dk mem =
-    let idx = genRange nat12 w0 dk
+    let idx = genRange word32Depth w0 dk
         SplitRes r0 rest1 = splitTake idx mem []
         SplitRes r1 rest2 = splitTake idx rest1 []
         SplitRes r2 _ = splitTake idx rest2 []
@@ -762,9 +761,9 @@ stepDeltaRows cw (RegTriple curPort st sp) (ThreeRows r0 r1 r2) =
         pRole = clampFinW32 cell0 dk
         topTag = clampTagW32 stk0
         -- 6-layer LoopedTProgram controller: 3 PosPrev shifts + 3 TCatMLP2 lookups
-        km = dtLookup nat22 (addW32 (mulW32 pRole dk) topTag) w1 wTr
-        rawAct = dtLookup nat22 (addW32 wStride (addW32 (mulW32 km dk) sp)) w2 wTr
-        act = dtLookup nat22 (addW32 w2Off (addW32 (mulW32 st dk) rawAct)) w0 wTr
+        km = dtLookup (addW32 (mulW32 pRole dk) topTag) w1 wTr
+        rawAct = dtLookup (addW32 wStride (addW32 (mulW32 km dk) sp)) w2 wTr
+        act = dtLookup (addW32 w2Off (addW32 (mulW32 st dk) rawAct)) w0 wTr
         nextPort =
             selW32
                 (orB (eqW32 act w3) (eqW32 act w4))
@@ -842,11 +841,11 @@ deltaVMSp st =
 readDeltaVMStack :: Word32 -> DeltaVMState -> List StackTag
 readDeltaVMStack g st =
     let sp = deltaVMSp st
-        tr = listToTrie nat12 w0 (dvsMem st) DTEmpty
+        tr = listToTrie word32Depth w0 (dvsMem st) DTEmpty
         readCols [] acc = acc
         readCols (col : cols) acc =
-            readCols cols (decodeStackTag (dtLookup nat12 col w0 tr) : acc)
-     in readCols (genRange nat12 g sp) []
+            readCols cols (decodeStackTag (dtLookup col w0 tr) : acc)
+     in readCols (genRange word32Depth g sp) []
 
 --------------------------------------------------------------------------------
 -- SoA Batch Packing for deltaLoopedVMKernel
@@ -907,8 +906,8 @@ extractInstances (Succ remB) dk rowMat =
 -}
 unpackDeltaVMBatch :: Word32 -> Word32 -> List Word32 -> List DeltaVMState
 unpackDeltaVMBatch batch dk flat =
-    let nRows = w32ToNat nat22 (addW32 w8 (mulW32 w3 dk))
-        bNat = w32ToNat nat22 batch
+    let nRows = w32ToNat word32Depth (addW32 w8 (mulW32 w3 dk))
+        bNat = w32ToNat word32Depth batch
         rows = chunkIntoRows nRows bNat flat
      in extractInstances bNat dk rows
 
@@ -929,7 +928,7 @@ assignCellPorts rootCell c (t : ts) (PortAssign nextP baseTr) =
     case eqW32 c rootCell of
         True ->
             case eqW32 t tagRoot of
-                True -> assignCellPorts rootCell (addW32 c w1) ts (PortAssign nextP (dtInsert nat12 c w0 baseTr))
+                True -> assignCellPorts rootCell (addW32 c w1) ts (PortAssign nextP (dtInsert word32Depth c w0 baseTr))
                 False -> Left "flatINetToGoIGraph: root cell does not carry tagRoot"
         False ->
             case eqW32 t tagFree of
@@ -941,7 +940,7 @@ assignCellPorts rootCell c (t : ts) (PortAssign nextP baseTr) =
                                 rootCell
                                 (addW32 c w1)
                                 ts
-                                (PortAssign (addW32 nextP w3) (dtInsert nat12 c nextP baseTr))
+                                (PortAssign (addW32 nextP w3) (dtInsert word32Depth c nextP baseTr))
                         False ->
                             case andB (geW32 t tagDupBase) (neW32 t tagFwd) of
                                 True ->
@@ -949,7 +948,7 @@ assignCellPorts rootCell c (t : ts) (PortAssign nextP baseTr) =
                                         rootCell
                                         (addW32 c w1)
                                         ts
-                                        (PortAssign (addW32 nextP w3) (dtInsert nat12 c nextP baseTr))
+                                        (PortAssign (addW32 nextP w3) (dtInsert word32Depth c nextP baseTr))
                                 False ->
                                     case eqW32 t tagEra of
                                         True ->
@@ -957,7 +956,7 @@ assignCellPorts rootCell c (t : ts) (PortAssign nextP baseTr) =
                                                 rootCell
                                                 (addW32 c w1)
                                                 ts
-                                                (PortAssign (addW32 nextP w1) (dtInsert nat12 c nextP baseTr))
+                                                (PortAssign (addW32 nextP w1) (dtInsert word32Depth c nextP baseTr))
                                         False ->
                                             Left "flatINetToGoIGraph: net contains non-GoI hardware/template cell"
 
@@ -970,7 +969,7 @@ epToGoIPort rootCell baseTr ep =
                 s = epSlot ep
              in case eqW32 c rootCell of
                     True -> w0
-                    False -> addW32 (dtLookup nat12 c w0 baseTr) s
+                    False -> addW32 (dtLookup c w0 baseTr) s
 
 buildGoIPorts ::
     Word32 ->
