@@ -655,6 +655,10 @@ lafontCriticalPairIrrel (MkBothWeak wR wL) d1 d2 =
     PETrans
         (PEStepBwd (CSCutWeakenR :: CutStep (SPCut (SPWeakenR wR d1) (SPWeakenL wL d2)) d1))
         (PEStepFwd (CSCutWeakenL :: CutStep (SPCut (SPWeakenR wR d1) (SPWeakenL wL d2)) d2))
+-- TODO: Remove these NOINLINE pragmas after GHC fixes the -O2 interface
+-- deserialization check in GHC.IfaceToCore.tcIfaceType for promoted
+-- poly-kinded non-GADT constructors applied to local runtime Ids.
+{-# NOINLINE lafontCriticalPairIrrel #-}
 
 -- | Proof irrelevance at classical mode @HOLC@ instantiated via 'holCBothWeak'.
 holCProofIrrel ::
@@ -662,6 +666,7 @@ holCProofIrrel ::
     foreach (d1 :: SeqProof HOLHasRule holDual HOLC a) (d2 :: SeqProof HOLHasRule holDual HOLC a) ->
     ProofEquiv d1 d2
 holCProofIrrel = lafontCriticalPairIrrel holCBothWeak
+{-# NOINLINE holCProofIrrel #-}
 
 {- | Constructive value mode @HOLV@ lacks dual weakening, so 'SPWeakenL' and
 Lafont's critical pair cannot be formed at @HOLV@.

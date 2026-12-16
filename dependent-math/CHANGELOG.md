@@ -1,5 +1,11 @@
 # Revision history for dependent-math
 
+## 0.5.1.1 -- 2026-12-16
+
+* Mark `lafontCriticalPairIrrel` and `holCProofIrrel` in
+  `Data.Logic.Adjoint.HOL.Dependent` with `NOINLINE` pragmas so `-O2`
+  interface files load cleanly in downstream modules.
+
 ## 0.5.1.0 -- 2026-12-15
 
 * Extend `Data.Logic.Adjoint.Mode.Dependent` with permission-set intersection
