@@ -14,7 +14,9 @@ import Data.Category.Tripos.Dependent qualified as Tri
 import Data.Category.Tripos.FromLCCC.Dependent qualified as FromLCCC
 import Data.Category.Tripos.LCCC.Dependent qualified as TriLCCC
 import Data.Category.Tripos.Topos.Dependent qualified as TriTopos
+import Data.Combinator.Confluence.Dependent (CombConv)
 import Data.Combinator.Dependent (CombOp (..), CombTerm (..))
+import Data.Decision (Dec (..))
 import Data.Logic.Adjoint.DependentLNL.Dependent qualified as DepLNL
 import Data.Logic.Adjoint.Herbelin.Dependent qualified as Herb
 import Data.Logic.Adjoint.Mode.Dependent qualified as AdjMode
@@ -28,6 +30,7 @@ import Data.Realizability.Assembly.LCCC.Dependent (assemblyToAsmSet)
 import Data.Realizability.Assembly.Tripos.Dependent qualified as AsmTri
 import Data.Realizability.SystemT.Dependent qualified as RealSysT
 import Data.Realizability.Topos.Embed.Dependent (asmToRTObj)
+import Data.Realizability.Topos.Limits.Dependent qualified as RT
 import Data.Realizability.Tripos.Dependent qualified as RealTri
 import Data.Realizability.Tripos.Topos.Dependent qualified as RealTriTopos
 import Data.Retained.Dependent (Is (..))
@@ -151,6 +154,123 @@ checkSliceAndTripos =
                 && const True FromLCCC.toposSubTripos
      in sliceOk && triposOk
 
+-- | Two supported points and a point outside the PER.
+data ProbePoint = ProbeLeft | ProbeRight | ProbeOutside
+
+-- | Support in the PER.
+data ProbeSupport (p :: ProbePoint) where
+    SupportLeft :: ProbeSupport ProbeLeft
+    SupportRight :: ProbeSupport ProbeRight
+
+-- | Decide whether an endpoint is supported.
+probeSupport :: foreach (p :: ProbePoint) -> Dec (ProbeSupport p)
+probeSupport ProbeLeft = Yes SupportLeft
+probeSupport ProbeRight = Yes SupportRight
+probeSupport ProbeOutside = No (\p -> case p of {})
+
+-- | A diagonal PER with support at just the first two points.
+data ProbeEq (p :: ProbePoint) (q :: ProbePoint) (r :: CombTerm) where
+    ProbeAt :: ProbeSupport p -> ProbeEq p p r
+
+-- | The graph of the transposition on the two supported points.
+data ProbeSwap (p :: ProbePoint) (q :: ProbePoint) (r :: CombTerm) where
+    LeftToRight :: ProbeSwap ProbeLeft ProbeRight r
+    RightToLeft :: ProbeSwap ProbeRight ProbeLeft r
+
+-- | Saturation only changes the realizer of this graph.
+retagProbeSwap :: ProbeSwap p q r -> ProbeSwap p q s
+retagProbeSwap LeftToRight = LeftToRight
+retagProbeSwap RightToLeft = RightToLeft
+
+-- | The partial setoid realized by the combinator term model.
+probeSet :: RT.RTSet CombTerm CApp CombConv ProbePoint ProbeEq
+probeSet =
+    RT.MkRTSet
+        (\_ _ _ (ProbeAt p) -> ProbeAt p)
+        (CComb CK)
+        (\_ (ProbeAt p) -> ProbeAt p)
+        (CComb CK)
+        (\_ _ (ProbeAt p) (ProbeAt _) -> ProbeAt p)
+
+-- | A tracked arrow that exchanges the two supported points.
+probeSwap :: RT.RTMor CombTerm CApp CombConv ProbePoint ProbeEq ProbePoint ProbeEq ProbeSwap
+probeSwap =
+    RT.MkRTMor
+        probeSet
+        probeSet
+        (\_ _ _ edge -> retagProbeSwap edge)
+        (CComb CK)
+        (\_ edge -> case edge of
+            LeftToRight -> ProbeAt SupportLeft
+            RightToLeft -> ProbeAt SupportRight
+        )
+        (CComb CK)
+        (\_ edge -> case edge of
+            LeftToRight -> ProbeAt SupportRight
+            RightToLeft -> ProbeAt SupportLeft
+        )
+        (CComb CK)
+        (\_ _ _ edge (ProbeAt _) (ProbeAt _) -> retagProbeSwap edge)
+        (CComb CK)
+        (\_ _ first second -> case (first, second) of
+            (LeftToRight, LeftToRight) -> ProbeAt SupportRight
+            (RightToLeft, RightToLeft) -> ProbeAt SupportLeft
+        )
+        (CComb CK)
+        (\_ (ProbeAt p) -> case p of
+            SupportLeft -> RT.MkSomeRel LeftToRight
+            SupportRight -> RT.MkSomeRel RightToLeft
+        )
+
+-- | Read whether the target of an edge is the right point.
+targetIsRight :: ProbeSwap p q r -> Bool
+targetIsRight LeftToRight = True
+targetIsRight RightToLeft = False
+
+-- | Read whether the target of an identity edge is the right point.
+identityIsRight :: ProbeEq p q r -> Bool
+identityIsRight (ProbeAt SupportLeft) = False
+identityIsRight (ProbeAt SupportRight) = True
+
+-- | Exercise both directions of unit naturality on independently obtained
+-- composite edges. The identity arrow gives a separate control.
+checkEquivAt :: ProbeSupport p -> (Bool, Bool, Bool)
+checkEquivAt point =
+    let k = CComb CK
+        s = CComb CS
+        ca = combTermIsCombinatoryAlgebra
+        support =
+            RealTriTopos.MkTriToRTEq Tri.MkAllOk Tri.MkAllOk
+                (RT.satPredIntro ca k (RealTriTopos.MkRTToTriEq (ProbeAt point)))
+        mapped = RealTriTopos.triMorToRTMor k s ca (RealTriTopos.rtMorToTriMor k s ca probeSwap)
+     in case RealTriTopos.rtEquivUnit k s ca probeSet of
+            RT.MkRTIso unit _ _ _ ->
+                case ( RT.compRT k s ca unit probeSwap
+                     , RT.compRT k s ca mapped unit
+                     , RealTriTopos.rtEquivUnitNat k s ca probeSwap
+                     , RT.idRT k s ca probeSet
+                     ) of
+                    ( RT.MkRTMor _ _ _ _ _ _ _ _ _ _ _ lTrack lTotal
+                        , RT.MkRTMor _ _ _ _ _ _ _ _ _ _ _ rTrack rTotal
+                        , RT.MkRTMorEq _ forward _ backward
+                        , RT.MkRTMor _ _ _ _ _ _ _ _ _ _ _ _ idTotal
+                        ) ->
+                            case (lTotal k support, rTotal k support, idTotal k (ProbeAt point)) of
+                                (RT.MkSomeRel left, RT.MkSomeRel right, RT.MkSomeRel same) ->
+                                    case (forward (CApp lTrack k) left, backward (CApp rTrack k) right) of
+                                        ( RT.MkRTComp (RealTriTopos.MkTriToRTRel _ _ (RT.MkSatPred _ _ (RealTriTopos.MkRTToTriRel edgeR))) _
+                                            , RT.MkRTComp _ edgeL
+                                            ) -> (targetIsRight edgeR, targetIsRight edgeL, identityIsRight same)
+
+-- | The two naturality directions track a nonidentity arrow.
+checkRTEquivalence :: Bool
+checkRTEquivalence =
+    case (probeSupport ProbeLeft, probeSupport ProbeRight, probeSupport ProbeOutside) of
+        (Yes left, Yes right, No _) ->
+            checkEquivAt left == (True, True, False)
+                && checkEquivAt right == (False, False, True)
+        _ -> False
+
 checkRealizability :: Bool
 checkRealizability =
     let kTerm = CComb CK
@@ -183,7 +303,7 @@ checkRealizability =
                 && (case AsmTri.skAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.iotaAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.skLoweringTriposGeomBridge of MkExists _ _ -> True)
-     in sysTOk && realOk
+     in sysTOk && realOk && checkRTEquivalence
 
 checkAdjointRealizabilityLaws :: Bool
 checkAdjointRealizabilityLaws =
