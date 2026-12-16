@@ -31,6 +31,7 @@ module Data.GPU.DeltaVM.Comb (
     bciTermTower,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.GPU.DeltaVM (
     GoIGraphFlat (..),
     StackTag (..),
@@ -67,14 +68,15 @@ stack (no dynamic `REF` unfolding and no `CON-DUP` commutation).
 To bridge real verified `.ohs` / `.comb` closures into `GoIGraphFlat` without
 pre-evaluating linear/affine computation on the CPU:
 
-  1. Closed `FRef` definitions are unrolled up to a finite depth `maxUnroll`.
-     Non-recursive closures (such as `DepLinkTop.twoViaId` and pure `BCI`
-     terms) require zero unrolling.
-  2. Only non-linear binders (`countVarUses x body >= 2`, which would emit a
-     `DUP` cell) are eliminated by substituting their argument when applied
-     (including across outer linear/affine lambdas when capture-free). Every
-     linear or affine beta redex (`usage <= 1`) stays completely unreduced as
-     genuine `CON` application and lambda cells in the emitted net.
+  1. Unroll each closed `FRef` at most `maxUnroll` times along an expansion
+     path. A reference-free expression requires zero unrolling. Check for
+     unbound variables and unknown definitions before alpha-renaming. Keep
+     exhausted references as opaque, closed terms during elimination.
+  2. Substitute applied non-linear binders (`countVarUses x body >= 2`).
+     Discard an argument containing an unresolved reference only if its
+     binder has no uses. Alpha-renaming keeps the substitutions capture-free.
+     Keep the other linear and affine redexes in the net. Refuse to emit a
+     graph if any unresolved reference remains.
   3. `fexprToUnreducedFlatINet` emits the exact unreduced `FlatINet` directly
      without compile-time beta-contraction, so the exact same unreduced graph
      can be executed on BOTH `DeltaLoopedTP` (via `flatINetToGoIGraph`) and
@@ -193,10 +195,6 @@ substFresh target repl = go
 unrollRefs :: Int -> [(String, FExpr)] -> FExpr -> Fresh -> (FExpr, Fresh)
 unrollRefs maxUnroll defs = go [(k, maxUnroll) | (k, _) <- defs]
   where
-    stub st0 =
-        let (v, st1) = freshName "u" st0
-         in (FLam v (FVar v), st1)
-
     decDepth _ [] = []
     decDepth name ((k, d) : rest)
         | k == name = (k, d - 1) : rest
@@ -208,7 +206,7 @@ unrollRefs maxUnroll defs = go [(k, maxUnroll) | (k, _) <- defs]
                 | d > 0 ->
                     let (bodyA, st1) = alphaExpr [] body st0
                      in go (decDepth name remMap) bodyA st1
-            _ -> stub st0
+            _ -> (FRef name, st0)
     go remMap (FLam x b) st0 =
         let (b', st1) = go remMap b st0
          in (FLam x b', st1)
@@ -257,9 +255,30 @@ peelApps = go []
     go acc (FApp f a) = go (a : acc) f
     go acc e = (e, acc)
 
-{- | Eliminate ONLY non-linear binders (@usage >= 2@) in applied lambda spines
-and @let@ bindings by duplicating their argument, leaving every linear or
-affine beta redex (@usage <= 1@) unreduced.
+-- | Find the first name reported by either the free variable or reference check.
+findName :: (String -> Maybe a) -> (String -> Maybe a) -> FExpr -> Maybe a
+findName onFreeVar onRef = go []
+  where
+    go bound (FVar v)
+        | v `elem` bound = Nothing
+        | otherwise = onFreeVar v
+    go bound (FLam v b) = go (v : bound) b
+    go bound (FApp f a) = go bound f <|> go bound a
+    go bound (FLet v r b) = go bound r <|> go (v : bound) b
+    go bound (FPair a b) = go bound a <|> go bound b
+    go bound (FLetPair v w r b) = go bound r <|> go (v : w : bound) b
+    go _ (FNum _) = Nothing
+    go bound (FOp2 _ a b) = go bound a <|> go bound b
+    go bound (FSwitch s z p nz) = go bound s <|> go bound z <|> go (p : bound) nz
+    go bound (FIf c t f) = go bound c <|> go bound t <|> go bound f
+    go _ (FRef name) = onRef name
+
+-- | Find an unresolved reference after unrolling.
+firstRef :: FExpr -> Maybe String
+firstRef = findName (const Nothing) Just
+
+{- | Eliminate applied non-linear binders and unused arguments with unresolved
+references. See Note [Unreduced Affine/Linear Lowering for Static GoI Execution].
 -}
 elimDupStep :: FExpr -> Fresh -> (FExpr, Bool, Fresh)
 elimDupStep (FLam x b) st0 =
@@ -295,12 +314,17 @@ elimDupStep e@(FApp _ _) st0 =
     matchPairs [] as body st = ([], as, body, False, st)
     matchPairs xs [] body st = (xs, [], body, False, st)
     matchPairs (x : xs) (a : as) body st =
-        if countVarUses x body >= 2
-            then
-                let (body', st1) = substFresh x a body st
-                    (xs', as', body'', _, st2) = matchPairs xs as body' st1
-                 in (xs', as', body'', True, st2)
-            else
+        case countVarUses x body of
+            0
+                | Just _ <- firstRef a ->
+                    let (xs', as', body', _, st1) = matchPairs xs as body st
+                     in (xs', as', body', True, st1)
+            uses
+                | uses >= 2 ->
+                    let (body', st1) = substFresh x a body st
+                        (xs', as', body'', _, st2) = matchPairs xs as body' st1
+                     in (xs', as', body'', True, st2)
+            _ ->
                 let (xs', as', body', ch, st1) = matchPairs xs as body st
                  in (x : xs', a : as', body', ch, st1)
 elimDupStep other st = (other, False, st)
@@ -460,20 +484,33 @@ fexprToUnreducedFlatINet expr = do
 bciTermToGoIGraph :: BCITerm -> Either String GoIGraphFlat
 bciTermToGoIGraph term = flatINetToGoIGraph (compileBCIToFlat term)
 
-{- | Unroll closed 'FRef's up to @maxUnroll@, eliminate only non-linear @DUP@
-binders, and emit an unreduced pure 'FlatINet' (leaving every linear/affine
-@CON@ beta redex unreduced).
+{- | Unroll closed 'FRef's up to @maxUnroll@ and emit an unreduced pure 'FlatINet'.
+Return an error if any reference remains after binder elimination.
 -}
 fprogToUnreducedFlatINet :: Int -> FProg -> Either String FlatINet
-fprogToUnreducedFlatINet maxUnroll (FProg defs mainExpr) =
+fprogToUnreducedFlatINet maxUnroll (FProg defs mainExpr) = do
+    checkNames mainExpr
+    mapM_ (checkNames . snd) defs
     let (mainA, st1) = alphaExpr [] mainExpr (Fresh 0)
         (unrolled, st2) = unrollRefs maxUnroll defs mainA st1
         linearized = elimDupFix 64 unrolled st2
-     in fexprToUnreducedFlatINet linearized
+    case firstRef linearized of
+        Nothing -> fexprToUnreducedFlatINet linearized
+        Just name -> Left (prefix ++ "unroll limit " ++ show maxUnroll ++ " reached for " ++ show name)
+  where
+    prefix = "Data.GPU.DeltaVM.Comb: "
 
-{- | Lower a pure 'FProg' (with bounded 'FRef' unrolling @maxUnroll@ and
-@DUP@-only elimination) directly into a static 'GoIGraphFlat' for 'DeltaLoopedTP'.
--}
+    checkNames e = case findName freeVar unknownRef e of
+        Nothing -> Right ()
+        Just err -> Left (prefix ++ err)
+
+    freeVar name = Just ("unbound variable " ++ show name)
+
+    unknownRef name = case lookup name defs of
+        Nothing -> Just ("unknown reference " ++ show name)
+        Just _ -> Nothing
+
+-- | Lower a pure 'FProg' into a static 'GoIGraphFlat' for 'DeltaLoopedTP'.
 fprogToGoIGraph :: Int -> FProg -> Either String GoIGraphFlat
 fprogToGoIGraph maxUnroll prog =
     fprogToUnreducedFlatINet maxUnroll prog >>= flatINetToGoIGraph
