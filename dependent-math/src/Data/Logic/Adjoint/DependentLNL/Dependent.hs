@@ -97,6 +97,7 @@ module Data.Logic.Adjoint.DependentLNL.Dependent (
     HasTypeC (..),
     DerivableU (..),
     shiftKHasTypeC,
+    wrapLetRefuteHasType,
 
     -- * Two-mode semantic model (D = Bool for U, polymorphic CPS for C)
     SemValU (..),
@@ -925,6 +926,34 @@ shiftKHasTypeC ins (HTCRefute lk) = HTCRefute (shiftKLookup ins lk)
 shiftKHasTypeC ins (HTCApplyNeg h1 h2) = HTCApplyNeg (shiftKHasTypeC ins h1) (shiftKHasTypeC ins h2)
 shiftKHasTypeC ins (HTCDNI hc) = HTCDNI (shiftKHasTypeC ins hc)
 shiftKHasTypeC ins (HTCConv cv hc) = HTCConv cv (shiftKHasTypeC ins hc)
+
+{- | Type the captured-refutation case of 'wrapLetC'. The lookup gives the
+new continuation's result type. The original captured continuation
+accepts @x@, convertible to the let input @CFF a@. The inner capture
+keeps type @x@. The conversion supplies the input type of the inserted
+let, and continuation weakening makes room for the refutation's receiver.
+-}
+wrapLetRefuteHasType ::
+    forall {g :: [UForm]} {d :: [CForm]} {u :: CComp}.
+    foreach (target :: Nat) (a :: UForm) (x :: CForm) (y :: CForm) ->
+    ConvCForm x (CFF a) ->
+    KLookup d target y ->
+    HasTypeC (shiftPrfUForm Zero a : shiftPrfCtxU Zero g) (shiftPrfCtxC Zero d) u (shiftPrfCForm Zero y) ->
+    HasTypeC g d (wrapLetC target u (CRefute target)) (CFNeg x)
+wrapLetRefuteHasType target a x y cv lk body =
+    case eqNatRefl target of
+        Refl ->
+            HTCCallCC
+                (CFNeg x)
+                ( HTCThrow
+                    (KLSucc lk)
+                    ( HTCLet
+                        a
+                        y
+                        (HTCConv cv (HTCCallCC x (HTCThrow (KLSucc KLZero) (HTCRefute KLZero))))
+                        (shiftKHasTypeC KIHere body)
+                    )
+                )
 
 -- ---------------------------------------------------------------------------
 -- 5. Two-mode semantic model (D = Bool for U, polymorphic CPS for C)

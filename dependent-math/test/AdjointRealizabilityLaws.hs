@@ -156,12 +156,14 @@ checkZetaRefutation =
         callPair = DepLNL.HTCCallCC (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
         send = DepLNL.HTCApplyNeg (DepLNL.HTCRefute DepLNL.KLZero) (returnWitness False)
         reified =
-            DepLNL.HTCCallCC
-                (DepLNL.CFNeg (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop)))
-                ( DepLNL.HTCThrow
-                    (DepLNL.KLSucc DepLNL.KLZero)
-                    (bindWitness (callPair (DepLNL.HTCThrow (DepLNL.KLSucc DepLNL.KLZero) (DepLNL.HTCRefute DepLNL.KLZero))) (returnWitness True))
-                )
+            DepLNL.wrapLetRefuteHasType
+                Zero
+                (DepLNL.UFSigma DepLNL.UFTop)
+                (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
+                (DepLNL.CFF (DepLNL.UFSigma DepLNL.UFTop))
+                DepLNL.ConvCRefl
+                DepLNL.KLZero
+                (returnWitness True)
         observe :: DepLNL.HasTypeC '[] '[] c ZetaResult -> Bool
         observe t = DepLNL.soundC @Bool [] [] t (Herb.EnvInit Zero) DepLNL.ValEnvNil DepLNL.VESNil DepLNL.KESNil (either (const False) (const True))
         preservesTrue ::
@@ -175,6 +177,59 @@ checkZetaRefutation =
             (bindWitness (callPair send) (returnWitness True))
             (callPair (bindWitness (DepLNL.HTCApplyNeg reified (returnWitness False)) (returnWitness True)))
             && not (observe (callPair (bindWitness send (returnWitness True))))
+
+-- | Check zeta below a continuation binder when the captured argument
+-- type needs conversion and the final result is a domain value.
+checkZetaConvertedRefutation :: Bool
+checkZetaConvertedRefutation =
+    let yes = DepLNL.UBool True
+        test = DepLNL.UIf (DepLNL.UBool False) yes (DepLNL.UBool False)
+        a = DepLNL.UFEq yes yes
+        input = DepLNL.UFEq test yes
+        inputC = DepLNL.CFF input
+        normalize = DepLNL.SUFEqL DepLNL.SUTIfFalse
+        conversion = DepLNL.ConvCStep (DepLNL.SCFF normalize)
+        proof = DepLNL.UPRefl yes
+        value :: forall {g} {d}. DepLNL.HasTypeC g d (DepLNL.CReturn proof) (DepLNL.CFF input)
+        value =
+            DepLNL.HTCReturn input proof
+                (DepLNL.HTUConv proof (DepLNL.ConvUSym (DepLNL.ConvUStep normalize)) DepLNL.HTURefl)
+        body :: forall {g} {d}. DepLNL.HasTypeC g d (DepLNL.CRetDom yes) DepLNL.CFDom
+        body = DepLNL.HTCRetDom yes
+        source =
+            DepLNL.HTCLet a DepLNL.CFDom
+                ( DepLNL.HTCConv conversion
+                    ( DepLNL.HTCCallCC inputC
+                        ( DepLNL.HTCCallCC inputC
+                            (DepLNL.HTCApplyNeg (DepLNL.HTCRefute (DepLNL.KLSucc DepLNL.KLZero)) value)
+                        )
+                    )
+                )
+                body
+        reified ::
+            DepLNL.HasTypeC
+                '[]
+                '[inputC, DepLNL.CFDom]
+                (DepLNL.wrapLetC (Succ Zero) (DepLNL.CRetDom yes) (DepLNL.CRefute (Succ Zero)))
+                (DepLNL.CFNeg inputC)
+        reified =
+            DepLNL.wrapLetRefuteHasType
+                (Succ Zero) a inputC DepLNL.CFDom conversion (DepLNL.KLSucc DepLNL.KLZero) body
+        target =
+            DepLNL.HTCCallCC DepLNL.CFDom
+                ( DepLNL.HTCLet a DepLNL.CFDom
+                    (DepLNL.HTCConv conversion (DepLNL.HTCCallCC inputC (DepLNL.HTCApplyNeg reified value)))
+                    body
+                )
+        observe :: DepLNL.HasTypeC '[] '[] c DepLNL.CFDom -> Bool
+        observe t = DepLNL.soundC @Bool [] [] t (Herb.EnvInit Zero) DepLNL.ValEnvNil DepLNL.VESNil DepLNL.KESNil id
+        check ::
+            DepLNL.StepC c c' ->
+            DepLNL.HasTypeC '[] '[] c DepLNL.CFDom ->
+            DepLNL.HasTypeC '[] '[] c' DepLNL.CFDom ->
+            Bool
+        check step before after = step `seq` (observe before && observe after)
+     in check DepLNL.SCZetaLet source target
 
 -- | Check continuation targets and proof-variable binding in a moved let body.
 checkZetaLet :: Bool
@@ -583,5 +638,6 @@ checkAdjointRealizabilityLaws =
         && checkZetaThrow
         && checkZetaLet
         && checkZetaRefutation
+        && checkZetaConvertedRefutation
         && checkSliceAndTripos
         && checkRealizability
