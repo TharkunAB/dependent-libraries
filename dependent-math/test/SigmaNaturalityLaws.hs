@@ -3,7 +3,18 @@
 {-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 
-module SigmaNaturalityLaws (checkSigmaNaturality) where
+module SigmaNaturalityLaws (
+    checkSigmaNaturality,
+    BoolPoint (..),
+    Same (..),
+    Ent,
+    Morphism,
+    boolObj,
+    boolSwap,
+    locComp,
+    locPair,
+    pointValue,
+) where
 
 import Data.Category.Tripos.Dependent
 import Data.Category.Tripos.LCCC.Dependent

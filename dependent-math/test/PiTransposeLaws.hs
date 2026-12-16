@@ -1,12 +1,13 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 
-module PiTransposeLaws (checkPiForwardRepresentative, checkPiTransposeRepresentative) where
+module PiTransposeLaws (checkPiAction, checkPiForwardRepresentative, checkPiTransposeRepresentative) where
 
 import Data.Category.Tripos.Dependent
-import Data.Category.Tripos.LCCC.Dependent (ACWRel (..), AWCRel (..), triPullPiBwdCong, triPullPiFwdCong)
+import Data.Category.Tripos.LCCC.Dependent
 import Data.Category.Tripos.Topos.Dependent
 import Data.Type.Equality.Dependent ((:~:) (Refl))
+import qualified SigmaNaturalityLaws as Sigma
 
 data Value (v :: Bool) where
     FalseValue :: Value False
@@ -309,3 +310,128 @@ checkPiForwardRepresentative :: Bool
 checkPiForwardRepresentative =
     readForwardBoth TrueValue FalseValue == (True, False)
         && readForwardBoth FalseValue TrueValue == (False, True)
+
+-- | Read the output of the source arrow and demand the corresponding target
+-- edge at the same pair of points.
+readPiTransport ::
+    Sigma.Morphism Bool Sigma.BoolPoint Sigma.Same x okX eqX input ->
+    Sigma.Morphism x okX eqX Bool Sigma.BoolPoint Sigma.Same source ->
+    Sigma.Ent (TriPair x Bool) (PairOk x Bool okX Sigma.BoolPoint) source target ->
+    (forall edge. target edge True -> ()) ->
+    Sigma.BoolPoint v ->
+    Bool
+readPiTransport input source (MkLocEnt transport) inspectTarget point =
+    case (tmTotal input MkLocReidxGraph MkLocExistsGraph, tmStrictR input MkLocReidxGraph) of
+        (MkLocEnt findInput, MkLocEnt support) ->
+            case findInput point (MkSatDown Refl (MkLocReidx MkDiagRel (MkSatDown Refl Sigma.Same))) of
+                MkSatDown Refl (MkLocExists sourceInput@(MkPairOk _ inPoint) MkFstRel edge) ->
+                    case (support sourceInput edge, tmTotal source MkLocReidxGraph MkLocExistsGraph) of
+                        (MkSatDown Refl (MkLocReidx MkDiagSndRel self), MkLocEnt findOutput) ->
+                            case findOutput inPoint (MkSatDown Refl (MkLocReidx MkDiagRel self)) of
+                                MkSatDown Refl (MkLocExists inputOutput@(MkPairOk _ result) MkFstRel before) ->
+                                    case transport inputOutput before of
+                                        MkSatDown Refl after -> after `seq` inspectTarget after `seq` Sigma.pointValue result
+
+-- | Real sections over the terminal base, on both Boolean inputs.
+checkPiAction :: Bool
+checkPiAction =
+    case hpTop (trFiber boolTripos @(TriPair TriUnit TriUnit) @(PairOk TriUnit TriUnit (AllOk TriUnit) (AllOk TriUnit))) of
+        MkSomeTop _ isTop ->
+            let p = triBangMor boolTripos Sigma.boolObj isTop MkLocReidxGraph
+                f = triBangMor boolTripos (tmCod p) isTop MkLocReidxGraph
+                slG =
+                    mkTriSliceMor boolTripos Sigma.boolSwap Sigma.locComp
+                        (triBangUnique boolTripos isTop MkLocReidxGraph (compTriMor boolTripos p Sigma.boolSwap Sigma.locComp))
+                slG' = triSliceComp boolTripos p (triSliceId boolTripos p) slG Sigma.locComp
+                sameG = triMorEqSym (triIdLeft boolTripos (tsmMor slG) Sigma.locComp)
+                pc = localicPowerCarrier (discretePreorder @Bool)
+                prodAC = MkTriProdEqSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph
+                objAC = triProdObj boolTripos (tmDom f) (tmDom p) prodAC
+             in withTriPowObj boolTripos objAC $ \pow@(MkTriPowEqSpec MkLocReidxGraph _ _ _ _ _ _ _ _ _ _ _) ->
+                    withTriPiSec boolTripos $ \sec ->
+                        let prodBP = MkTriProdEqSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph
+                            fstBP = MkTriFstSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph
+                            sndBP = MkTriSndSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph
+                            sub = MkTriSubObjSpec MkLocReidxGraph MkLocMeetGraph
+                            q = triPiProjMor boolTripos f p prodAC pow prodBP fstBP sec sub Sigma.locComp
+                         in withTriPb boolTripos f p $ \prodW fstW sndW spFW spPW eqW p1W p2W ->
+                                withTriPb boolTripos f q $ \prodQ fstQ sndQ spFQ spQQ eqQ p1Q _ ->
+                                    withTriLam boolTripos $ \lamInput ->
+                                        let lamSpec =
+                                                MkTriLamSpec MkLocReidxGraph MkLocReidxGraph MkLocMeetGraph
+                                                    MkLocReidxGraph MkLocReidxGraph
+                                                    (MkTriIffSpec MkLocImpGraph MkLocImpGraph MkLocMeetGraph)
+                                                    MkLocForallGraph MkLocMeetGraph
+                                            w1 = triPbP1Mor boolTripos f p prodW fstW sndW spFW spPW eqW p1W
+                                            w2 = triPbP2Mor boolTripos f p prodW fstW sndW spFW spPW eqW p2W
+                                            over1 = triMorEqSym (triBangUnique boolTripos isTop MkLocReidxGraph w1)
+                                            over2 = triBangUnique boolTripos isTop MkLocReidxGraph (compTriMor boolTripos p w2 Sigma.locComp)
+                                            proj = mkTriSliceMor boolTripos w2 Sigma.locComp (triMorEqTrans boolTripos over2 over1)
+                                            section = triPullPiFwd boolTripos pc f p p
+                                                prodW fstW sndW spFW spPW eqW p1W
+                                                prodAC pow prodBP fstBP sec sub Sigma.locComp
+                                                proj MkLocReidxGraph lamInput Sigma.locPair
+                                            pbSection = triPullMor boolTripos f p q
+                                                prodW fstW sndW spFW spPW eqW p1W p2W
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                section Sigma.locComp Sigma.locPair
+                                            leftBase = triBangUnique boolTripos isTop MkLocReidxGraph (compTriMor boolTripos f p Sigma.locComp)
+                                            rightBase = triIdRight boolTripos p Sigma.locComp
+                                            intoW = triPbFactorMor boolTripos f p prodW fstW sndW spFW spPW eqW
+                                                p (idTriMor boolTripos (tmDom p)) Sigma.locPair Sigma.locComp Sigma.locComp
+                                                (triMorEqTrans boolTripos leftBase (triMorEqSym rightBase))
+                                            intoQ = compTriMor boolTripos (tsmMor pbSection) intoW Sigma.locComp
+                                            evaluation = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                (triSliceId boolTripos q)
+                                                Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            direct = triSliceComp boolTripos p slG evaluation Sigma.locComp
+                                            (action, beta) = triPiMor boolTripos pc f p p
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                slG Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
+                                                Sigma.locComp MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            (action', _) = triPiMor boolTripos pc f p p
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                slG' Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
+                                                Sigma.locComp MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            back = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                action Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            back' = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                action' Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            cong = triPiMorCong boolTripos Sigma.locComp Sigma.locComp
+                                                MkLocReidxGraph MkLocReidxGraph lamSpec lamSpec Sigma.locPair Sigma.locPair sameG
+                                            backCong = triPullPiBwdCong boolTripos
+                                                Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph cong
+                                         in ( readPiTransport intoQ (tsmMor back) (preFwd beta) (const ()) Sigma.PointFalse
+                                            , readPiTransport intoQ (tsmMor direct) (preBwd beta)
+                                                (\(MkLocReidx MkAWCRel (MkSatDown Refl
+                                                    (MkLocExists _ MkProj12Rel (MkSatDown Refl (MkLocMeet _ evaluated))))) ->
+                                                        case evaluated of
+                                                            MkSatDown Refl (MkLocReidx MkProj13Rel (MkSatDown Refl
+                                                                (MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr member))))) ->
+                                                                    member `seq` ()
+                                                )
+                                                Sigma.PointTrue
+                                            ) == (True, False)
+                                              && ( readPiTransport intoQ (tsmMor back) (preFwd backCong) (const ()) Sigma.PointFalse
+                                                 , readPiTransport intoQ (tsmMor back') (preBwd backCong) (const ()) Sigma.PointTrue
+                                                 ) == (True, False)
