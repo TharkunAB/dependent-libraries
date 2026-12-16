@@ -7,8 +7,11 @@ for Geometry of Interaction and Lafont Interaction Nets.
 
 Programs written with the typed HOAS combinators from "Data.GPU.GoI.Core"
 compile to either the parallel Lafont Interaction Calculus engine ('INet',
-supporting 'CUDA', 'AVX512', 'WebGPU', and pure 'CPU') or the certified
-6-layer Looped Transformer with DeltaNet fast-weight RAM ('DeltaVM').
+supporting 'CUDA', 'AVX512', 'WebGPU', and pure 'CPU') or a 6-layer
+Looped Transformer with DeltaNet memory ('DeltaVM'). The indexed VM
+simulation theorem relates its typed controller to the reference token
+machine for bounded initial states. This interface handles lowering,
+execution, and result decoding separately.
 
 Also exports compact 'FProg' serialization ('serializeFProg' /
 'deserializeFProg') and static-program runners ('runSerializedFProgWith' /
@@ -58,7 +61,6 @@ import Data.GPU.DeltaVM (
     evalDeltaLoopedTPCompiled,
     goiGraphSize,
     loadDeltaVMState,
-    minDeltaAlphabet,
     prepareDeltaVMWeights,
     readDeltaVMStack,
  )
@@ -121,9 +123,10 @@ runtime reads back the reduced `FlatINet` and inspects the pure Lafont
 `CON`/`ERA`/`APP` normal form directly.
 
 In `DeltaVM` mode, each batch item lowers via `fprogToGoIGraph` into a static
-`GoIGraphFlat` embedded in `DeltaNetMem` and probes the certified 6-layer
-Looped Transformer (`Bool` via `goiProbeScottBool`, `Nat` via parallel
-`goiProbeScottNatAt` probes).
+`GoIGraphFlat` embedded in `DeltaNetMem` and probes the 6-layer Looped
+Transformer. Bool uses one probe. Nat requires a zero probe and a
+successor result for each smaller index. Stack capacity and the tick
+limit bound which results the host can read.
 -}
 
 --------------------------------------------------------------------------------
@@ -308,31 +311,45 @@ decodeNumEp tags ports ep
 -- DeltaVM Probe Helpers
 --------------------------------------------------------------------------------
 
+-- | Effective stack capacity shared by the VM and its probe generators.
+deltaStackCap :: GoIConfig -> Int
+deltaStackCap cfg = max 4 (goiDeltaCap cfg)
+
+-- | Run only probes whose initial stack and controller fit the flat encoding.
 runDeltaProbes ::
     GoIConfig ->
     Maybe DeltaVMProg ->
     GoIGraphFlat ->
     [[StackTag]] ->
-    IO [(VMStatus, Word32, [StackTag])]
-runDeltaProbes cfg mProg graph probes = do
-    let g = goiGraphSize graph
-        cap = fromIntegral (max 4 (goiDeltaCap cfg))
-        dk = minDeltaAlphabet g cap
-        ticks = max 1 (goiDeltaTicks cfg)
-        w = compileDeltaVMWeights g cap dk
-        inits =
-            [ loadDeltaVMState dk graph (MkGoIVMStateFlat VMRun (ggEntryPort graph) p)
-            | p <- probes
-            ]
-    case mProg of
-        Nothing -> do
-            let cw = prepareDeltaVMWeights w
-                tNat = natFromInt ticks
-                finals = map (evalDeltaLoopedTPCompiled tNat cw) inits
-            pure [(deltaVMStatus s, deltaVMPort s, readDeltaVMStack g s) | s <- finals]
-        Just dvmProg -> do
-            res <- execDeltaVMBatch dvmProg w (fromIntegral ticks) inits
-            pure [(deltaVMStatus s, deltaVMPort s, readDeltaVMStack g s) | s <- dvrStates res]
+    IO (Either String [(VMStatus, Word32, [StackTag])])
+runDeltaProbes cfg mProg graph probes
+    | toInteger ticks > maxWord32 =
+        pure (Left "DeltaVM probe: tick count exceeds Word32")
+    | 3 * alphabet * alphabet > maxWord32 =
+        pure (Left "DeltaVM probe: controller dimensions exceed Word32")
+    | any ((> cap) . length) probes =
+        pure (Left "DeltaVM probe: initial stack exceeds capacity")
+    | otherwise = do
+        let dk = fromInteger alphabet
+            w = compileDeltaVMWeights g (fromIntegral cap) dk
+            inits =
+                [ loadDeltaVMState dk graph (MkGoIVMStateFlat VMRun (ggEntryPort graph) p)
+                | p <- probes
+                ]
+        finals <- case mProg of
+            Nothing -> do
+                let cw = prepareDeltaVMWeights w
+                pure (map (evalDeltaLoopedTPCompiled (natFromInt ticks) cw) inits)
+            Just dvmProg -> dvrStates <$> execDeltaVMBatch dvmProg w (fromIntegral ticks) inits
+        pure (Right [(deltaVMStatus s, deltaVMPort s, readDeltaVMStack g s) | s <- finals])
+  where
+    g = goiGraphSize graph
+    cap = deltaStackCap cfg
+    ticks = max 1 (goiDeltaTicks cfg)
+    maxWord32 = toInteger (maxBound :: Word32)
+    -- Use wide arithmetic before converting the capacity or the alphabet.
+    -- The controller has three square tables indexed by Word32.
+    alphabet = max 9 (toInteger g + toInteger cap + 2)
 
 --------------------------------------------------------------------------------
 -- Typed Host-to-GoI Marshaling Class
@@ -405,13 +422,14 @@ instance GoICodec Bool where
     decodeFlatINetEp _ Pure tags ports ep = decodePureScottBool tags ports ep
     decodeDeltaVMGraph _ cfg mProg graph = do
         res <- runDeltaProbes cfg mProg graph [goiProbeScottBool]
-        case res of
-            [(st, pt, stk)] ->
+        pure $ case res of
+            Left err -> Left err
+            Right [(st, pt, stk)] ->
                 case decodeGoIScottBool st pt stk of
-                    Just b -> pure (Right b)
+                    Just b -> Right b
                     Nothing ->
-                        pure (Left ("DeltaVM Bool decode: non-halting or unexpected stack (" ++ show st ++ ", " ++ show stk ++ ")"))
-            _ -> pure (Left "DeltaVM Bool decode: empty batch result")
+                        Left ("DeltaVM Bool decode: non-halting or unexpected stack (" ++ show st ++ ", " ++ show stk ++ ")")
+            Right _ -> Left "DeltaVM Bool decode: unexpected batch size"
 
 addObsNatDef :: [(String, FExpr)] -> [(String, FExpr)]
 addObsNatDef defs
@@ -451,18 +469,27 @@ instance GoICodec Nat where
         | otherwise = decodePureScottNat 4096 tags ports ep
     decodeFlatINetEp _ Pure tags ports ep = decodePureScottNat 4096 tags ports ep
     decodeDeltaVMGraph _ cfg mProg graph = do
-        let maxProbe = max 1 (min 32 (goiDeltaCap cfg - 2))
+        let -- Probe k starts with 3*k+2 tags. Its zero result needs 3*k+1.
+            -- Each smaller probe i needs 3*i+3 for its successor result.
+            -- The VM can still get stuck on an intermediate push.
+            maxProbe = min 32 ((deltaStackCap cfg - 2) `div` 3)
             probes = [goiProbeScottNatAt k | k <- [0 .. maxProbe]]
         res <- runDeltaProbes cfg mProg graph probes
-        let matches =
-                [ k
-                | (k, (st, pt, stk)) <- zip [0 .. maxProbe] res
-                , decodeGoIScottNatAt k st pt stk == Just True
-                ]
-        case matches of
-            [k] -> pure (Right (natFromInt k))
-            [] -> pure (Left ("DeltaVM Nat decode: no Scott Nat probe matched in 0.." ++ show maxProbe))
-            ks -> pure (Left ("DeltaVM Nat decode: ambiguous matches " ++ show ks))
+        pure $ do
+            outcomes <- res
+            if length outcomes /= length probes
+                then Left "DeltaVM Nat decode: unexpected batch size"
+                else do
+                    let decoded =
+                            [ decodeGoIScottNatAt k st pt stk
+                            | (k, (st, pt, stk)) <- zip [0 .. maxProbe] outcomes
+                            ]
+                    case break (== Just True) decoded of
+                        (prior, Just True : later)
+                            | Just True `elem` later -> Left "DeltaVM Nat decode: ambiguous matches"
+                            | all (== Just False) prior -> Right (natFromInt (length prior))
+                            | otherwise -> Left "DeltaVM Nat decode: incomplete successor evidence"
+                        _ -> Left ("DeltaVM Nat decode: no Scott Nat probe matched in 0.." ++ show maxProbe)
 
 instance (GoICodec a, GoICodec b) => GoICodec (a, b) where
     encodeGoI (x, y) = gPair (encodeGoI x) (encodeGoI y)
