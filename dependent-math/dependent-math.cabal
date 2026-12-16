@@ -179,6 +179,7 @@ test-suite dependent-math-laws
     LatticeFixtures
     LinSubstitutionProperties
     LogicLaws
+    PiTransposeLaws
     SigmaNaturalityLaws
     ToposLaws
 

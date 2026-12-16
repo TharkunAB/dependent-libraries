@@ -23,7 +23,9 @@ over a 'Tripos' with 'HasPowerCarrier':
 
 The two sum naturality laws use the given pullback specifications.
 Comparing different choices of pullback requires comparison maps.
-The analogous product naturality laws are separate from its round trips.
+The backward product transpose preserves equivalent arrow graphs for the
+same projection and evaluation predicate. Product naturality and comparisons
+of different pullback choices require further laws.
 
 See Note [Locally cartesian closed structure on Set[P]] and
 Note [Comparison with SliceLCCC].
@@ -97,6 +99,7 @@ module Data.Category.Tripos.LCCC.Dependent (
     triPiK2ToQSec,
     triPiK2EvToFib,
     triPullPiBwd,
+    triPullPiBwdCong,
     triPullPiRoundTripL,
     triPullPiRoundTripR,
     triExpCurry,
