@@ -5,6 +5,7 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE ListTuplePuns #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -127,6 +128,9 @@ module Data.Logic.Adjoint.HOL.Dependent (
     scopedForallPremise,
     scopedExistsPremise,
     scopedEpsPremise,
+    LinSubst (LinSubstNil, LinSubstCons),
+    applyLinForms (..),
+    substLinSeq,
     LinDrinker,
     linDrinkerWithEps,
     linDrinkerNoEps,
@@ -1403,6 +1407,240 @@ substScopedLinForm cut u (ScopedLinNegAtom t) = ScopedLinNegAtom (substScopedLin
 substScopedLinForm cut u (ScopedLinPar a b) = ScopedLinPar (substScopedLinForm cut u a) (substScopedLinForm cut u b)
 substScopedLinForm cut u (ScopedLinExists body) = ScopedLinExists (substScopedLinForm (CutUnder cut) u body)
 substScopedLinForm cut u (ScopedLinForall body) = ScopedLinForall (substScopedLinForm (CutUnder cut) u body)
+
+{- Note [Simultaneous substitution in linear sequents]
+---------------------------------------------------
+This proves substitution for the single-domain LinSeq rules.
+The environment supplies a scoped replacement for each free variable.
+Under a quantifier, LinSubstLift leaves the new variable at index zero
+and shifts each older replacement. The universal rule uses the
+corresponding equation for its shifted side context. The existential
+rule uses the equation for instantiating the body with the substituted
+witness. Rem keeps its position even if substitution makes formulas
+equal. Each rule keeps its epsilon flag.
+-}
+
+-- | A finite substitution from @s@ variables to terms scoped at depth @d@.
+-- The index @k@ counts the binders that the substitution leaves in place.
+type LinSubst :: EpsFlag -> Nat -> Nat -> Nat -> [LinTerm] -> Type
+data LinSubst ef k s d ts where
+    LinSubstNil :: LinSubst ef Zero Zero d '[]
+    LinSubstCons :: InScope ef d t -> LinSubst ef Zero s d ts -> LinSubst ef Zero (Succ s) d (t : ts)
+    LinSubstLift :: LinSubst ef k s d ts -> LinSubst ef (Succ k) (Succ s) (Succ d) ts
+
+-- | Look up a replacement. An index beyond the list gives the residual index.
+-- Scope evidence rules out the empty-list case at every valid lookup.
+lookupLinTerm :: [LinTerm] -> Nat -> LinTerm
+lookupLinTerm [] v = LTVar v
+lookupLinTerm (t : _) Zero = t
+lookupLinTerm (_ : ts) (Succ v) = lookupLinTerm ts v
+
+-- | Apply a simultaneous substitution to a variable under @k@ binders.
+applyLinVar :: Nat -> [LinTerm] -> Nat -> LinTerm
+applyLinVar Zero ts v = lookupLinTerm ts v
+applyLinVar (Succ _) _ Zero = LTVar Zero
+applyLinVar (Succ k) ts (Succ v) = shiftLinTerm Zero (applyLinVar k ts v)
+
+-- | Apply a simultaneous substitution to a term under @k@ binders.
+applyLinTerm :: Nat -> [LinTerm] -> LinTerm -> LinTerm
+applyLinTerm k ts (LTVar v) = applyLinVar k ts v
+applyLinTerm _ _ (LTConst c) = LTConst c
+applyLinTerm _ _ LTEps = LTEps
+
+-- | Apply a simultaneous substitution to a formula under @k@ binders.
+applyLinForm :: Nat -> [LinTerm] -> LinForm -> LinForm
+applyLinForm k ts (LFAtom t) = LFAtom (applyLinTerm k ts t)
+applyLinForm k ts (LFNegAtom t) = LFNegAtom (applyLinTerm k ts t)
+applyLinForm k ts (LFPar a b) = LFPar (applyLinForm k ts a) (applyLinForm k ts b)
+applyLinForm k ts (LFExists body) = LFExists (applyLinForm (Succ k) ts body)
+applyLinForm k ts (LFForall body) = LFForall (applyLinForm (Succ k) ts body)
+
+-- | Apply a simultaneous substitution to every formula in a context.
+applyLinForms :: Nat -> [LinTerm] -> [LinForm] -> [LinForm]
+applyLinForms _ _ [] = []
+applyLinForms k ts (f : fs) = applyLinForm k ts f : applyLinForms k ts fs
+
+-- | Substitute a bounded variable and give scope evidence in the target.
+applyScopedLinVar :: LinSubst ef k s d ts -> FinLt v s -> InScope ef d (applyLinVar k ts v)
+applyScopedLinVar LinSubstNil v = case v of {}
+applyScopedLinVar (LinSubstCons t _) FinZero = t
+applyScopedLinVar (LinSubstCons _ env) (FinSucc v) = applyScopedLinVar env v
+applyScopedLinVar (LinSubstLift _) FinZero = ISVar FinZero
+applyScopedLinVar (LinSubstLift env) (FinSucc v) = shiftScopedLinTerm Zero (applyScopedLinVar env v)
+
+-- | Substitute a scoped term and give scope evidence in the target.
+applyScopedLinTerm :: LinSubst ef k s d ts -> InScope ef s t -> InScope ef d (applyLinTerm k ts t)
+applyScopedLinTerm env (ISVar v) = applyScopedLinVar env v
+applyScopedLinTerm _ ISConst = ISConst
+applyScopedLinTerm _ ISEps = ISEps
+
+-- | Substitute a scoped formula and give scope evidence in the target.
+applyScopedLinForm :: LinSubst ef k s d ts -> ScopedLinForm ef s f -> ScopedLinForm ef d (applyLinForm k ts f)
+applyScopedLinForm env (ScopedLinAtom t) = ScopedLinAtom (applyScopedLinTerm env t)
+applyScopedLinForm env (ScopedLinNegAtom t) = ScopedLinNegAtom (applyScopedLinTerm env t)
+applyScopedLinForm env (ScopedLinPar a b) = ScopedLinPar (applyScopedLinForm env a) (applyScopedLinForm env b)
+applyScopedLinForm env (ScopedLinExists body) = ScopedLinExists (applyScopedLinForm (LinSubstLift env) body)
+applyScopedLinForm env (ScopedLinForall body) = ScopedLinForall (applyScopedLinForm (LinSubstLift env) body)
+
+-- | Substitute a scoped context and give scope evidence in the target.
+applyScopedLinContext ::
+    LinSubst ef k s d ts ->
+    ScopedLinContext ef s ctx ->
+    ScopedLinContext ef d (applyLinForms k ts ctx)
+applyScopedLinContext _ ScopedLinNil = ScopedLinNil
+applyScopedLinContext env (ScopedLinCons f fs) =
+    ScopedLinCons (applyScopedLinForm env f) (applyScopedLinContext env fs)
+
+-- | Preserve the selected list position under substitution.
+applyLinRem ::
+    LinSubst ef k s d ts ->
+    Rem ctx f rest ->
+    Rem (applyLinForms k ts ctx) (applyLinForm k ts f) (applyLinForms k ts rest)
+applyLinRem _ RemHere = RemHere
+applyLinRem env (RemThere at) = RemThere (applyLinRem env at)
+
+-- | Commute two shifts when the first inserts a binder at zero.
+shiftLinLift ::
+    forall {ef} {d} {t} k. InScope ef d t ->
+    shiftLinTerm (Succ k) (shiftLinTerm Zero t) :~: shiftLinTerm Zero (shiftLinTerm k t)
+shiftLinLift (ISVar _) = Refl
+shiftLinLift ISConst = Refl
+shiftLinLift ISEps = Refl
+
+-- | Shift below the substitution cutoff, before or after substitution.
+applyShiftLinTerm ::
+    forall {ef} {s} {d} {ts} {t} {j} {offset} {k}.
+    LinScopeCut j offset k ->
+    LinSubst ef k s d ts ->
+    InScope ef s t ->
+    applyLinTerm (Succ k) ts (shiftLinTerm j t) :~: shiftLinTerm j (applyLinTerm k ts t)
+applyShiftLinTerm CutHere _ (ISVar _) = Refl
+applyShiftLinTerm (CutUnder _) (LinSubstLift _) (ISVar FinZero) = Refl
+applyShiftLinTerm (CutUnder (cut :: LinScopeCut j' offset k')) (LinSubstLift env) (ISVar (FinSucc v)) =
+    case applyShiftLinTerm cut env (ISVar v) of
+        Refl -> case shiftLinLift @j' (applyScopedLinTerm env (ISVar v)) of
+            Refl -> Refl
+applyShiftLinTerm _ _ ISConst = Refl
+applyShiftLinTerm _ _ ISEps = Refl
+
+-- | Shift below the substitution cutoff throughout a formula.
+applyShiftLinForm ::
+    LinScopeCut j offset k ->
+    LinSubst ef k s d ts ->
+    ScopedLinForm ef s f ->
+    applyLinForm (Succ k) ts (shiftLinForm j f) :~: shiftLinForm j (applyLinForm k ts f)
+applyShiftLinForm cut env (ScopedLinAtom t) = case applyShiftLinTerm cut env t of Refl -> Refl
+applyShiftLinForm cut env (ScopedLinNegAtom t) = case applyShiftLinTerm cut env t of Refl -> Refl
+applyShiftLinForm cut env (ScopedLinPar a b) = case applyShiftLinForm cut env a of
+    Refl -> case applyShiftLinForm cut env b of Refl -> Refl
+applyShiftLinForm cut env (ScopedLinExists body) =
+    case applyShiftLinForm (CutUnder cut) (LinSubstLift env) body of Refl -> Refl
+applyShiftLinForm cut env (ScopedLinForall body) =
+    case applyShiftLinForm (CutUnder cut) (LinSubstLift env) body of Refl -> Refl
+
+-- | Shift the side context under a new eigenvariable.
+applyShiftLinContext ::
+    LinSubst ef k s d ts ->
+    ScopedLinContext ef s ctx ->
+    applyLinForms (Succ k) ts (shiftLinForms Zero ctx) :~: shiftLinForms Zero (applyLinForms k ts ctx)
+applyShiftLinContext _ ScopedLinNil = Refl
+applyShiftLinContext env (ScopedLinCons f fs) = case applyShiftLinForm CutHere env f of
+    Refl -> case applyShiftLinContext env fs of Refl -> Refl
+
+-- | Removing a binder at zero cancels the shift that inserted it.
+cancelShiftLinTerm ::
+    forall {ef} {d} {t} u. InScope ef d t ->
+    substLinTerm Zero u (shiftLinTerm Zero t) :~: t
+cancelShiftLinTerm (ISVar _) = Refl
+cancelShiftLinTerm ISConst = Refl
+cancelShiftLinTerm ISEps = Refl
+
+-- | Lift a single substitution under an untouched leading binder.
+liftSubstLinTerm ::
+    forall {ef} {d} {t} k u. InScope ef d t ->
+    substLinTerm (Succ k) u (shiftLinTerm Zero t) :~: shiftLinTerm Zero (substLinTerm k u t)
+liftSubstLinTerm (ISVar _) = Refl
+liftSubstLinTerm ISConst = Refl
+liftSubstLinTerm ISEps = Refl
+
+-- | Substitute after instantiating a term, or substitute both body and witness.
+applySubstLinTerm ::
+    forall {ef} {ts} {j} {k} {h} {s} {d} {s'} {d'} {t} {body}.
+    LinScopeCut h j k ->
+    LinScopeCut h s s' ->
+    LinSubst ef j s d ts ->
+    LinSubst ef k s' d' ts ->
+    InScope ef s t ->
+    InScope ef (Succ s') body ->
+    applyLinTerm k ts (substLinTerm h t body)
+        :~: substLinTerm h (applyLinTerm j ts t) (applyLinTerm (Succ k) ts body)
+applySubstLinTerm CutHere CutHere _ _ _ (ISVar FinZero) = Refl
+applySubstLinTerm CutHere CutHere _ env (_ :: InScope ef s t) (ISVar (FinSucc v)) =
+    case cancelShiftLinTerm @(applyLinTerm j ts t) (applyScopedLinTerm env (ISVar v)) of
+        Refl -> Refl
+applySubstLinTerm (CutUnder _) (CutUnder _) _ (LinSubstLift _) _ (ISVar FinZero) = Refl
+applySubstLinTerm (CutUnder (cut :: LinScopeCut h' j k')) (CutUnder depth) outer (LinSubstLift env) witness (ISVar (FinSucc v)) =
+    case applyShiftLinTerm CutHere env (substScopedLinTerm depth witness (ISVar v)) of
+        Refl -> case applySubstLinTerm cut depth outer env witness (ISVar v) of
+            Refl -> case liftSubstLinTerm @h' @(applyLinTerm j ts t) (applyScopedLinTerm (LinSubstLift env) (ISVar v)) of
+                Refl -> Refl
+applySubstLinTerm _ _ _ _ _ ISConst = Refl
+applySubstLinTerm _ _ _ _ _ ISEps = Refl
+
+-- | Substitute after instantiating a formula, or substitute both body and witness.
+applySubstLinForm ::
+    LinScopeCut h j k ->
+    LinScopeCut h s s' ->
+    LinSubst ef j s d ts ->
+    LinSubst ef k s' d' ts ->
+    InScope ef s t ->
+    ScopedLinForm ef (Succ s') body ->
+    applyLinForm k ts (substLinForm h t body)
+        :~: substLinForm h (applyLinTerm j ts t) (applyLinForm (Succ k) ts body)
+applySubstLinForm cut depth outer env witness (ScopedLinAtom t) =
+    case applySubstLinTerm cut depth outer env witness t of Refl -> Refl
+applySubstLinForm cut depth outer env witness (ScopedLinNegAtom t) =
+    case applySubstLinTerm cut depth outer env witness t of Refl -> Refl
+applySubstLinForm cut depth outer env witness (ScopedLinPar a b) = case applySubstLinForm cut depth outer env witness a of
+    Refl -> case applySubstLinForm cut depth outer env witness b of Refl -> Refl
+applySubstLinForm cut depth outer env witness (ScopedLinExists body) =
+    case applySubstLinForm (CutUnder cut) (CutUnder depth) outer (LinSubstLift env) witness body of Refl -> Refl
+applySubstLinForm cut depth outer env witness (ScopedLinForall body) =
+    case applySubstLinForm (CutUnder cut) (CutUnder depth) outer (LinSubstLift env) witness body of Refl -> Refl
+
+-- | Substitute terms throughout an entire scoped derivation.
+substLinSeq ::
+    LinSubst ef Zero s d ts ->
+    ScopedLinSeq ef s ctx ->
+    ScopedLinSeq ef d (applyLinForms Zero ts ctx)
+substLinSeq env (ScopedLinSeq scope proof) =
+    ScopedLinSeq (applyScopedLinContext env scope) (applyLinSeq env scope proof)
+
+-- | Rebuild a derivation under an environment, including under quantifiers.
+applyLinSeq ::
+    forall ef k s d ts ctx.
+    LinSubst ef k s d ts ->
+    ScopedLinContext ef s ctx ->
+    LinSeq ef s ctx ->
+    LinSeq ef d (applyLinForms k ts ctx)
+applyLinSeq env _ (LSAx at) = LSAx (applyLinRem env at)
+applyLinSeq env scope (LSPar at premise) =
+    LSPar (applyLinRem env at) (applyLinSeq env (scopedParPremise at scope) premise)
+applyLinSeq env scope (LSForall at premise) = case removeScopedLinForm at scope of
+    (ScopedLinForall body, rest) ->
+        case applyShiftLinContext env rest of
+            Refl ->
+                LSForall (applyLinRem env at)
+                    (applyLinSeq (LinSubstLift env) (ScopedLinCons body (shiftScopedLinContext Zero rest)) premise)
+applyLinSeq env scope (LSExists at (witness :: InScope ef s t) premise) = case removeScopedLinForm at scope of
+    (ScopedLinExists body, rest) ->
+        case applySubstLinForm CutHere CutHere env env witness body of
+            Refl ->
+                LSExists @(applyLinTerm k ts t) (applyLinRem env at) (applyScopedLinTerm env witness)
+                    (applyLinSeq env (ScopedLinCons (substScopedLinForm CutHere witness body) rest) premise)
+applyLinSeq env scope (LSEps at (witness :: InScope WithEps s t) premise) =
+    LSEps @(applyLinTerm k ts t) (applyLinRem env at) (applyScopedLinTerm env witness)
+        (applyLinSeq env (scopedEpsPremise at witness scope) premise)
 
 {- | The linear Drinker formula @exists x. ((exists y. P(y)) -o P(x))@, written
 in one-sided form as @exists x. ((forall y. P(y)^perp) par P(x))@.
