@@ -367,6 +367,82 @@ checkAssemblySigma =
     checkSigmaAt SupportLeft SupportRight LeftToRight == (True, True)
         && checkSigmaAt SupportRight SupportLeft RightToLeft == (False, False)
 
+-- | A transposition edge in the opposite direction.
+reverseProbeSwap :: ProbeSwap p q r -> ProbeSwap q p r
+reverseProbeSwap LeftToRight = RightToLeft
+reverseProbeSwap RightToLeft = LeftToRight
+
+-- | Realizability on sections of transposition over the identity.
+type ProbeSectionReal =
+    Asm.AsmPiReal CombTerm CApp (CComb CK) (CComb CS)
+        ProbePoint (:~:) ProbeAsmReal ProbePoint ProbeAsmReal ProbePoint (:~:) ProbeAsmReal
+        (Tri.IdRel ProbePoint) AsmProbeSwap
+
+-- | Realizability on the reindexed dependent product.
+type ProbePiLeft =
+    Asm.AsmPbReal CombTerm CApp (CComb CK) (CComb CS)
+        (RT.RTPair ProbePoint (Asm.AsmSecRel ProbePoint ProbePoint)) ProbeSectionReal
+        ProbePoint ProbeAsmReal ProbePoint
+        (Asm.AsmPiProjGr ProbePoint ProbePoint ProbePoint (:~:)) AsmProbeSwap
+
+-- | Evaluate the compared section in a nonempty changed fiber.
+-- The result carries the original section value and the new point over the base.
+checkPiAt ::
+    forall {p :: ProbePoint} {q :: ProbePoint}.
+    ProbeSupport p -> ProbeSupport q -> ProbeSwap p q (CComb CK) -> (Bool, Bool)
+checkPiAt point image edge =
+    let k = CComb CK
+        s = CComb CS
+        ca = combTermIsCombinatoryAlgebra
+        identity = AsmTri.codiscOkAsmMor k s ca Tri.idSetFun
+        swap = AsmTri.codiscOkAsmMor k s ca probeSwapFunction
+        pullback :: ProbePullbackReal (RT.MkRTPair q p) (CComb CK)
+        pullback =
+            Asm.MkAsmPbReal (AsmTri.MkCodiscOkReal image) (AsmTri.MkCodiscOkReal point)
+                Tri.MkIdRel (MkAsmProbeSwap edge)
+        source :: ProbePiLeft (RT.MkRTPair (RT.MkRTPair q AsmProbeSwap) p) (CComb CK)
+        source =
+            Asm.MkAsmPbReal
+                (Asm.MkAsmPiReal
+                    (AsmTri.MkCodiscOkReal image)
+                    (\_ (AsmTri.MkCodiscOkReal i) _ -> case Tri.sfTotal probeSwapFunction i of
+                        Tri.MkSomeRelOut _ section -> Asm.MkSomeAsmVal section
+                    )
+                    (\_ _ _ (MkAsmProbeSwap section) -> MkAsmProbeSwap (reverseProbeSwap section))
+                    (\_ _ (AsmTri.MkCodiscOkReal i) _ _ Refl -> Tri.sfFun probeSwapFunction i)
+                    (\_ (AsmTri.MkCodiscOkReal i) _ section ->
+                        AsmTri.MkCodiscOkReal (Tri.sfCodOk probeSwapFunction i section)
+                    )
+                )
+                (AsmTri.MkCodiscOkReal point)
+                (Asm.MkAsmPiProjGr Refl)
+                (MkAsmProbeSwap edge)
+     in case Asm.asmBeckChevalleyPi k s ca identity swap (Asm.MkAsmSliceObj swap) of
+            Asm.MkAsmSliceIso
+                (Asm.MkAsmSliceMor _ _ (Asm.MkAsmSetMor _ _ fTotal _ _ fTracker fTrack) _)
+                (Asm.MkAsmSliceMor _ _ (Asm.MkAsmSetMor _ _ bTotal _ _ _ _) _)
+                _
+                _ ->
+                    case fTotal k source of
+                        Asm.MkSomeAsmVal fwd@(Asm.MkBCPiFwdGr (Asm.MkAsmPiEq baseEq _ pullBackEq)) ->
+                            let sectionReal = fTrack k source fwd
+                             in case (sectionReal, bTotal (CApp fTracker k) sectionReal) of
+                                    ( Asm.MkAsmPiReal _ secTotal _ _ _
+                                        , Asm.MkSomeAsmVal (Asm.MkBCPiBwdGr (MkAsmProbeSwap returnedBase) _ _)
+                                        ) ->
+                                            let overBase = Asm.MkAsmPbSndGr baseEq
+                                             in case secTotal k pullback overBase of
+                                                    Asm.MkSomeAsmVal newValue ->
+                                                        case pullBackEq k pullback overBase newValue of
+                                                            Asm.MkSomeEq (Asm.MkBCPiFwdSec (MkAsmProbeSwap returnedValue) _ _) _ ->
+                                                                (targetIsRight returnedValue, targetIsRight returnedBase)
+
+-- | The changed fiber selects a section value independently of its base image.
+checkAssemblyPi :: Bool
+checkAssemblyPi =
+    checkPiAt SupportLeft SupportRight LeftToRight == (False, True)
+        && checkPiAt SupportRight SupportLeft RightToLeft == (True, False)
+
 -- | Compare the first projection after lowering with the lowered first
 -- projection. Observe the second projection separately on the same pair.
 checkLoweredProductAt :: ProbeSupport p -> ProbeSupport q -> (Bool, Bool, Bool)
@@ -440,7 +516,7 @@ checkRealizability =
                 && (case AsmTri.skAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.iotaAsmSubTriposEquivPA of AsmTri.MkTriposEquivAsmPA{} -> True)
                 && (case AsmTri.skLoweringTriposGeomBridge of MkExists _ _ -> True)
-     in sysTOk && realOk && checkRTEquivalence && checkAssemblySigma && checkLoweredProduct
+     in sysTOk && realOk && checkRTEquivalence && checkAssemblySigma && checkAssemblyPi && checkLoweredProduct
 
 checkAdjointRealizabilityLaws :: Bool
 checkAdjointRealizabilityLaws =
