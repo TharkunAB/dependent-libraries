@@ -16,6 +16,13 @@ Because @r <= f@ always holds:
   length-preserving without arithmetic proof traversal.
 - Rotations occur only when @r@ would exceed @f@, preserving FIFO order and
   the exact type-level length @n :: Nat@.
+
+For evaluated lengths, each insertion and removal compares the unary
+lengths in O(r + 1) steps. This cost occurs even without a rotation.
+Start with front length @n@ and an empty rear. The first @n@ insertions
+visit @1, 2, ..., n@ pairs of successors respectively, for @n(n+1)/2@
+comparisons before any rotation.
+A rotation also appends and reverses vectors and checks an equality proof.
 -}
 module Data.Queue.Dependent (
     -- * Length-indexed banker's queue
@@ -67,7 +74,7 @@ the result directly by @plus r f@, and carries the strict balance witness
 1. Non-empty head safety: for @Queue (Succ m) a@, if @front@ were @VNil@ then
    @f ~ Zero@, forcing @LE r Zero@ to be @LEZero@ (@r ~ Zero@) and yielding
    @plus Zero Zero ~ Zero ~ Succ m@, which GHC eliminates as unreachable.
-2. Fast enqueue: when @Succ r <= f@, @snocQ@ prepends onto @rear@ without
+2. Non-rotating enqueue: when @Succ r <= f@, @snocQ@ prepends onto @rear@ without
    calling 'plusSucc' because @plus (Succ r) f@ reduces definitionally to
    @Succ (plus r f)@.
 3. Rotation: when @Succ r > f@ (in 'snocQ') or @r > f'@ (in 'unconsQ'),
@@ -127,7 +134,8 @@ leFromTrue Zero _ Refl = LEZero
 leFromTrue (Succ _) Zero eq = case eq of {}
 leFromTrue (Succ m) (Succ n) eq = LESucc (leFromTrue m n eq)
 
--- | Enqueue one element at the back of the queue in O(1) amortized time.
+-- | Enqueue one element at the back. Compare the unary lengths before
+-- rotating if necessary.
 snocQ :: forall {n :: Nat} a. Queue n a -> a -> Queue (Succ n) a
 snocQ (MkQueue f r _ front rear) x =
     case leNatBool (Succ r) f of
@@ -146,7 +154,8 @@ snocQ (MkQueue f r _ front rear) x =
 headQ :: forall {n :: Nat} a. Queue (Succ n) a -> a
 headQ (MkQueue _ _ _ (VCons x _) _) = x
 
--- | Remove and return the oldest front element in O(1) amortized time.
+-- | Remove and return the oldest element. Compare the unary lengths before
+-- rotating if necessary and check a length equality.
 unconsQ :: forall {n :: Nat} a. Queue (Succ n) a -> (a, Queue n a)
 unconsQ (MkQueue (Succ f') r _ (VCons x front') rear) =
     case plusSucc r f' of
@@ -165,7 +174,7 @@ unconsQ (MkQueue (Succ f') r _ (VCons x front') rear) =
                                 VNil
                             )
 
--- | Drop the oldest front element of a non-empty queue in O(1) amortized time.
+-- | Drop the oldest element of a non-empty queue with the same cost as 'unconsQ'.
 tailQ :: forall {n :: Nat} a. Queue (Succ n) a -> Queue n a
 tailQ q = case unconsQ q of
     (_, q') -> q'

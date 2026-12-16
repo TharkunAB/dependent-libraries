@@ -12,11 +12,13 @@ and indexes its result directly by @Succ (Succ (plus f r))@:
 
 - 'headD' and 'lastD' are total and strictly O(1) worst-case on any
   @Deque (Succ n) a@.
-- 'consD' and 'snocD' push to either end in O(1) time.
-- 'unconsD' and 'unsnocD' pop from either end in O(1) amortized time,
-  splitting the opposite side in half whenever one side would empty while
-  at least two elements remain.
-- 'reverseD' swaps front and rear in O(1) element moves.
+- 'consD' adds a front element in O(1) time.
+- 'snocD' and a back pop from a multi-element rear can traverse the unary
+  front length to evaluate a length equality.
+- 'unconsD' and 'unsnocD' split the opposite side in half whenever one
+  side would empty while at least two elements remain. Rebalancing
+  traverses the rear or front vector and uses unary arithmetic proofs.
+- 'reverseD' swaps the two vector references after a length equality.
 -}
 module Data.Deque.Dependent (
     -- * Length-indexed double-ended queue
@@ -75,7 +77,9 @@ Because every 'DDeep' has at least one element at both ends, 'headD' and
 When 'unconsD' or 'unsnocD' removes the sole element of one side while the
 opposite side has length @Succ (Succ k)@, 'halfSplitNat' splits the opposite
 vector into halves of lengths @Succ lo@ and @Succ hi@ (@lo + hi = k@) and
-reverses the inner half to restore both non-empty ends in O(1) amortized time.
+reverses the inner half to restore two non-empty ends. When the equality
+proofs are evaluated, each recursive step of 'halfSplitNat' also traverses
+the unary length of the smaller half with 'plusSucc'.
 -}
 
 -- | Length-indexed purely functional double-ended queue.
@@ -150,7 +154,8 @@ consD x DEmpty = DSingle x
 consD x (DSingle y) = DDeep Zero Zero (VCons x VNil) (VCons y VNil)
 consD x (DDeep f r front rear) = DDeep (Succ f) r (VCons x front) rear
 
--- | Append an element at the back of the deque in O(1) amortized time.
+-- | Append an element at the back. In a 'DDeep', 'plusSucc' traverses the
+-- unary front length minus one when the proof is evaluated.
 snocD :: forall {n :: Nat} a. Deque n a -> a -> Deque (Succ n) a
 snocD DEmpty x = DSingle x
 snocD (DSingle y) x = DDeep Zero Zero (VCons y VNil) (VCons x VNil)
@@ -168,7 +173,8 @@ lastD :: forall {n :: Nat} a. Deque (Succ n) a -> a
 lastD (DSingle x) = x
 lastD (DDeep _ _ _ (VCons x _)) = x
 
--- | Pop the frontmost element in O(1) amortized time, rebalancing by halving if needed.
+-- | Pop the frontmost element. If rebalancing is required, split and
+-- partially reverse the rear vector.
 unconsD :: forall {n :: Nat} a. Deque (Succ n) a -> (a, Deque n a)
 unconsD (DSingle x) = (x, DEmpty)
 unconsD (DDeep (Succ f') r (VCons x front') rear) =
@@ -185,7 +191,8 @@ unconsD (DDeep Zero (Succ r') (VCons x VNil) rear) =
                             case plusComm hi lo of
                                 Refl -> (x, DDeep hi lo (reverseVec innerHalf) newRear)
 
--- | Pop the backmost element in O(1) amortized time, rebalancing by halving if needed.
+-- | Pop the backmost element. Check a length equality and rebalance by
+-- halving the front vector if required.
 unsnocD :: forall {n :: Nat} a. Deque (Succ n) a -> (Deque n a, a)
 unsnocD (DSingle x) = (DEmpty, x)
 unsnocD (DDeep f (Succ r') front (VCons x rear')) =
@@ -204,7 +211,7 @@ unsnocD (DDeep (Succ f') Zero front (VCons x VNil)) =
                                 (newFront, innerHalf) ->
                                     (DDeep lo hi newFront (reverseVec innerHalf), x)
 
--- | Reverse the order of elements in a deque by swapping front and rear.
+-- | Reverse the deque by swapping front and rear after a 'plusComm' check.
 reverseD :: forall {n :: Nat} a. Deque n a -> Deque n a
 reverseD DEmpty = DEmpty
 reverseD (DSingle x) = DSingle x

@@ -5,9 +5,10 @@
 {-# LANGUAGE ListTuplePuns #-}
 
 {- | Size-indexed 2-3 finger trees ('Seq', 'FingerTree') following Hinze and
-Paterson, providing O(1) amortized cons/snoc and left/right views, total
-head/tail/last/init on non-empty sequences, and O(log n) total bounds-checked
-random access via 'Fin'.
+Paterson. The tree groups elements for end operations and concatenation
+and provides total bounds-checked indexing via 'Fin'. Running time includes
+tree traversal, retained Peano arithmetic and any equality proofs that
+evaluation demands.
 -}
 module Data.Sequence.Dependent (
     -- * Measured elements and finger trees
@@ -61,7 +62,9 @@ A 'FingerTree f n' stores @n@ leaves grouped into nested 2-3 'Node' trees
 with 1-to-4-element 'Digit' buffers at both ends. Each 'Node' and 'Deep'
 node retains its subtree size in a @foreach (s :: Nat)@ field. The size has
 two purposes:
-  1. Runtime O(1) size queries and O(log n) bounds-checked 'indexSeq'.
+  1. 'lengthSeq' retrieves the retained size without walking the tree.
+     'indexSeq' uses these sizes to select a subtree by walking unary
+     sizes and indices.
   2. Arguments to the 'plus' lemmas of "Data.Nat.Dependent.Properties" in
      the proofs for digit splits and merges.
 
@@ -98,7 +101,7 @@ snocRightEq l m x y =
         )
 {-# INLINE snocRightEq #-}
 
--- | Size-indexed containers that report their size in O(1).
+-- | Size-indexed containers that expose a retained Peano size.
 class Measured (f :: Nat -> Type) where
     -- | The size as a retained 'Nat' that is equal to the index @n@.
     measure :: forall {n :: Nat}. f n -> (some (m :: Nat) | m :~: n)
@@ -1077,7 +1080,7 @@ snocFTNode t a = case a of
     Node2 sa _ _ -> snocFTNodeWith sa t a
     Node3 sa _ _ _ -> snocFTNodeWith sa t a
 
--- | Prepend an element of size @k@ to a 'FingerTree' of size @n@ in O(1) amortized time.
+-- | Prepend an element of size @k@ to a 'FingerTree' of size @n@.
 consFT ::
     forall {f :: Nat -> Type} {k :: Nat} {n :: Nat}.
     (Measured f) =>
@@ -1124,7 +1127,7 @@ consFT a (Deep _ pr m sf) = case measure a of
                                                     (trans eq1 (trans eq2 eq3))
                                                     (Deep (plus (plus sa sb) (plus (plus s3 sm) ssf)) (Two a b) (consFTNode n3 m) sf)
 
--- | Append an element of size @k@ to a 'FingerTree' of size @n@ in O(1) amortized time.
+-- | Append an element of size @k@ to a 'FingerTree' of size @n@.
 snocFT ::
     forall {f :: Nat -> Type} {n :: Nat} {k :: Nat}.
     (Measured f) =>
@@ -1189,7 +1192,7 @@ snocFT (Deep _ pr m sf) a = case measure pr of
                                             eqFin
                                             (Deep (plus spr (plus (plus sm s3) (plus se sa))) pr (snocFTNode m n3) (Two e a))
 
--- | Size-indexed list of middle elements carried during O(log(min(m, n))) concatenation.
+-- | Size-indexed list of middle elements carried during concatenation.
 data MidList (f :: Nat -> Type) (n :: Nat) where
     MNil :: MidList f Zero
     MCons :: forall {f :: Nat -> Type} {a :: Nat} {b :: Nat}. f a -> MidList f b -> MidList f (plus a b)
@@ -1341,7 +1344,7 @@ app3DeepEq p1 m1 s1 t p2 m2 s2 =
             (congPlusL p1 eqMid)
             (sym (plusAssoc p1 (plus m1 s1) tr2))
 
--- | Hinze-Paterson O(log(min(l, r))) three-way finger-tree concatenation.
+-- | Hinze-Paterson three-way finger-tree concatenation.
 app3 ::
     forall {f :: Nat -> Type} {l :: Nat} {m :: Nat} {r :: Nat}.
     (Measured f) =>
@@ -1442,7 +1445,9 @@ revFT rev (Deep _ pr m sf) = case (measure pr, measure m, measure sf) of
             (rev3Eq spr sm ssf)
             (deep (revDigit rev sf) (revFT (revNode rev) m) (revDigit rev pr))
 
--- | Concatenate two size-indexed sequences in O(log(min(m, n))) time.
+-- | Concatenate two size-indexed sequences. The tree recursion follows the
+-- middle spines until one ends. The equality checks can also walk unary
+-- sizes, including that of the left middle tree.
 appendSeq :: forall {m :: Nat} {n :: Nat} {a}. Seq m a -> Seq n a -> Seq (plus m n) a
 appendSeq xs ys = app3 xs MNil ys
 
@@ -1476,7 +1481,7 @@ nodeToDigit :: forall {f :: Nat -> Type} {n :: Nat}. Node f n -> Digit f n
 nodeToDigit (Node2 _ a b) = Two a b
 nodeToDigit (Node3 _ a b c) = Three a b c
 
--- | Decompose a 'FingerTree' from the left in O(1) amortized time.
+-- | Decompose a 'FingerTree' from the left.
 viewLFT :: forall {f :: Nat -> Type} {n :: Nat}. (Measured f) => FingerTree f n -> ViewL f n
 viewLFT Empty = EmptyL
 viewLFT (Single a) = case measure a of
@@ -1525,7 +1530,7 @@ data ViewR (f :: Nat -> Type) (n :: Nat) where
     EmptyR :: ViewR f Zero
     SnocR :: forall {f :: Nat -> Type} {m :: Nat} {k :: Nat}. FingerTree f m -> f k -> ViewR f (plus m k)
 
--- | Decompose a 'FingerTree' from the right in O(1) amortized time.
+-- | Decompose a 'FingerTree' from the right.
 viewRFT :: forall {f :: Nat -> Type} {n :: Nat}. (Measured f) => FingerTree f n -> ViewR f n
 viewRFT Empty = EmptyR
 viewRFT (Single a) = SnocR Empty a
@@ -1668,7 +1673,8 @@ emptySeq = Empty
 singletonSeq :: forall a. a -> Seq (Succ Zero) a
 singletonSeq x = Single (MkElem x)
 
--- | Read the retained length of a sequence in O(1).
+-- | Retrieve the retained length in O(1) from an evaluated sequence.
+-- Evaluating the unary length itself can take more work.
 lengthSeq :: forall {n :: Nat} {a}. Seq n a -> Nat
 lengthSeq Empty = Zero
 lengthSeq (Single (MkElem _)) = Succ Zero
@@ -1775,7 +1781,7 @@ consSeqDeep4M pr m sm sf = case sf of
     Four (MkElem _) (MkElem _) (MkElem _) (MkElem _) ->
         Deep (Succ (Succ (Succ (Succ (plus sm (Succ (Succ (Succ (Succ Zero))))))))) pr m sf
 
--- | Prepend an element to a sequence in O(1) amortized time without 'Sigma' boxing.
+-- | Prepend an element to a sequence without 'Sigma' boxing.
 consSeq :: forall {n :: Nat} {a}. a -> Seq n a -> Seq (Succ n) a
 consSeq x Empty = Single (MkElem x)
 consSeq x (Single b@(MkElem _)) = Deep (Succ (Succ Zero)) (One (MkElem x)) Empty (One b)
@@ -2006,7 +2012,8 @@ snocSeqFour pr m n3 sf' = case m of
                                 m'
                                 sf'
 
--- | Append an element to a sequence in O(1) amortized time without 'Sigma' boxing.
+-- | Append an element to a sequence without 'Sigma' boxing. A size proof can
+-- walk the unary length of the middle tree.
 snocSeq :: forall {n :: Nat} {a}. Seq n a -> a -> Seq (Succ n) a
 snocSeq Empty x = Single (MkElem x)
 snocSeq (Single b@(MkElem _)) x = Deep (Succ (Succ Zero)) (One b) Empty (One (MkElem x))
@@ -2028,13 +2035,14 @@ data SeqViewR (n :: Nat) (a :: Type) where
     SeqEmptyR :: SeqViewR Zero a
     SeqSnocR :: forall {n :: Nat} {a}. Seq n a -> a -> SeqViewR (Succ n) a
 
--- | Inspect the left end of a sequence in O(1) amortized time.
+-- | Inspect the left end of a sequence.
 viewLSeq :: forall {n :: Nat} {a}. Seq n a -> SeqViewL n a
 viewLSeq s = case viewLFT s of
     EmptyL -> SeqEmptyL
     ConsL (MkElem x) rest -> SeqConsL x rest
 
--- | Inspect the right end of a sequence in O(1) amortized time.
+-- | Inspect the right end of a sequence. When evaluated, the 'plusSucc' and
+-- 'plusZero' proofs walk the unary length of the remaining sequence.
 viewRSeq :: forall {n :: Nat} {a}. Seq n a -> SeqViewR n a
 viewRSeq s = case viewRFT s of
     EmptyR -> SeqEmptyR
@@ -2042,27 +2050,30 @@ viewRSeq s = case viewRFT s of
         Pair sn Refl -> case trans (plusSucc sn Zero) (cong Succ (plusZero sn)) of
             Refl -> SeqSnocR rest x
 
--- | Total first element of a non-empty sequence in O(1) amortized time.
+-- | Total first element of a non-empty sequence.
 headSeq :: forall {n :: Nat} {a}. Seq (Succ n) a -> a
 headSeq s = case viewLSeq s of
     SeqConsL x _ -> x
 
--- | Total tail of a non-empty sequence in O(1) amortized time.
+-- | Total tail of a non-empty sequence.
 tailSeq :: forall {n :: Nat} {a}. Seq (Succ n) a -> Seq n a
 tailSeq s = case viewLSeq s of
     SeqConsL _ rest -> rest
 
--- | Total last element of a non-empty sequence in O(1) amortized time.
+-- | Total last element of a non-empty sequence, using 'viewRSeq'.
 lastSeq :: forall {n :: Nat} {a}. Seq (Succ n) a -> a
 lastSeq s = case viewRSeq s of
     SeqSnocR _ x -> x
 
--- | Total initial prefix of a non-empty sequence in O(1) amortized time.
+-- | Total initial prefix of a non-empty sequence, using 'viewRSeq'.
 initSeq :: forall {n :: Nat} {a}. Seq (Succ n) a -> Seq n a
 initSeq s = case viewRSeq s of
     SeqSnocR rest _ -> rest
 
--- | Total O(log n) bounds-checked random access using 'Fin n'.
+-- | Total bounds-checked access using 'Fin n'. To reach the last element
+-- of a deep sequence, 'splitFin' walks the prefix and middle sizes one
+-- successor at a time. This takes at least linear work in the sequence
+-- length because the two end digits hold at most four elements each.
 indexSeq :: forall {n :: Nat} {a}. Fin n -> Seq n a -> a
 indexSeq i s = indexFT (\j (MkElem x) -> case j of FZ -> x; FS z -> case z of {}) i s
 
