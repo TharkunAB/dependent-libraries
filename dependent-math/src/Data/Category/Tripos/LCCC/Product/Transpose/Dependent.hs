@@ -15,6 +15,7 @@ module Data.Category.Tripos.LCCC.Product.Transpose.Dependent (
     triPullPiFwdCong,
     triPiMor,
     triPiMorCong,
+    triPiMorId,
     triPiKToQ,
     triPiK2ToQSec,
     triPiK2EvToFib,
@@ -3053,3 +3054,105 @@ triPiMorCong ::
 triPiMorCong tp comp comp' rH rH' lam lam' pair pair' eqG =
     triPullPiFwdCong tp rH rH' lam lam' pair pair'
         (triSliceCompCong tp comp comp' (triMorEqRefl tp) eqG)
+
+-- | The chosen dependent product action preserves the slice identity.
+-- The result compares the pairing graph of 'triPiMor' on the source
+-- identity with the PER graph of the identity on the chosen product.
+-- The second transpose takes the same counit used by 'triPiMor'.
+triPiMorId ::
+    forall
+        {prop :: Type}
+        {ent :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> Type}
+        {meetR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {impR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {reidxR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop j -> TPred prop i -> Type}
+        {exR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {allR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {tr :: TPred prop prop}
+        {curryR :: forall (x :: Type) (z :: Type) -> TPred prop (TriPair x z) -> z -> TPred prop x -> Type}
+        {a :: Type}
+        {okA :: a -> Type}
+        {eqA :: TPred prop (TriPair a a)}
+        {b :: Type}
+        {okB :: b -> Type}
+        {eqB :: TPred prop (TriPair b b)}
+        {c :: Type}
+        {okC :: c -> Type}
+        {relF} {eqC} {relP}
+        {eAC1} {eAC2} {eqAC} {evTr} {eqXX} {strictImp} {strictP}
+        {eq12} {ev13P} {ev23P} {mEqEv} {extImp} {extP} {domP}
+        {pe12} {pe13} {pImp12} {pImp21} {pIff} {allIff} {dom1}
+        {dom2} {dom12} {eqPow} {eBP1} {eBP2} {eqBP} {fb1}
+        {fb2} {fstBP} {sb1} {sb2} {sndBP} {fAb} {pCa}
+        {mFP} {ev13} {fibImp} {secFib} {ev1} {ev2} {mEv12}
+        {eqC23} {sglImp} {secSglS} {secSgl} {exC} {f12} {ex13}
+        {totImp} {secTot} {mFibSgl} {isSec} {isSec1} {eqPi} {pr12}
+        {pr23} {prm} {relPiProj}
+        {eAW1} {eAW2} {eqAW} {fxW} {fyW} {fstAW} {sxW}
+        {syW} {sndAW} {ff12} {ff23} {ffm} {fFst} {qs12}
+        {qs23} {qsm} {qSnd} {fgMeet} {exEq} {eqDom} {eqPb}
+        {p1a} {p1b} {p1m} {p1}
+        {k212} {k223} {k2m} {relK2} {k23} {ev13'} {mKEv}
+        {exKEv} {relUn}
+        {eid12} {eid23} {eidMeet} {relHId} {relHIdSwap} {eqWWId} {dom2Id}
+        {eqDomId} {r12Id} {ev13Id} {imp12Id} {imp21Id} {iffId} {allLamId}
+        {relLamId} {pqId} {plamId} {relPairId}
+        {relUnSwap} {eqWW} {dom2'} {eqDomL} {r12L} {imp12L} {imp21L}
+        {iffL} {allLam} {relLamUn} {pq} {plam} {relPairUn}.
+    -- Base map and source projection.
+    Tripos prop ent meetR impR reidxR exR allR tr ->
+    HasPowerCarrier prop ent meetR impR reidxR exR allR tr curryR ->
+    TriMor prop ent meetR reidxR exR a okA eqA b okB eqB relF ->
+    TriMor prop ent meetR reidxR exR c okC eqC a okA eqA relP ->
+    -- The dependent product choice used on both sides.
+    TriProdEqSpec prop meetR reidxR a c okA okC eqA eqC eAC1 eAC2 eqAC ->
+    TriPowEqSpec prop meetR impR reidxR allR tr (TriPair a c) (PairOk a c okA okC) eqAC evTr eqXX strictImp strictP eq12 ev13P ev23P mEqEv extImp extP domP pe12 pe13 pImp12 pImp21 pIff allIff dom1 dom2 dom12 eqPow ->
+    TriProdEqSpec prop meetR reidxR b (TPred prop (TriPair a c)) okB (AllOk (TPred prop (TriPair a c))) eqB eqPow eBP1 eBP2 eqBP ->
+    TriFstSpec prop meetR reidxR b (TPred prop (TriPair a c)) okB (AllOk (TPred prop (TriPair a c))) eqB eqPow fb1 fb2 fstBP ->
+    TriSndSpec prop meetR reidxR b (TPred prop (TriPair a c)) okB (AllOk (TPred prop (TriPair a c))) eqB eqPow sb1 sb2 sndBP ->
+    TriPiSecSpec prop meetR impR reidxR exR allR a c b okA okC okB eqC relF relP evTr fAb pCa mFP ev13 fibImp secFib ev1 ev2 mEv12 eqC23 sglImp secSglS secSgl exC f12 ex13 totImp secTot mFibSgl isSec ->
+    TriSubObjSpec prop meetR reidxR (PiCarrier prop a b c) (PiPoint prop a b c okB) eqBP isSec isSec1 eqPi ->
+    TriCompSpec prop meetR reidxR exR (PiCarrier prop a b c) (PiCarrier prop a b c) b (PiPoint prop a b c okB) (PiPoint prop a b c okB) okB eqPi fstBP pr12 pr23 prm relPiProj ->
+    -- The common pullback of that dependent product.
+    TriProdEqSpec prop meetR reidxR a (PiCarrier prop a b c) okA (PiPoint prop a b c okB) eqA eqPi eAW1 eAW2 eqAW ->
+    TriFstSpec prop meetR reidxR a (PiCarrier prop a b c) okA (PiPoint prop a b c okB) eqA eqPi fxW fyW fstAW ->
+    TriSndSpec prop meetR reidxR a (PiCarrier prop a b c) okA (PiPoint prop a b c okB) eqA eqPi sxW syW sndAW ->
+    TriCompSpec prop meetR reidxR exR (TriPair a (PiCarrier prop a b c)) a b (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) okA okB fstAW relF ff12 ff23 ffm fFst ->
+    TriCompSpec prop meetR reidxR exR (TriPair a (PiCarrier prop a b c)) (PiCarrier prop a b c) b (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) (PiPoint prop a b c okB) okB sndAW relPiProj qs12 qs23 qsm qSnd ->
+    TriEqObjSpec prop meetR reidxR exR (TriPair a (PiCarrier prop a b c)) b (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) okB eqAW fFst qSnd fgMeet exEq eqDom eqPb ->
+    TriCompSpec prop meetR reidxR exR (TriPair a (PiCarrier prop a b c)) (TriPair a (PiCarrier prop a b c)) a (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) okA eqPb fstAW p1a p1b p1m p1 ->
+    -- The counit graph used in the action and the right round trip.
+    TriCompSpec prop meetR reidxR exR (PiCarrier prop a b c) (PiCarrier prop a b c) (TPred prop (TriPair a c)) (PiPoint prop a b c okB) (PiPoint prop a b c okB) (AllOk (TPred prop (TriPair a c))) eqPi sndBP k212 k223 k2m relK2 ->
+    reidxR (TriTriple (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c))) (TriPair (PiCarrier prop a b c) (TPred prop (TriPair a c))) (TripleOk (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c)) (PairOk a c okA okC) (PiPoint prop a b c okB) (AllOk (TPred prop (TriPair a c)))) (PairOk (PiCarrier prop a b c) (TPred prop (TriPair a c)) (PiPoint prop a b c okB) (AllOk (TPred prop (TriPair a c)))) (Proj23Rel (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c))) relK2 k23 ->
+    meetR (TriTriple (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c))) (TripleOk (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c)) (PairOk a c okA okC) (PiPoint prop a b c okB) (AllOk (TPred prop (TriPair a c)))) k23 ev13' mKEv ->
+    exR (TriTriple (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c))) (TriPair (TriPair a c) (PiCarrier prop a b c)) (TripleOk (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c)) (PairOk a c okA okC) (PiPoint prop a b c okB) (AllOk (TPred prop (TriPair a c)))) (PairOk (TriPair a c) (PiCarrier prop a b c) (PairOk a c okA okC) (PiPoint prop a b c okB)) (Proj12Rel (TriPair a c) (PiCarrier prop a b c) (TPred prop (TriPair a c))) mKEv exKEv ->
+    reidxR (TriPair (TriPair a (PiCarrier prop a b c)) c) (TriPair (TriPair a c) (PiCarrier prop a b c)) (PairOk (TriPair a (PiCarrier prop a b c)) c (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) okC) (PairOk (TriPair a c) (PiCarrier prop a b c) (PairOk a c okA okC) (PiPoint prop a b c okB)) (AWCRel a (PiCarrier prop a b c) c) exKEv relUn ->
+    -- The composition with the source identity and its forward graph.
+    TriCompSpec prop meetR reidxR exR (TriPair a (PiCarrier prop a b c)) c c (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) okC okC relUn eqC eid12 eid23 eidMeet relHId ->
+    reidxR (TriPair (TriPair a c) (PiCarrier prop a b c)) (TriPair (TriPair a (PiCarrier prop a b c)) c) (PairOk (TriPair a c) (PiCarrier prop a b c) (PairOk a c okA okC) (PiPoint prop a b c okB)) (PairOk (TriPair a (PiCarrier prop a b c)) c (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) okC) (ACWRel a c (PiCarrier prop a b c)) relHId relHIdSwap ->
+    TriLamSpec prop meetR impR reidxR allR (TriPair a c) (PiCarrier prop a b c) (PairOk a c okA okC) (PiPoint prop a b c okB) eqPi domP evTr relHIdSwap eqWWId dom2Id eqDomId r12Id ev13Id imp12Id imp21Id iffId allLamId relLamId ->
+    TriPairMorSpec prop meetR reidxR (PiCarrier prop a b c) b (TPred prop (TriPair a c)) (PiPoint prop a b c okB) okB (AllOk (TPred prop (TriPair a c))) relPiProj relLamId pqId plamId relPairId ->
+    -- The forward graph of the counit. The lambda uses the same evaluation witness.
+    reidxR (TriPair (TriPair a c) (PiCarrier prop a b c)) (TriPair (TriPair a (PiCarrier prop a b c)) c) (PairOk (TriPair a c) (PiCarrier prop a b c) (PairOk a c okA okC) (PiPoint prop a b c okB)) (PairOk (TriPair a (PiCarrier prop a b c)) c (PairOk a (PiCarrier prop a b c) okA (PiPoint prop a b c okB)) okC) (ACWRel a c (PiCarrier prop a b c)) relUn relUnSwap ->
+    TriLamSpec prop meetR impR reidxR allR (TriPair a c) (PiCarrier prop a b c) (PairOk a c okA okC) (PiPoint prop a b c okB) eqPi domP evTr relUnSwap eqWW dom2' eqDomL r12L ev13' imp12L imp21L iffL allLam relLamUn ->
+    TriPairMorSpec prop meetR reidxR (PiCarrier prop a b c) b (TPred prop (TriPair a c)) (PiPoint prop a b c okB) okB (AllOk (TPred prop (TriPair a c))) relPiProj relLamUn pq plam relPairUn ->
+    TriMorEq prop ent (PiCarrier prop a b c) (PiPoint prop a b c okB) (PiCarrier prop a b c) (PiPoint prop a b c okB) relPairId eqPi
+triPiMorId tp pc morF morP
+        prodAC powSp prodBP fstSp sndSp secSp subSp spProj
+        prodAW fstAW sndAW spFFst spQSnd eqSp spP1
+        spE2 rE23 mrE eE rE
+        spEId rActSwap lamAct pairAct
+        rESwap lamE@(MkTriLamSpec _ _ _ _ rEvE _ _ _) pairE =
+    let morQ = triPiProjMor tp morF morP prodAC powSp prodBP fstSp secSp subSp spProj
+        identity = triSliceId tp morQ
+        evaluation =
+            triPullPiBwd tp morF morP morQ prodAW fstAW sndAW spFFst spQSnd eqSp spP1
+                prodAC powSp prodBP fstSp sndSp secSp subSp spProj
+                identity spE2 rE23 rEvE mrE eE rE
+        postIdentity = triIdLeft tp (tsmMor evaluation) spEId
+        transposedIdentity = triPullPiFwdCong tp rActSwap rESwap lamAct lamE pairAct pairE postIdentity
+        eta =
+            triPullPiRoundTripR tp pc morF morP morQ prodAW fstAW sndAW spFFst spQSnd eqSp spP1
+                prodAC powSp prodBP fstSp sndSp secSp subSp spProj
+                identity spE2 rE23 mrE eE rE rESwap lamE pairE
+     in triMorEqTrans tp transposedIdentity eta

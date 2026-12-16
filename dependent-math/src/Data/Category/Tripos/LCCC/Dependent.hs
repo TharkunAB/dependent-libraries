@@ -97,6 +97,7 @@ module Data.Category.Tripos.LCCC.Dependent (
     triPullPiFwdCong,
     triPiMor,
     triPiMorCong,
+    triPiMorId,
     triPiKToQ,
     triPiK2ToQSec,
     triPiK2EvToFib,

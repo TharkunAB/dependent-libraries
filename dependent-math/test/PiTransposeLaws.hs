@@ -421,6 +421,29 @@ checkPiAction =
                                             backCong = triPullPiBwdCong boolTripos
                                                 Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
                                                 Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph cong
+                                            (identityAction, _) = triPiMor boolTripos pc f p p
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                (triSliceId boolTripos p) Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
+                                                Sigma.locComp MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            identityLaw = triPiMorId boolTripos pc f p
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                Sigma.locComp MkLocReidxGraph lamSpec Sigma.locPair
+                                                MkLocReidxGraph lamSpec Sigma.locPair
+                                            backIdentityAction = triPullPiBwd boolTripos f p q
+                                                prodQ fstQ sndQ spFQ spQQ eqQ p1Q
+                                                prodAC pow prodBP fstBP sndBP sec sub Sigma.locComp
+                                                identityAction Sigma.locComp MkLocReidxGraph MkLocReidxGraph
+                                                MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                            backIdentityCong = triPullPiBwdCong boolTripos
+                                                Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph
+                                                Sigma.locComp MkLocReidxGraph MkLocMeetGraph MkLocExistsGraph MkLocReidxGraph identityLaw
                                          in ( readPiTransport intoQ (tsmMor back) (preFwd beta) (const ()) Sigma.PointFalse
                                             , readPiTransport intoQ (tsmMor direct) (preBwd beta)
                                                 (\(MkLocReidx MkAWCRel (MkSatDown Refl
@@ -435,3 +458,14 @@ checkPiAction =
                                               && ( readPiTransport intoQ (tsmMor back) (preFwd backCong) (const ()) Sigma.PointFalse
                                                  , readPiTransport intoQ (tsmMor back') (preBwd backCong) (const ()) Sigma.PointTrue
                                                  ) == (True, False)
+                                              && ( readPiTransport intoQ (tsmMor backIdentityAction) (preFwd backIdentityCong) (const ()) Sigma.PointFalse
+                                                 , readPiTransport intoQ (tsmMor evaluation) (preBwd backIdentityCong)
+                                                     (\(MkLocReidx MkAWCRel (MkSatDown Refl
+                                                         (MkLocExists _ MkProj12Rel (MkSatDown Refl (MkLocMeet _ evaluated))))) ->
+                                                             case evaluated of
+                                                                 MkSatDown Refl (MkLocReidx MkProj13Rel (MkSatDown Refl
+                                                                     (MkLocReidx MkEvalPredRel (MkSatDown Refl (MkLocTr member))))) ->
+                                                                         member `seq` ()
+                                                     )
+                                                     Sigma.PointTrue
+                                                 ) == (False, True)
