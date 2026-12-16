@@ -307,7 +307,69 @@ checkSliceAndTripos =
                 && (case AsmTri.iotaAsmSubTriposLCCC of TriLCCC.MkTriposLCCC{} -> True)
                 && (case FromLCCC.natLCCCHyperdoctrine of Tri.MkHyperdoctrine{} -> True)
                 && const True FromLCCC.toposSubTripos
-     in sliceOk && triposOk
+     in sliceOk && triposOk && checkSigmaRepresentative
+
+-- | The unchanged first leg of the cone.
+data DiagonalEdge (p :: Tri.TriPair Bool Bool) (at :: Bool) where
+    DiagonalEdge :: DiagonalEdge (Tri.MkTriPair b b) at
+
+-- | The second leg exchanges the two points.
+data SwitchEdge (p :: Tri.TriPair Bool Bool) (at :: Bool) where
+    ToTrue :: SwitchEdge (Tri.MkTriPair False True) at
+    ToFalse :: SwitchEdge (Tri.MkTriPair True False) at
+
+-- | A distinct predicate presents the same second leg.
+data RoutedEdge (p :: Tri.TriPair Bool Bool) (at :: Bool) where
+    ViaTrue :: RoutedEdge (Tri.MkTriPair False True) at
+    ViaFalse :: RoutedEdge (Tri.MkTriPair True False) at
+
+-- | Both entailments preserve the transposition's endpoints.
+switchEquiv :: TriTopos.TriMorEq (Tri.LocProp Bool) (Tri.LocEnt Bool (:~:)) Bool (Tri.AllOk Bool) Bool (Tri.AllOk Bool) SwitchEdge RoutedEdge
+switchEquiv =
+    Tri.MkPreEquiv
+        ( Tri.MkLocEnt
+            ( \_ (Tri.MkSatDown Refl edge) -> case edge of
+                ToTrue -> Tri.MkSatDown Refl ViaTrue
+                ToFalse -> Tri.MkSatDown Refl ViaFalse
+            )
+        )
+        ( Tri.MkLocEnt
+            ( \_ (Tri.MkSatDown Refl edge) -> case edge of
+                ViaTrue -> Tri.MkSatDown Refl ToTrue
+                ViaFalse -> Tri.MkSatDown Refl ToFalse
+            )
+        )
+
+-- | The first projection of the pairing graph.
+type PairLeft = Tri.LocReidx Bool (:~:) (Tri.TriPair Bool (Tri.TriPair Bool Bool)) (Tri.TriPair Bool Bool) (TriTopos.PairFRel Bool Bool Bool) DiagonalEdge
+
+-- | The second projection of the pairing graph.
+type PairRight rel = Tri.LocReidx Bool (:~:) (Tri.TriPair Bool (Tri.TriPair Bool Bool)) (Tri.TriPair Bool Bool) (TriTopos.PairGRel Bool Bool Bool) rel
+
+-- | The graph of the pairing into the chosen pullback.
+type SwitchPair rel = Tri.LocMeet Bool (:~:) (Tri.TriPair Bool (Tri.TriPair Bool Bool)) PairLeft (PairRight rel)
+
+-- | Use the actual pairing specification of the forward transpose.
+switchPair :: TriTopos.TriPairMorSpec (Tri.LocProp Bool) (Tri.LocMeetGraph Bool (:~:)) (Tri.LocReidxGraph Bool (:~:)) Bool Bool Bool (Tri.AllOk Bool) (Tri.AllOk Bool) (Tri.AllOk Bool) DiagonalEdge rel PairLeft (PairRight rel) (SwitchPair rel)
+switchPair = TriTopos.MkTriPairMorSpec Tri.MkLocReidxGraph Tri.MkLocReidxGraph Tri.MkLocMeetGraph
+
+-- | Read both directions on independent, asymmetric cone points.
+checkSigmaRepresentative :: Bool
+checkSigmaRepresentative =
+    let proof = TriLCCC.triSigmaPullFwdCong Tri.boolTripos switchPair switchPair switchEquiv
+        pairOk = Tri.MkPairOk Tri.MkAllOk (Tri.MkPairOk Tri.MkAllOk Tri.MkAllOk)
+        left = Tri.MkSatDown Refl (Tri.MkLocReidx TriTopos.MkPairFRel (Tri.MkSatDown Refl DiagonalEdge))
+        right input = Tri.MkSatDown Refl (Tri.MkLocReidx TriTopos.MkPairGRel (Tri.MkSatDown Refl input))
+        fromFalse :: Tri.SatDown Bool (:~:) (SwitchPair SwitchEdge (Tri.MkTriPair False (Tri.MkTriPair False True))) True
+        fromFalse = Tri.MkSatDown Refl (Tri.MkLocMeet left (right ToTrue))
+        fromTrue :: Tri.SatDown Bool (:~:) (SwitchPair RoutedEdge (Tri.MkTriPair True (Tri.MkTriPair True False))) True
+        fromTrue = Tri.MkSatDown Refl (Tri.MkLocMeet left (right ViaFalse))
+     in case proof of
+            Tri.MkPreEquiv (Tri.MkLocEnt fwd) (Tri.MkLocEnt bwd) ->
+                case (fwd pairOk fromFalse, bwd pairOk fromTrue) of
+                    ( Tri.MkSatDown Refl (Tri.MkLocMeet (Tri.MkSatDown Refl (Tri.MkLocReidx TriTopos.MkPairFRel (Tri.MkSatDown Refl DiagonalEdge))) (Tri.MkSatDown Refl (Tri.MkLocReidx TriTopos.MkPairGRel (Tri.MkSatDown Refl ViaTrue))))
+                        , Tri.MkSatDown Refl (Tri.MkLocMeet (Tri.MkSatDown Refl (Tri.MkLocReidx TriTopos.MkPairFRel (Tri.MkSatDown Refl DiagonalEdge))) (Tri.MkSatDown Refl (Tri.MkLocReidx TriTopos.MkPairGRel (Tri.MkSatDown Refl ToFalse))))
+                        ) -> True
 
 -- | Two supported points and a point outside the PER.
 data ProbePoint = ProbeLeft | ProbeRight | ProbeOutside

@@ -51,6 +51,7 @@ module Data.Category.Tripos.LCCC.Dependent (
     triPullObj,
     triPullMor,
     triSigmaPullFwd,
+    triSigmaPullFwdCong,
     triSigmaPullBwd,
     triSigmaPullRoundTripL,
     triSigmaPullRoundTripR,
@@ -136,10 +137,12 @@ whose objects and morphisms are retained values wrapped in 'Inspect'
 ('SObj', 'SHom'). Objects of @Set[P]@ carry erased carrier types @(x :: Type)@
 and first-order predicate families @eqX :: TPred prop (TriPair x x)@, which
 cannot be retained in 'Inspect' without inspecting types. Accordingly,
-'TriposLCCC' packages the exact same slice-category and @Sigma_f -| f* -| Pi_f@
-adjunction structure directly over @Set[P]@'s erased PER objects and
-functional-relation morphisms, while "Data.Category.Tripos.FromLCCC.Dependent"
-connects 'SliceLCCC' (including 'natLCCC') back to 'Hyperdoctrine'.
+'TriposLCCC' packages the topos, slice identity and composition, and the
+object actions of @Sigma_f@, @f*@, and @Pi_f@. The transpose functions and
+their round trips are separate proofs for the chosen constructions. A
+natural hom-set correspondence also requires compatibility with pre- and
+postcomposition. "Data.Category.Tripos.FromLCCC.Dependent" connects
+'SliceLCCC' (including 'natLCCC') back to 'Hyperdoctrine'.
 -}
 
 -- ---------------------------------------------------------------------------
@@ -1363,6 +1366,47 @@ triSigmaPullFwd tp morF morP morQ spFP prodSp fstSp sndSp spFFst spQSnd eqSp spP
                     { tsmMor = facM
                     , tsmComm = \spP1U -> triPbBeta1 tp morF morQ prodSp fstSp sndSp spFFst spQSnd eqSp spP1 morP (tsmMor slG) pairSp spFP spQG eqFPQG spP1U
                     }
+
+-- | Replacing a slice arrow with an equivalent relation preserves its forward
+-- transpose into the same chosen pullback. The pairing specifications give
+-- the two graphs of 'triSigmaPullFwd'. Factoring into the pullback keeps them.
+triSigmaPullFwdCong ::
+    forall
+        {prop :: Type}
+        {ent :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> Type}
+        {meetR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {impR :: forall (i :: Type) -> (i -> Type) -> TPred prop i -> TPred prop i -> TPred prop i -> Type}
+        {reidxR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop j -> TPred prop i -> Type}
+        {exR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {allR :: forall (i :: Type) (j :: Type) -> (i -> Type) -> (j -> Type) -> (i -> j -> Type) -> TPred prop i -> TPred prop j -> Type}
+        {tr :: TPred prop prop}
+        {c :: Type}
+        {a :: Type}
+        {w :: Type}
+        {okC :: c -> Type}
+        {okA :: a -> Type}
+        {okW :: w -> Type}
+        {relP :: TPred prop (TriPair c a)}
+        {relG :: TPred prop (TriPair c w)}
+        {relG' :: TPred prop (TriPair c w)}
+        {pa :: TPred prop (TriPair c (TriPair a w))}
+        {pb :: TPred prop (TriPair c (TriPair a w))}
+        {pa' :: TPred prop (TriPair c (TriPair a w))}
+        {pb' :: TPred prop (TriPair c (TriPair a w))}
+        {relPG :: TPred prop (TriPair c (TriPair a w))}
+        {relPG' :: TPred prop (TriPair c (TriPair a w))}.
+    Tripos prop ent meetR impR reidxR exR allR tr ->
+    TriPairMorSpec prop meetR reidxR c a w okC okA okW relP relG pa pb relPG ->
+    TriPairMorSpec prop meetR reidxR c a w okC okA okW relP relG' pa' pb' relPG' ->
+    TriMorEq prop ent c okC w okW relG relG' ->
+    TriMorEq prop ent c okC (TriPair a w) (PairOk a w okA okW) relPG relPG'
+triSigmaPullFwdCong tp (MkTriPairMorSpec rP rG meet) (MkTriPairMorSpec rP' rG' meet') eqG =
+    let projP = pairFSetFun @c @a @w @okC @okA @okW
+        projG = pairGSetFun @c @a @w @okC @okA @okW
+        reflP = triMorEqRefl tp
+     in MkPreEquiv
+            (triMeetCong tp meet meet' (trReidxMono tp projP rP rP' (preFwd reflP)) (trReidxMono tp projG rG rG' (preFwd eqG)))
+            (triMeetCong tp meet' meet (trReidxMono tp projP rP' rP (preBwd reflP)) (trReidxMono tp projG rG' rG (preBwd eqG)))
 
 -- | Backward transpose of @Sigma_f -| f*@: from @h : (C, p) -> f*(W, q)@ over @A@ to @p2 . h : (C, f . p) -> (W, q)@ over @B@.
 triSigmaPullBwd ::
@@ -6175,11 +6219,10 @@ triExpRoundTripR tp pc isTop objX objY objW rBangX rBangY rBangW prodXY fstXY sn
                     eqFstQ = triPiSliceFstEq tp morBangX morP1XY prodXPb powSp prod1P fst1P secSp subSp spExpProj slK spFstK
                  in triMorEqSym (triProdUnique tp morBangW morLamPair prod1P fst1P snd1P pairExpSp morKLift spFstK spK2 eqFstQ eqK2Lam)
 
-{- | Locally cartesian closed category witness for @Set[P]@ over any 'Tripos'
-equipped with 'HasPowerCarrier': packages the elementary topos witness
-('TriposTopos'), slice categories @Set[P] / B@, dependent sums @Sigma_f@,
-base-change pullbacks @f*@ with @Sigma_f -| f*@, dependent products @Pi_f@
-with @f* -| Pi_f@, and exponentials @Y^X = Pi_{!_X}(X* Y)@.
+{- | Chosen slice objects and operations for @Set[P]@ over a 'Tripos' with
+'HasPowerCarrier'. The record contains the elementary topos witness,
+slice identity and composition, and the object actions of dependent sum,
+base change, and dependent product.
 
 See Note [Locally cartesian closed structure on Set[P]] and
 Note [Comparison with SliceLCCC].
@@ -6377,7 +6420,7 @@ data TriposLCCC prop ent meetR impR reidxR exR allR tr curryR where
         } ->
         TriposLCCC prop ent meetR impR reidxR exR allR tr curryR
 
--- | Every 'Tripos' with 'HasPowerCarrier' induces a locally cartesian closed category @Set[P]@.
+-- | Construct the chosen slice objects and operations in 'TriposLCCC'.
 triposToLCCC ::
     forall
         {prop :: Type}
