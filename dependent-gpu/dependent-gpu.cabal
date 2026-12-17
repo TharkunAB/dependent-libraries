@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: dependent-gpu
-version: 0.2.1.0
+version: 0.2.1.1
 synopsis: Backend-neutral Dependent Haskell GPU kernel IR with WGSL and CUDA emitters
 description:
   @dependent-gpu@ provides a pure, total @-XDependentTypes@ GPU compute kernel

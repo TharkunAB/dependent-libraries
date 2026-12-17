@@ -1,5 +1,12 @@
 # Revision history for dependent-gpu
 
+## 0.2.1.1 -- 2026-12-17
+
+* Preserve all 32 key bits in the interaction-net and DeltaVM lookup tables.
+* Reject missing or cyclic entry aliases and unsupported uses of `seq`.
+* Check unrolling cutoffs before static GoI lowering. Reject incomplete
+  successor evidence when decoding Scott numerals.
+
 ## 0.2.1.0 -- 2026-12-15
 
 * Add pure total `Data.GPU.Hybrid` hybrid neural-symbolic `DeltaLoopedTP`

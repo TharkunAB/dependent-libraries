@@ -12,6 +12,11 @@
   `EQ` laws that the solver proves. These are the first axioms in
   `dependent-base`.
 
+## 0.1.4.1 -- 2026-12-17
+
+* Handle both impossible cases in `eqNatSound` when only one argument is zero.
+* Document which constructors the product isomorphism proofs evaluate.
+
 ## 0.1.0.0 -- 2026-11-25
 
 * Initial release of `dependent-base`:

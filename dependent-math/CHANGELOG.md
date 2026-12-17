@@ -1,5 +1,15 @@
 # Revision history for dependent-math
 
+## 0.5.2.0 -- 2026-12-17
+
+* Fix substitution under linear HOL quantifiers. Add scope witnesses and
+  simultaneous substitution for linear sequents.
+* Preserve captured continuations when moving a let through a proof.
+  Prove typing for open zeta reduction with the supported return forms.
+* Add naturality laws for dependent sums and prove the identity law for
+  the action of dependent products with fixed choices.
+* Prove that distinct active interaction pairs are disjoint.
+
 ## 0.5.1.1 -- 2026-12-16
 
 * Mark `lafontCriticalPairIrrel` and `holCProofIrrel` in
