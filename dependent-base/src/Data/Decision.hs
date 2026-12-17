@@ -184,6 +184,8 @@ eqNatReflLocal (Succ n) = eqNatReflLocal n
 
 eqNatSoundLocal :: foreach (m :: Nat) -> foreach (n :: Nat) -> eqNat m n :~: True -> m :~: n
 eqNatSoundLocal Zero Zero Refl = Refl
+eqNatSoundLocal Zero (Succ _) eq = case eq of {}
+eqNatSoundLocal (Succ _) Zero eq = case eq of {}
 eqNatSoundLocal (Succ m) (Succ n) eq = case eqNatSoundLocal m n eq of Refl -> Refl
 
 eqNatFalseNeqLocal :: foreach (m :: Nat) -> foreach (n :: Nat) -> eqNat m n :~: False -> Not (m :~: n)
